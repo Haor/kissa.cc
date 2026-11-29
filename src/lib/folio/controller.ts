@@ -10,6 +10,11 @@
  *
  * Without curls (reduced motion, or no second WebGL context) a turn is a
  * quick cross-fade of the print alone: the paper never leaves the table.
+ *
+ * A wide window shows the whole spread and counts in states (leaves turned).
+ * A narrow one frames one page of the same book and counts in pages: a step
+ * either moves the view across the spine to the facing page, or turns a leaf
+ * while the view follows it to the page that comes up (see model.ts).
  */
 
 import {
@@ -33,17 +38,19 @@ import { makeFiberMap } from "./fiber";
 import type { Frame } from "./gl";
 import {
   FACE_IDS,
-  PAD_BOOK,
+  LAST_PAGE,
+  LEAVES,
+  MAX_STATE,
+  PAGE_NAMES,
   PAPER,
   SEED,
-  SPREAD_BOOK,
   STATE_LABELS,
-  mapState,
+  landingPage,
   openness,
   spreadShift,
   stackWidth,
   stateOfFace,
-  type Book,
+  stateOfPage,
   type FaceId,
 } from "./model";
 import { createOver, type LightScene, type Over, type OverScene } from "./over";
@@ -67,7 +74,9 @@ type Layout = {
   Hl: number;
   top: number;
   cx: number;
+  /** Narrow window: table left of a framed left page, and how much of the facing page shows beside a framed one. */
   margin: number;
+  peek: number;
 };
 
 type Pose = { P: Vec; R: number };
@@ -94,7 +103,14 @@ type Turn = {
   pose0: Pose;
   radius: number;
   commit: boolean;
+  // narrow window: the page in view before the turn and after it, and where the view was when the leaf lifted
+  pageFrom: number;
+  pageTo: number;
+  cam0: number;
 };
+
+/** A narrow window being drawn across the spine, from one page of the spread to the other. */
+type Pan = { id: number; x0: number; shift0: number; from: number; to: number; samples: Array<{ t: number; x: number }> };
 
 type Peek = { leaf: number; dir: 1 | -1; P: Vec; R: number };
 
@@ -109,10 +125,10 @@ const SHADE_EASE: readonly number[] = [0.1, 0.4, 0.44];
 
 const DIAG = { x: -0.6, y: -0.8 };
 
-/** Most leaves a stack shows at its fore-edge. */
-const MAX_LAYERS = 6;
 /** Largest print of one face, in texture pixels: twelve of them live on the GPU. */
 const MAX_INK_PIXELS = 1.7e6;
+/** A pointer that has not moved for this long before it lifts is let go at rest, not flung. */
+const STILL_MS = 70;
 /** Table beside the open spread, CSS px, below which the objects on it are put away. */
 const DESK_MIN_MARGIN = 150;
 
@@ -152,9 +168,12 @@ export function mountFolio(root: HTMLElement): () => void {
   root.dataset.mode = "folio";
 
   let L = computeLayout();
-  let book: Book = L.mode === "desktop" ? SPREAD_BOOK : PAD_BOOK;
   let s = 0;
-  let shiftX = spreadShift(book, s);
+  // Narrow window: the page in view, and the page a run of queued turns ends on.
+  let page = 0;
+  let pageGoal: number | null = null;
+  let pan: Pan | null = null;
+  let shiftX = restShift();
   let shiftV = 0;
   let dropL = 0;
   let dropR = 1;
@@ -164,7 +183,7 @@ export function mountFolio(root: HTMLElement): () => void {
   // A jump across several leaves (the index, the pen) riffles through them.
   let rush = false;
   // Cross-fade of the print for turns shown without a curl.
-  let fade: { to: number; start: number; phase: "out" | "in" } | null = null;
+  let fade: { to: number; page: number; start: number; phase: "out" | "in" } | null = null;
   let textAlpha = 1;
   let inksReady = false;
   let interacted = false;
@@ -235,12 +254,18 @@ export function mountFolio(root: HTMLElement): () => void {
         top: snap((vh - H) / 2),
         cx: vw / 2,
         margin: 0,
+        peek: 0,
       };
     }
-    const margin = vw < 360 ? 14 : 18;
-    const W = Math.round((vw - 2 * margin) * dpr) / dpr;
-    const u = clamp(W / 340, 0.94, 1.12);
-    const H = Math.round(clamp(Math.min(vh - 64, W * 1.8), W * 1.38, W * 1.9) * dpr) / dpr;
+    // One page fills the window but for a strip of table on its outer side
+    // and a strip of the facing page across the spine. A window too low for
+    // a page that wide gets a narrower one, with the strips sharing the rest.
+    const margin = vw < 360 ? 12 : 14;
+    const peek = vw < 360 ? 14 : 18;
+    const W = snap(Math.min(vw - margin - peek, Math.max(240, (vh - 28) / 1.4)));
+    const spare = (vw - margin - peek - W) / 2;
+    const u = clamp(W / 340, 0.92, 1.12);
+    const H = snap(clamp(Math.min(vh - 60, W * 1.75), W * 1.4, W * 1.85));
     return {
       mode: "mobile",
       vw,
@@ -255,7 +280,8 @@ export function mountFolio(root: HTMLElement): () => void {
       Hl: H / u,
       top: snap(Math.max(14, (vh - H) / 2)),
       cx: vw / 2,
-      margin,
+      margin: margin + spare,
+      peek: peek + spare,
     };
   }
 
@@ -278,8 +304,30 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /* ------------------------------------------------------------- geometry */
 
+  /** A narrow window frames one page of the book; a wide one shows the spread. */
+  function narrow(): boolean {
+    return L.mode === "mobile";
+  }
+
+  /**
+   * Where the spine stands with a page framed in a narrow window, as an
+   * offset from the centre in page widths. The covers sit in the middle of
+   * the table. An inner page fills the window from its outer margin to the
+   * spine, and a strip of the page across the spine shows beside it.
+   */
+  function pageShift(p: number): number {
+    if (p <= 0) return -0.5;
+    if (p >= LAST_PAGE) return 0.5;
+    const spine = p % 2 ? L.margin + L.W : L.peek;
+    return (spine - L.cx) / L.W;
+  }
+
+  /** Where the view rests in the present state. */
+  function restShift(): number {
+    return narrow() ? pageShift(page) : spreadShift(s);
+  }
+
   function spineAt(): number {
-    if (book.kind === "pad") return L.margin;
     return L.cx + L.W * shiftX;
   }
 
@@ -288,7 +336,17 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function canTurn(dir: 1 | -1, from = s): boolean {
-    return dir > 0 ? from < book.maxState : from > 0;
+    return dir > 0 ? from < MAX_STATE : from > 0;
+  }
+
+  /**
+   * Whether a step in this direction turns a leaf. In a narrow window only
+   * the step away from the spine does: forwards from a right-hand (even)
+   * page, back from a left-hand (odd) one. The other step moves the view.
+   */
+  function turns(dir: 1 | -1): boolean {
+    if (!canTurn(dir)) return false;
+    return !narrow() || (dir > 0 ? page % 2 === 0 : page % 2 === 1);
   }
 
   function leafFor(dir: 1 | -1, from = s): number {
@@ -298,8 +356,7 @@ export function mountFolio(root: HTMLElement): () => void {
   /** Which page (if any) is under a client point. */
   function pageAt(x: number, y: number, spine: number): 1 | -1 | 0 {
     if (y < L.top || y > L.top + L.H) return 0;
-    if (book.kind === "pad") return x >= L.margin && x <= L.margin + L.W ? 1 : 0;
-    if (x >= spine && x <= spine + L.W && s < book.maxState) return 1;
+    if (x >= spine && x <= spine + L.W && s < MAX_STATE) return 1;
     if (x <= spine && x >= spine - L.W && s > 0) return -1;
     return 0;
   }
@@ -326,26 +383,29 @@ export function mountFolio(root: HTMLElement): () => void {
       pose0: { P: { ...G }, R: 0 },
       radius: 0,
       commit: true,
+      pageFrom: page,
+      pageTo: landingPage(s + dir, dir),
+      cam0: shiftX,
     };
   }
 
   /* --------------------------------------------------------------- peeks */
 
   function desiredPeek(now: number, spine: number): Peek | null {
-    if (!curls() || fade || queue.length) return null;
+    if (!curls() || fade || queue.length || pan) return null;
     const corner = { x: L.Wl, y: L.Hl };
     if (hint !== null) {
       const tau = (now - hint) / 1500;
       if (tau >= 1) {
         hint = null;
-      } else if (canTurn(1)) {
+      } else if (turns(1)) {
         const a = Math.pow(Math.sin(Math.PI * tau), 2);
         return { leaf: leafFor(1), dir: 1, P: { x: corner.x + DIAG.x * 4 * a, y: corner.y + DIAG.y * 4 * a }, R: 8 * a };
       }
     }
     if (hoverBtn !== null) {
       const dir = hoverBtn;
-      if (canTurn(dir) && (dir > 0 || book.kind === "spread")) {
+      if (turns(dir)) {
         const a = 0.72;
         return {
           leaf: leafFor(dir),
@@ -357,7 +417,7 @@ export function mountFolio(root: HTMLElement): () => void {
     }
     if (hoverPt) {
       for (const dir of [1, -1] as const) {
-        if (!canTurn(dir) || (dir < 0 && book.kind === "pad")) continue;
+        if (!turns(dir)) continue;
         const q = toCanon(hoverPt.x, hoverPt.y, dir, spine);
         const dx = q.x - corner.x;
         const dy = q.y - corner.y;
@@ -392,22 +452,29 @@ export function mountFolio(root: HTMLElement): () => void {
     return p;
   }
 
-  function go(target: number, riffle = false): void {
-    interacted = true;
-    hint = null;
-    if (turn?.kind === "drag") return;
-    const goal = clamp(Math.round(target), 0, book.maxState);
-    if (!curls()) {
-      queue.length = 0;
-      if (fade) {
-        fade.to = goal;
-      } else if (goal !== s || turn) {
-        turn = null;
-        fade = { to: goal, start: performance.now(), phase: "out" };
-      }
-      requestFrame();
-      return;
+  /** Narrow window: the page in view once everything under way has landed. */
+  function plannedPage(): number {
+    if (pageGoal !== null) return pageGoal;
+    if (turn && turn.kind === "settle") return turn.commit ? turn.pageTo : turn.pageFrom;
+    return page;
+  }
+
+  /** Change state without a curl: the print fades out, the book changes, the print fades in. */
+  function fadeTo(state: number, toPage: number): void {
+    queue.length = 0;
+    pageGoal = null;
+    if (fade) {
+      fade.to = state;
+      fade.page = toPage;
+    } else if (state !== s || toPage !== page || turn) {
+      turn = null;
+      fade = { to: state, page: toPage, start: performance.now(), phase: "out" };
     }
+    requestFrame();
+  }
+
+  /** Queue the leaf turns that lead to a state. */
+  function queueTurns(goal: number, riffle: boolean): void {
     const base = plannedState();
     if (goal === base) return;
     const dir: 1 | -1 = goal > base ? 1 : -1;
@@ -418,8 +485,52 @@ export function mountFolio(root: HTMLElement): () => void {
     requestFrame();
   }
 
+  /** Wide window: go to a state. */
+  function go(target: number, riffle = false): void {
+    interacted = true;
+    hint = null;
+    if (turn?.kind === "drag") return;
+    const goal = clamp(Math.round(target), 0, MAX_STATE);
+    if (!curls()) fadeTo(goal, landingPage(goal, 1));
+    else queueTurns(goal, riffle);
+  }
+
+  /** Narrow window: bring a page into view. */
+  function goPage(target: number, riffle = false): void {
+    interacted = true;
+    hint = null;
+    if (turn?.kind === "drag" || pan) return;
+    const goal = clamp(Math.round(target), 0, LAST_PAGE);
+    const state = stateOfPage(goal);
+    if (state === plannedState() && !reduced && !fade) {
+      // The other page of the same spread: only the view moves.
+      if (goal === plannedPage()) return;
+      if (turn || queue.length) pageGoal = goal;
+      else setPage(goal);
+      requestFrame();
+    } else if (!curls()) {
+      fadeTo(state, goal);
+    } else {
+      pageGoal = goal;
+      queueTurns(state, riffle);
+    }
+  }
+
+  function setPage(p: number): void {
+    if (page === p) return;
+    page = p;
+    announce();
+  }
+
+  /** One step on: a state in a wide window, a page in a narrow one. */
+  function step(dir: 1 | -1): void {
+    if (narrow()) goPage(plannedPage() + dir);
+    else go(plannedState() + dir);
+  }
+
   function goToFace(face: FaceId): void {
-    go(stateOfFace(book, face), true);
+    if (narrow()) goPage(FACE_IDS.indexOf(face), true);
+    else go(stateOfFace(face), true);
   }
 
   function startQueued(now: number): void {
@@ -439,11 +550,11 @@ export function mountFolio(root: HTMLElement): () => void {
     t.R = pose0.R;
     t.pose0 = pose0;
     t.start = now;
-    const full = book.kind === "spread" ? 0.92 : 0.72;
-    t.dur = rush ? 0.24 : quick ? (book.kind === "spread" ? 0.5 : 0.4) : full;
+    // Held close, a page is turned a little faster than a whole spread on the table.
+    t.dur = rush ? 0.24 : quick ? 0.5 : narrow() ? 0.8 : 0.92;
     t.e0 = 0;
     t.e1 = 1;
-    t.radius = L.Wl * (book.kind === "spread" ? 0.145 : 0.14);
+    t.radius = L.Wl * 0.145;
     t.commit = true;
     turn = t;
     beginTurn(t.leaf);
@@ -473,14 +584,20 @@ export function mountFolio(root: HTMLElement): () => void {
     if (!turn) return;
     const done = turn;
     turn = null;
+    const was = `${s}/${page}`;
     if (done.commit) {
       s = done.to;
-      announce();
+      page = done.pageTo;
     }
     if (!queue.length) {
+      // The last turn of a run ends on the page that was asked for, and so
+      // does a leaf that fell back while its facing page was asked for.
+      if (pageGoal !== null && stateOfPage(pageGoal) === s) page = pageGoal;
+      pageGoal = null;
       quick = false;
       rush = false;
     }
+    if (was !== `${s}/${page}`) announce();
     underDirty = true;
   }
 
@@ -538,18 +655,17 @@ export function mountFolio(root: HTMLElement): () => void {
     under: UnderScene;
     over: OverScene | null;
   } {
-    const leaves = book.leaves;
+    const leaves = LEAVES;
     const n = leaves.length;
-    const pad = book.kind === "pad";
     const curling = turn && turn.fold ? turn : null;
     // Leaves that rest on each side; a turning leaf belongs to neither.
     const turned = curling ? curling.leaf : s;
     const waiting = curling ? n - curling.leaf - 1 : n - s;
-    const leftTop: number | null = !pad && turned >= 1 ? turned - 1 : null;
+    const leftTop: number | null = turned >= 1 ? turned - 1 : null;
     const rightTop: number | null = waiting >= 1 ? n - waiting : null;
-    // Leaves in each stack, as its fore-edge shows them. A turning leaf
-    // leaves its stack as it lifts and joins the other as it lands, so
-    // neither edge jumps.
+    // Leaves in each stack: the height of its arch and of its shadow, and the
+    // rim of card beside it. A turning leaf leaves its stack as it lifts and
+    // joins the other as it lands, so none of them jumps.
     let layL = turned;
     let layR = waiting;
     if (curling) {
@@ -558,16 +674,15 @@ export function mountFolio(root: HTMLElement): () => void {
       layL += curling.dir > 0 ? landing : leaving;
       layR += curling.dir > 0 ? leaving : landing;
     }
-    layL = Math.min(MAX_LAYERS, layL);
-    layR = Math.min(MAX_LAYERS, layR);
-    if (pad) layL = 0;
-    const busy = !!turn && turn.kind !== "peek";
+    layL = Math.min(n, layL);
+    layR = Math.min(n, layR);
+    const stacks: [number, number] = [layL / n, layR / n];
+    const busy = (!!turn && turn.kind !== "peek") || !!pan;
     const plan = new Map<FaceId, FacePlan>();
     const leftX = spine - L.W;
-    const rightX = pad ? L.margin : spine;
+    const rightX = spine;
     if (leftTop !== null) {
-      const id = leaves[leftTop].back;
-      if (id) plan.set(id, { x: leftX, clip: null, live: !busy });
+      plan.set(leaves[leftTop].back, { x: leftX, clip: null, live: !busy });
     }
     if (rightTop !== null) {
       plan.set(leaves[rightTop].front, { x: rightX, clip: null, live: !busy });
@@ -578,9 +693,9 @@ export function mountFolio(root: HTMLElement): () => void {
     const progress = curling ? curling.t : 0;
     const from = turn && turn.kind !== "peek" ? turn.from : s;
     const to = turn && turn.kind !== "peek" ? turn.to : s;
-    const o = lerp(openness(book, from), openness(book, to), turn && turn.kind !== "peek" ? progress : 0);
+    const o = lerp(openness(from), openness(to), turn && turn.kind !== "peek" ? progress : 0);
     const open = smoothstep(0.55, 1, o);
-    const closed = book.kind === "spread" ? smoothstep(0.55, 1, 1 - o) : 0;
+    const closed = smoothstep(0.55, 1, 1 - o);
 
     if (curling && curling.fold) {
       const leaf = leaves[curling.leaf];
@@ -598,26 +713,19 @@ export function mountFolio(root: HTMLElement): () => void {
           if (p && lifted) plan.set(id, { ...p, clip: lifted, live: false });
           else plan.delete(id);
         }
-      } else if (!pad && leaf.back) {
+      } else {
         const flat = polygon(clipRect(L.Wl, L.Hl, f, -1), -1);
         if (flat) plan.set(leaf.back, { x: leftX, clip: flat, live: peeking });
         if (leftTop !== null) {
           const id = leaves[leftTop].back;
-          const p = id ? plan.get(id) : undefined;
+          const p = plan.get(id);
           const lifted = polygon(clipRect(L.Wl, L.Hl, f, 1), -1);
-          if (id && p && lifted) plan.set(id, { ...p, clip: lifted, live: false });
-          else if (id) plan.delete(id);
+          if (p && lifted) plan.set(id, { ...p, clip: lifted, live: false });
+          else plan.delete(id);
         }
       }
-      const paperOf = (id: FaceId | null) => (id ? PAPER[id] : leaf.blank);
-      if (!(pad && curling.dir < 0)) {
-        underCurl = { side: curling.dir, fold: f, paper: paperOf(upFace), seed: upFace ? SEED[upFace] : 6 };
-      }
-      const seedOf = (id: FaceId | null, fallback: FaceId) => (id ? SEED[id] : SEED[fallback] + 6);
-      // A turned leaf of the pad leaves the view past the left margin. It stays
-      // opaque for as long as it lies over the page; it fades only at the very
-      // end, when all that is left of it is a sliver in the margin.
-      const alpha = pad ? (curling.dir > 0 ? 1 - smoothstep(0.965, 1, progress) : smoothstep(0, 0.035, progress)) : 1;
+      underCurl = { side: curling.dir, fold: f, paper: PAPER[upFace], seed: SEED[upFace] };
+      const faceOf = (id: FaceId) => ({ paper: PAPER[id], seed: SEED[id], ink: id, spare: SHADE_EASE[PAPER[id]] });
       overScene = {
         spine,
         top: L.top,
@@ -625,27 +733,26 @@ export function mountFolio(root: HTMLElement): () => void {
         Hl: L.Hl,
         fold: f,
         dir: curling.dir,
-        a: { paper: paperOf(upFace), seed: seedOf(upFace, leaf.front), ink: upFace, spare: SHADE_EASE[paperOf(upFace)] },
-        b: {
-          paper: paperOf(downFace),
-          seed: seedOf(downFace, leaf.front),
-          ink: downFace,
-          spare: SHADE_EASE[paperOf(downFace)],
-        },
+        a: faceOf(upFace),
+        b: faceOf(downFace),
         open,
-        alpha,
-        shadow: (peeking ? 0.36 : 0.3) * alpha,
+        stacks,
+        shadow: peeking ? 0.36 : 0.3,
         skirt: 1 / L.u,
         bleed: leaf.bleed,
       };
+    }
+    // A narrow window frames one page: the strip of the facing page beside it is not to be touched.
+    if (narrow()) {
+      const framed = FACE_IDS[page];
+      for (const [id, p] of plan) if (p.live && id !== framed) plan.set(id, { ...p, live: false });
     }
 
     const side = (top: number | null, which: "front" | "back", layers: number): SideInfo => {
       // The last leaf of a stack has only the table under it.
       if (top === null) return { present: false, paper: 0, seed: 0, layers };
-      const leaf = leaves[top];
-      const id = which === "front" ? leaf.front : leaf.back;
-      return { present: true, paper: id ? PAPER[id] : leaf.blank, seed: id ? SEED[id] : 0, layers };
+      const id = leaves[top][which];
+      return { present: true, paper: PAPER[id], seed: SEED[id], layers };
     };
     const curlRight = !!underCurl && underCurl.side > 0;
     const curlLeft = !!underCurl && underCurl.side < 0;
@@ -711,8 +818,10 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function announce(): void {
-    live!.textContent = STATE_LABELS[book.kind][s] ?? "";
+    live!.textContent = (narrow() ? PAGE_NAMES[page] : STATE_LABELS[s]) ?? "";
     root.dataset.state = String(s);
+    if (narrow()) root.dataset.page = String(page);
+    else delete root.dataset.page;
   }
 
   /* --------------------------------------------------------------- frame */
@@ -740,10 +849,11 @@ export function mountFolio(root: HTMLElement): () => void {
         textAlpha = 1 - easeOut(clamp(tau, 0, 1));
         if (tau >= 1) {
           s = fade.to;
-          shiftX = spreadShift(book, s);
+          page = fade.page;
+          shiftX = restShift();
           shiftV = 0;
-          dropL = book.kind === "spread" && s > 0 ? 1 : 0;
-          dropR = book.kind === "pad" || s < book.maxState ? 1 : 0;
+          dropL = s > 0 ? 1 : 0;
+          dropR = s < MAX_STATE ? 1 : 0;
           fade.phase = "in";
           fade.start = now;
           announce();
@@ -763,22 +873,37 @@ export function mountFolio(root: HTMLElement): () => void {
     if (!turn && queue.length && !fade) startQueued(now);
     if (stepTurn(now, dt, spine)) active = true;
 
-    // Folio slides so that what is visible stays centred.
-    let target = spreadShift(book, s);
-    if (turn && turn.kind !== "peek") {
-      target = lerp(spreadShift(book, turn.from), spreadShift(book, turn.to), smoothstep(0.05, 0.95, turn.t));
-    }
-    [shiftX, shiftV] = spring(shiftX, shiftV, target, 8.5, dt);
-    if (Math.abs(shiftX - target) < 1e-4 && Math.abs(shiftV) < 1e-3) {
-      shiftX = target;
-      shiftV = 0;
-    } else {
+    // The folio slides so that what is in view stays in view: the whole
+    // spread in a wide window; in a narrow one the page a turning leaf comes
+    // from, then the page it uncovers. A hand drawing the view across the
+    // spine holds it where it is.
+    if (pan) {
       active = true;
+    } else {
+      let target = restShift();
+      let omega = 8.5;
+      if (turn && turn.kind !== "peek") {
+        const glide = smoothstep(0.05, 0.95, turn.t);
+        if (narrow()) {
+          target = lerp(turn.cam0, pageShift(pageGoal ?? turn.pageTo), glide);
+          // Under a finger the view keeps up with the leaf.
+          if (turn.kind === "drag") omega = 24;
+        } else {
+          target = lerp(spreadShift(turn.from), spreadShift(turn.to), glide);
+        }
+      }
+      [shiftX, shiftV] = spring(shiftX, shiftV, target, omega, dt);
+      if (Math.abs(shiftX - target) < 1e-4 && Math.abs(shiftV) < 1e-3) {
+        shiftX = target;
+        shiftV = 0;
+      } else {
+        active = true;
+      }
     }
 
     // Static drop shadows fade with the stacks they belong to.
-    const leftNow = book.kind === "spread" && (turn && turn.fold ? turn.leaf >= 1 || turn.dir < 0 : s > 0);
-    const rightNow = book.kind === "pad" || (turn && turn.fold ? turn.leaf + 1 < book.leaves.length || turn.dir > 0 : s < book.maxState);
+    const leftNow = turn && turn.fold ? turn.leaf >= 1 || turn.dir < 0 : s > 0;
+    const rightNow = turn && turn.fold ? turn.leaf + 1 < LEAVES.length || turn.dir > 0 : s < MAX_STATE;
     const dl = clamp(dropL + (leftNow ? 1 : -1) * dt * 6, 0, 1);
     const dr = clamp(dropR + (rightNow ? 1 : -1) * dt * 6, 0, 1);
     if (dl !== dropL || dr !== dropR) active = true;
@@ -829,7 +954,7 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /** Where the light layer finds the paper, and the cup that stands on the table. */
   function lightScene(spine: number, scene: UnderScene): LightScene {
-    const cup = desk?.cup() ?? { x: 0, y: 0, amount: 0 };
+    const cup = desk?.cup() ?? { x: 0, y: 0, amount: 0, radius: 1 };
     const spare = (side: SideInfo) => (side.present ? SHADE_EASE[side.paper] : 0);
     return {
       spine,
@@ -857,25 +982,48 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || fade) return;
-    if (turn && turn.kind !== "peek") return;
+    if (e.button !== 0 || fade || pan) return;
+    if ((turn && turn.kind !== "peek") || queue.length) return;
     const spine = spineAt();
     const side = pageAt(e.clientX, e.clientY, spine);
     if (!side) return;
-    const touch = e.pointerType !== "mouse" || book.kind === "pad";
+    // Held close, the book is moved and turned by swipes, whatever the pointer.
+    const touch = e.pointerType !== "mouse" || narrow();
     const zone = touch || inZone(e.clientX, e.clientY, side, spine);
     if (!zone) return;
     press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, side, touch, target: e.target as Element, zone };
+  }
+
+  function capture(e: PointerEvent): void {
+    root.dataset.dragging = "1";
+    window.getSelection()?.removeAllRanges();
+    try {
+      root.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already released */
+    }
+    suppressClick = true;
   }
 
   function startDrag(e: PointerEvent): void {
     if (!press) return;
     const spine = spineAt();
     let dir: 1 | -1 = press.side;
-    if (book.kind === "pad") dir = e.clientX < press.x0 ? 1 : -1;
+    if (narrow()) {
+      // A swipe to the left asks for the next page, one to the right for the page before.
+      dir = e.clientX < press.x0 ? 1 : -1;
+      if (!turns(dir)) {
+        const to = page + dir;
+        const there = to >= 1 && to < LAST_PAGE && stateOfPage(to) === s;
+        if (there && reduced) goPage(to);
+        else if (there) startPan(e, to);
+        press = null;
+        return;
+      }
+    }
     if (!canTurn(dir) || !curls()) {
       // Without curls a swipe still turns the page, just as a fade.
-      if (!curls() && canTurn(dir) && press.touch) go(s + dir);
+      if (!curls() && canTurn(dir) && press.touch) step(dir);
       press = null;
       return;
     }
@@ -886,10 +1034,12 @@ export function mountFolio(root: HTMLElement): () => void {
     let G: Vec = { x: L.Wl, y: clamp(q0.y, 0, L.Hl) };
     if (G.y > L.Hl - 70) G = { x: L.Wl, y: L.Hl };
     else if (G.y < 70) G = { x: L.Wl, y: 0 };
-    if (book.kind === "pad") G = { x: L.Wl, y: L.Hl };
+    // Held close, a leaf is always taken by its lower outer corner.
+    if (narrow()) G = { x: L.Wl, y: L.Hl };
     const keep = turn && turn.kind === "peek" && turn.dir === dir && turn.leaf === leafFor(dir);
     const t = keep && turn ? turn : newTurn("drag", dir, G);
     t.kind = "drag";
+    t.cam0 = shiftX;
     if (!keep) {
       t.G = G;
       t.P = { ...G };
@@ -902,14 +1052,7 @@ export function mountFolio(root: HTMLElement): () => void {
       y0: press.y0,
       samples: [],
     };
-    root.dataset.dragging = "1";
-    window.getSelection()?.removeAllRanges();
-    try {
-      root.setPointerCapture(e.pointerId);
-    } catch {
-      /* pointer already released */
-    }
-    suppressClick = true;
+    capture(e);
     press = null;
     moveDrag(e);
   }
@@ -917,7 +1060,9 @@ export function mountFolio(root: HTMLElement): () => void {
   function moveDrag(e: PointerEvent): void {
     if (!dragInfo || !turn || turn.kind !== "drag") return;
     const spine = spineAt();
-    if (book.kind === "pad") {
+    if (narrow()) {
+      // The view follows the leaf, so the leaf cannot follow a point on the
+      // screen: the finger's travel across the page sets how far it has turned.
       const dx = (e.clientX - dragInfo.x0) * -turn.dir;
       const p = clamp(dx / (L.W * 0.85), 0, 1);
       const pose = autoPose(L.Wl, L.Hl, turn.G, p, L.Wl * 0.15);
@@ -933,14 +1078,74 @@ export function mountFolio(root: HTMLElement): () => void {
     requestFrame();
   }
 
+  /* The facing page of the same spread: the book is drawn across under the finger. */
+
+  function startPan(e: PointerEvent, to: number): void {
+    if (!press) return;
+    interacted = true;
+    hint = null;
+    pan = { id: press.id, x0: e.clientX, shift0: shiftX, from: page, to, samples: [] };
+    shiftV = 0;
+    capture(e);
+    movePan(e);
+  }
+
+  function movePan(e: PointerEvent): void {
+    if (!pan) return;
+    const a = pageShift(pan.from);
+    const b = pageShift(pan.to);
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    let x = pan.shift0 + (e.clientX - pan.x0) / L.W;
+    // Past either page the book gives a little, and no more.
+    if (x < lo) x = lo - 0.05 * (1 - Math.exp((x - lo) / 0.05));
+    else if (x > hi) x = hi + 0.05 * (1 - Math.exp((hi - x) / 0.05));
+    shiftX = x;
+    const now = performance.now();
+    pan.samples.push({ t: now, x: e.clientX });
+    while (pan.samples.length > 2 && now - pan.samples[0].t > 90) pan.samples.shift();
+    requestFrame();
+  }
+
+  function endPan(commitAllowed: boolean): void {
+    if (!pan) return;
+    const p = pan;
+    pan = null;
+    delete root.dataset.dragging;
+    const a = pageShift(p.from);
+    const b = pageShift(p.to);
+    // A finger that came to rest before it lifted has no speed to pass on.
+    let v = 0;
+    if (p.samples.length >= 2) {
+      const first = p.samples[0];
+      const last = p.samples[p.samples.length - 1];
+      if (last.t - first.t > 8 && performance.now() - last.t < STILL_MS) v = ((last.x - first.x) / (last.t - first.t)) * 1000;
+    }
+    // Speed towards the page being brought in, in page widths a second.
+    const towards = (v / L.W) * Math.sign(b - a);
+    const done = (shiftX - a) / (b - a);
+    const commit = commitAllowed && ((done > 0.5 && towards > -0.6) || towards > 0.6);
+    // The view keeps the speed the finger left it with.
+    shiftV = clamp(v / L.W, -4, 4);
+    setPage(commit ? p.to : p.from);
+    window.setTimeout(() => {
+      suppressClick = false;
+    }, 0);
+    requestFrame();
+  }
+
   function onPointerMove(e: PointerEvent): void {
     if (e.pointerType === "mouse") {
       hoverPt = held(e.target) ? null : { x: e.clientX, y: e.clientY };
       const spine = spineAt();
       const side = pageAt(e.clientX, e.clientY, spine);
-      const grab = side && !dragInfo && inZone(e.clientX, e.clientY, side, spine) && curls();
+      const grab = side && !dragInfo && !pan && !narrow() && inZone(e.clientX, e.clientY, side, spine) && curls();
       root.dataset.grab = grab ? "1" : "";
       requestFrame();
+    }
+    if (pan && e.pointerId === pan.id) {
+      movePan(e);
+      return;
     }
     if (dragInfo && e.pointerId === dragInfo.id) {
       moveDrag(e);
@@ -959,13 +1164,17 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function onPointerUp(e: PointerEvent): void {
+    if (pan && e.pointerId === pan.id) {
+      endPan(true);
+      return;
+    }
     if (dragInfo && e.pointerId === dragInfo.id) {
       const samples = dragInfo.samples;
       let v = 0;
       if (samples.length >= 2) {
         const a = samples[0];
         const b = samples[samples.length - 1];
-        if (b.t - a.t > 8) v = ((b.p - a.p) / (b.t - a.t)) * 1000;
+        if (b.t - a.t > 8 && performance.now() - b.t < STILL_MS) v = ((b.p - a.p) / (b.t - a.t)) * 1000;
       }
       const t = turn?.t ?? 0;
       const commit = (t > 0.5 && v > -1.1) || v > 1.1;
@@ -984,16 +1193,17 @@ export function mountFolio(root: HTMLElement): () => void {
       if (interactive(p.target)) return;
       if (window.getSelection()?.toString()) return;
       const spine = spineAt();
-      if (p.touch) {
-        const x = e.clientX;
-        const left = book.kind === "pad" ? L.margin : p.side > 0 ? spine : spine - L.W;
-        const rel = (x - left) / L.W;
-        if (book.kind === "pad") {
-          if (rel > 0.74) go(s + 1);
-          else if (rel < 0.26) go(s - 1);
-        } else if (p.side > 0 ? rel > 0.7 : rel < 0.3) {
-          go(s + p.side);
-        }
+      if (narrow()) {
+        // A tap on the outer part of the page in view, or on the strip of the
+        // page beside it, steps that way.
+        const left = page % 2 === 0 ? spine : spine - L.W;
+        const rel = (e.clientX - left) / L.W;
+        if (rel > 0.78) step(1);
+        else if (rel < 0.22) step(-1);
+      } else if (p.touch) {
+        const left = p.side > 0 ? spine : spine - L.W;
+        const rel = (e.clientX - left) / L.W;
+        if (p.side > 0 ? rel > 0.7 : rel < 0.3) go(s + p.side);
       } else if (p.zone) {
         go(s + p.side);
       }
@@ -1001,6 +1211,7 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function onPointerCancel(e: PointerEvent): void {
+    if (pan && e.pointerId === pan.id) endPan(false);
     if (dragInfo && e.pointerId === dragInfo.id) {
       dragInfo = null;
       delete root.dataset.dragging;
@@ -1037,10 +1248,10 @@ export function mountFolio(root: HTMLElement): () => void {
       return;
     }
     const action = el.dataset.go;
-    if (action === "next") go(plannedState() + 1);
-    else if (action === "prev") go(plannedState() - 1);
-    else if (action === "start") go(0);
-    else if (action === "end") go(book.maxState);
+    if (action === "next") step(1);
+    else if (action === "prev") step(-1);
+    else if (action === "start") goToFace("cover");
+    else if (action === "end") goToFace("back");
   }
 
   function onOver(e: PointerEvent): void {
@@ -1062,13 +1273,13 @@ export function mountFolio(root: HTMLElement): () => void {
       wheelLocked = false;
     }
     wheelLast = now;
-    if (wheelLocked || dragInfo) return;
+    if (wheelLocked || dragInfo || pan) return;
     const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * k;
     wheelAcc += d;
     if (Math.abs(wheelAcc) > 34) {
       wheelLocked = true;
-      go(plannedState() + (wheelAcc > 0 ? 1 : -1));
+      step(wheelAcc > 0 ? 1 : -1);
     }
   }
 
@@ -1080,25 +1291,25 @@ export function mountFolio(root: HTMLElement): () => void {
       case "ArrowRight":
       case "PageDown":
         e.preventDefault();
-        go(plannedState() + 1);
+        step(1);
         break;
       case "ArrowLeft":
       case "PageUp":
         e.preventDefault();
-        go(plannedState() - 1);
+        step(-1);
         break;
       case " ":
         if (onControl) return;
         e.preventDefault();
-        go(plannedState() + (e.shiftKey ? -1 : 1));
+        step(e.shiftKey ? -1 : 1);
         break;
       case "Home":
         e.preventDefault();
-        go(0);
+        goToFace("cover");
         break;
       case "End":
         e.preventDefault();
-        go(book.maxState);
+        goToFace("back");
         break;
     }
   }
@@ -1124,10 +1335,10 @@ export function mountFolio(root: HTMLElement): () => void {
    */
   function printStale(leaf: number): void {
     if (!inksReady) return;
-    const l = book.leaves[leaf];
+    const l = LEAVES[leaf];
     if (!l) return;
     if (stale.has(l.front)) printFace(l.front);
-    if (l.back && stale.has(l.back)) printFace(l.back);
+    if (stale.has(l.back)) printFace(l.back);
   }
 
   let paintToken = 0;
@@ -1167,15 +1378,19 @@ export function mountFolio(root: HTMLElement): () => void {
 
   function relayout(): void {
     const next = computeLayout();
-    const nextBook = next.mode === "desktop" ? SPREAD_BOOK : PAD_BOOK;
-    const planned = plannedState();
+    // It is the same book at every width. A window that narrows frames the
+    // left page of the open spread; one that stays narrow keeps its page.
+    const state = plannedState();
+    const kept = plannedPage();
+    const was = L.mode;
     L = next;
-    if (nextBook !== book) {
-      s = mapState(book, nextBook, planned);
-      book = nextBook;
-    } else {
-      s = planned;
-    }
+    s = state;
+    page = was === "mobile" && stateOfPage(kept) === state ? kept : landingPage(state, 1);
+    pageGoal = null;
+    pan = null;
+    press = null;
+    dragInfo = null;
+    delete root.dataset.dragging;
     turn = null;
     queue.length = 0;
     quick = false;
@@ -1183,10 +1398,10 @@ export function mountFolio(root: HTMLElement): () => void {
     fade = null;
     textAlpha = 1;
     stage!.style.opacity = "";
-    shiftX = spreadShift(book, s);
+    shiftX = restShift();
     shiftV = 0;
-    dropL = book.kind === "spread" && s > 0 ? 1 : 0;
-    dropR = book.kind === "pad" || s < book.maxState ? 1 : 0;
+    dropL = s > 0 ? 1 : 0;
+    dropR = s < MAX_STATE ? 1 : 0;
     inksReady = false;
     applyLayout();
     clearPainterCache();
@@ -1198,6 +1413,11 @@ export function mountFolio(root: HTMLElement): () => void {
   function onResize(): void {
     clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(relayout, 90);
+  }
+
+  /** The folio never scrolls (see globals.css); where a browser scrolls it all the same, put it back. */
+  function onScroll(): void {
+    if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0);
   }
 
   function onMotionChange(): void {
@@ -1237,6 +1457,7 @@ export function mountFolio(root: HTMLElement): () => void {
   root.addEventListener("wheel", onWheel, { passive: false });
   root.addEventListener("folio:ink", onInkChange);
   root.addEventListener("folio:goto", onGoto);
+  root.addEventListener("scroll", onScroll);
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
   motionMQ.addEventListener("change", onMotionChange);
@@ -1260,6 +1481,7 @@ export function mountFolio(root: HTMLElement): () => void {
     root.removeEventListener("wheel", onWheel);
     root.removeEventListener("folio:ink", onInkChange);
     root.removeEventListener("folio:goto", onGoto);
+    root.removeEventListener("scroll", onScroll);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
     motionMQ.removeEventListener("change", onMotionChange);

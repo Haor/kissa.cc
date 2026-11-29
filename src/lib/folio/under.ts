@@ -1,8 +1,9 @@
 /**
  * Opaque canvas below the DOM: the oak table, resting paper with its grain,
- * drop shadows, the gutter crease and the fore-edge of the block, all in full
- * sun (the light itself is laid over everything by `over`). The DOM faces
- * above it have transparent backgrounds, so text stays native.
+ * the cloth spine of the cover, drop shadows, the gutter and the rim of the
+ * cover card beside an open page, all in full sun (the light itself is laid
+ * over everything by `over`). The DOM faces above it have transparent
+ * backgrounds, so text stays native.
  */
 
 import type { Fold } from "./curl";

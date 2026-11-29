@@ -10,7 +10,9 @@
  * landed on one of them, so the table never gets in the way of the pages.
  *
  * Lengths named in "units" are logical page units (the folio's --u), so the
- * still life keeps its proportions to the book at every window size.
+ * still life keeps its proportions to the book at every window size: the
+ * page is an A5 sheet 420 units wide, which makes a 9 cm cup some 106 units
+ * across and a desk pen about 270 units long.
  */
 
 import site from "@/content/site.json";
@@ -38,10 +40,10 @@ export type DeskApi = {
 
 export type Desk = {
   layout(l: DeskLayout): void;
-  /** Right fore-edge of the book (CSS px), or null with no pages on the right; turning: a leaf is in the air. */
+  /** Right edge of the book (CSS px), or null with no pages on the right; turning: a leaf is in the air. */
   book(right: number | null, turning: boolean): void;
-  /** Where the cup stands, for the light it gathers. */
-  cup(): { x: number; y: number; amount: number };
+  /** Where the cup stands and the radius of its coaster (units), for the light it gathers. */
+  cup(): { x: number; y: number; amount: number; radius: number };
   dispose(): void;
 };
 
@@ -52,11 +54,20 @@ const SY = 0.7891;
 const LIGHT = { x: -0.30406, y: -0.39093, z: 0.86876 };
 const SHADOW = "58, 36, 12";
 
-const COASTER_R = 47;
-const CUP_R = 31;
-const COFFEE_R = 24.6;
-const PEN_LEN = 150;
-const PEN_R = 3.8;
+const COASTER_R = 78;
+const CUP_R = 53;
+const COFFEE_R = 44;
+/** Canvas of the cup, wide enough for its shadow and its steam. */
+const CUP_SPRITE = 400;
+/** Oak kept clear between the book and the coaster, and how far the coaster may run off the table's edge. */
+const CUP_GAP = 16;
+const CUP_BLEED = 20;
+/** Room under the coaster for the flavour note, above the receipt. */
+const NOTE_ROOM = 52;
+const PEN_LEN = 270;
+const PEN_R = 5.2;
+/** How far the cover card stands out past the pages of the open book. */
+const RIM = 2.5;
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
@@ -130,13 +141,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     s.canvas.style.transform = `translate(${(x - half).toFixed(2)}px, ${(y - half).toFixed(2)}px)`;
   }
 
-  /** Table left of the open spread, and right of it (CSS px). */
-  const bookLeft = () => L.cx - L.W - 10 * L.u;
-  const bookRight = () => L.cx + L.W + 10 * L.u;
+  /** Outer edges of the open spread (CSS px): the table lies left of one and right of the other. */
+  const bookLeft = () => L.cx - L.W - RIM * L.u;
+  const bookRight = () => L.cx + L.W + RIM * L.u;
+  /** Top of the receipt tucked under the right-hand pages. */
+  const slipTop = () => L.top + L.H * 0.33;
 
   /* ------------------------------------------------------------------ cup */
 
-  const cupSprite = sprite(250, "cup");
+  const cupSprite = sprite(CUP_SPRITE, "cup");
   const cupStill = document.createElement("canvas");
   const note = document.createElement("p");
   note.className = "desk-note";
@@ -147,6 +160,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     tx: 0,
     ty: 0,
     placed: false,
+    // Life size where the table has room for it, smaller beside a book that leaves less.
+    k: 1,
     ripples: [] as Array<{ x: number; y: number; at: number }>,
     puffs: [] as Array<{ x: number; y: number; at: number; life: number; drift: number }>,
     nextPuff: 0,
@@ -155,21 +170,35 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     drawn: -1,
   };
 
+  /** The cup's canvas, addressed in the cup's own units whatever its scale. */
+  const cupArt = (canvas: HTMLCanvasElement): Sprite => ({
+    canvas,
+    ctx: canvas.getContext("2d")!,
+    size: CUP_SPRITE,
+    px: cupSprite.px * cup.k,
+  });
+
+  /**
+   * The cup keeps to the upper right of the table: clear of the book by a
+   * strip of oak, above the receipt with room for its note between them, and
+   * no farther off the table's edge than a coaster may hang.
+   */
   function cupBounds(): { x0: number; x1: number; y0: number; y1: number } {
-    const r = COASTER_R * L.u;
+    const r = COASTER_R * cup.k * L.u;
+    const x0 = bookRight() + CUP_GAP * L.u + r;
+    const y0 = r + 10;
     return {
-      x0: bookRight() + r + 4 * L.u,
-      x1: Math.max(bookRight() + r + 4 * L.u, L.vw - r - 8),
-      y0: r + 10,
-      y1: Math.max(r + 10, L.vh * 0.6),
+      x0,
+      x1: Math.max(x0, L.vw + CUP_BLEED * L.u - r),
+      y0,
+      y1: Math.max(y0, slipTop() - NOTE_ROOM * L.u - r),
     };
   }
 
   function paintCupStill(): void {
-    const s = cupSprite;
-    cupStill.width = s.canvas.width;
-    cupStill.height = s.canvas.height;
-    const still: Sprite = { canvas: cupStill, ctx: cupStill.getContext("2d")!, size: s.size, px: s.px };
+    cupStill.width = cupSprite.canvas.width;
+    cupStill.height = cupSprite.canvas.height;
+    const still = cupArt(cupStill);
     const ctx = begin(still);
     const circle = (r: number, x = 0, y = 0) => {
       ctx.beginPath();
@@ -177,13 +206,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     };
 
     // Linen coaster: a low disc with a hemmed edge, and the weave of the cloth.
-    castShadow(still, `rgba(${SHADOW}, 0.36)`, 3.4, SX * 2.2, SY * 2.2, () => {
+    castShadow(still, `rgba(${SHADOW}, 0.13)`, 11, SX * 5.5, SY * 5.5, () => {
       circle(COASTER_R);
       ctx.fill();
     });
-    const cloth = ctx.createRadialGradient(-10, -12, 6, 0, 0, COASTER_R);
+    castShadow(still, `rgba(${SHADOW}, 0.34)`, 3.2, SX * 2.2, SY * 2.2, () => {
+      circle(COASTER_R);
+      ctx.fill();
+    });
+    const cloth = ctx.createRadialGradient(-17, -20, 10, 0, 0, COASTER_R);
     cloth.addColorStop(0, "#e9dfcd");
-    cloth.addColorStop(1, "#d9ccb5");
+    cloth.addColorStop(1, "#d8cbb4");
     circle(COASTER_R);
     ctx.fillStyle = cloth;
     ctx.fill();
@@ -191,7 +224,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     circle(COASTER_R);
     ctx.clip();
     ctx.lineWidth = 0.55;
-    for (let i = -32; i <= 32; i++) {
+    const threads = Math.ceil(COASTER_R / 1.5);
+    for (let i = -threads; i <= threads; i++) {
       const at = i * 1.5;
       const a = 0.05 + 0.1 * hash(i + 40);
       const b = 0.05 + 0.1 * hash(i + 140);
@@ -211,57 +245,120 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.lineTo(COASTER_R, at + 0.7);
       ctx.stroke();
     }
+    // Slubs: here and there a thread of the linen runs thicker for a short way.
+    for (let i = 0; i < 46; i++) {
+      const along = hash(i + 300) > 0.5;
+      const x = (hash(i + 310) * 2 - 1) * COASTER_R;
+      const y = (hash(i + 320) * 2 - 1) * COASTER_R;
+      const len = 4 + 11 * hash(i + 330);
+      ctx.lineWidth = 0.7 + 0.5 * hash(i + 340);
+      ctx.strokeStyle = hash(i + 350) > 0.45 ? "rgba(255, 250, 240, 0.2)" : "rgba(112, 92, 66, 0.15)";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (along ? len : 0), y + (along ? 0 : len));
+      ctx.stroke();
+    }
+    // The cloth falls off a little towards its far edge.
+    const fall = ctx.createLinearGradient(-SX * COASTER_R, -SY * COASTER_R, SX * COASTER_R, SY * COASTER_R);
+    fall.addColorStop(0, "rgba(255, 250, 240, 0.1)");
+    fall.addColorStop(0.5, "rgba(255, 250, 240, 0)");
+    fall.addColorStop(1, "rgba(96, 74, 48, 0.1)");
+    ctx.fillStyle = fall;
+    ctx.fillRect(-COASTER_R, -COASTER_R, COASTER_R * 2, COASTER_R * 2);
     ctx.restore();
-    ctx.setLineDash([2.2, 1.7]);
-    ctx.lineWidth = 0.5;
+    ctx.setLineDash([2.6, 2]);
+    ctx.lineWidth = 0.55;
     ctx.strokeStyle = "rgba(112, 92, 66, 0.4)";
-    circle(COASTER_R - 3.6);
+    circle(COASTER_R - 5.2);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.lineWidth = 0.8;
-    ctx.strokeStyle = "rgba(104, 84, 60, 0.3)";
-    circle(COASTER_R - 0.4);
+    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = "rgba(104, 84, 60, 0.28)";
+    circle(COASTER_R - 0.45);
     ctx.stroke();
     ctx.strokeStyle = "rgba(255, 251, 242, 0.55)";
     ctx.beginPath();
-    ctx.arc(0, 0, COASTER_R - 0.9, Math.PI * 0.95, Math.PI * 1.6);
+    ctx.arc(0, 0, COASTER_R - 1.1, Math.PI * 0.95, Math.PI * 1.6);
     ctx.stroke();
 
     // The cup stands tall: a long soft shadow down the light, a darker one at its foot.
     ctx.lineCap = "round";
-    castShadow(still, `rgba(${SHADOW}, 0.2)`, 9, 0, 0, () => {
+    castShadow(still, `rgba(${SHADOW}, 0.19)`, 15, 0, 0, () => {
       ctx.lineWidth = CUP_R * 1.86;
       ctx.beginPath();
-      ctx.moveTo(SX * 8, SY * 8);
-      ctx.lineTo(SX * 40, SY * 40);
+      ctx.moveTo(SX * 14, SY * 14);
+      ctx.lineTo(SX * 66, SY * 66);
       ctx.stroke();
     });
-    castShadow(still, `rgba(${SHADOW}, 0.3)`, 4, 0, 0, () => {
+    castShadow(still, `rgba(${SHADOW}, 0.3)`, 6.5, 0, 0, () => {
       ctx.lineWidth = CUP_R * 1.96;
       ctx.beginPath();
-      ctx.moveTo(SX * 2, SY * 2);
-      ctx.lineTo(SX * 13, SY * 13);
+      ctx.moveTo(SX * 3.4, SY * 3.4);
+      ctx.lineTo(SX * 21, SY * 21);
       ctx.stroke();
     });
 
+    // Stoneware: cream glaze over a clay that shows through it in specks,
+    // thinner and warmer where it breaks over an edge.
+    const speckle = (seed: number, count: number, place: (i: number) => [number, number]) => {
+      for (let i = 0; i < count; i++) {
+        const [x, y] = place(i);
+        const pale = hash(i + seed + 0.5) > 0.82;
+        const r = pale ? 0.3 + 0.5 * hash(i + seed + 1.5) : 0.16 + 0.42 * Math.pow(hash(i + seed + 2.5), 2.2);
+        ctx.fillStyle = pale
+          ? `rgba(255, 252, 244, ${0.2 + 0.25 * hash(i + seed + 3.5)})`
+          : `rgba(122, 94, 64, ${0.12 + 0.3 * hash(i + seed + 4.5)})`;
+        circle(r, x, y);
+        ctx.fill();
+      }
+    };
+    const mottle = (seed: number, count: number, reach: number) => {
+      for (let i = 0; i < count; i++) {
+        const ang = hash(i + seed) * Math.PI * 2;
+        const dist = hash(i + seed + 0.3) * reach;
+        const x = Math.cos(ang) * dist;
+        const y = Math.sin(ang) * dist;
+        const r = 5 + 11 * hash(i + seed + 0.6);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const warm = hash(i + seed + 0.9) > 0.5;
+        g.addColorStop(0, warm ? "rgba(168, 138, 100, 0.07)" : "rgba(255, 253, 248, 0.09)");
+        g.addColorStop(1, warm ? "rgba(168, 138, 100, 0)" : "rgba(255, 253, 248, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    };
+
     // Handle, seen from above: a short bar of the same stoneware.
-    ctx.save();
-    ctx.rotate(0.36);
-    castShadow(still, `rgba(${SHADOW}, 0.3)`, 2.6, SX * 3, SY * 3, () => {
+    const handle = () => {
       ctx.beginPath();
-      ctx.roundRect(CUP_R - 4, -4.4, 20, 8.8, 4.2);
+      ctx.roundRect(CUP_R - 7, -7.5, 34, 15, 7.2);
+    };
+    ctx.save();
+    // Turned down the table, away from the book, so it stays on the coaster and in the window.
+    ctx.rotate(1.02);
+    castShadow(still, `rgba(${SHADOW}, 0.18)`, 7, SX * 7, SY * 7, () => {
+      handle();
       ctx.fill();
     });
-    const bar = ctx.createLinearGradient(0, -4.4, 0, 4.4);
+    castShadow(still, `rgba(${SHADOW}, 0.28)`, 2.6, SX * 2.6, SY * 2.6, () => {
+      handle();
+      ctx.fill();
+    });
+    const bar = ctx.createLinearGradient(0, -7.5, 0, 7.5);
     bar.addColorStop(0, "#f4eee3");
     bar.addColorStop(0.5, "#e3d9c9");
-    bar.addColorStop(1, "#c4b6a1");
-    ctx.beginPath();
-    ctx.roundRect(CUP_R - 4, -4.4, 20, 8.8, 4.2);
+    bar.addColorStop(1, "#c2b39d");
+    handle();
     ctx.fillStyle = bar;
     ctx.fill();
-    ctx.lineWidth = 0.4;
-    ctx.strokeStyle = "rgba(104, 84, 60, 0.35)";
+    ctx.save();
+    handle();
+    ctx.clip();
+    speckle(700, 26, (i) => [CUP_R - 5 + 30 * hash(i + 710), (hash(i + 720) * 2 - 1) * 7]);
+    ctx.restore();
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = "rgba(124, 98, 68, 0.26)";
+    handle();
     ctx.stroke();
     ctx.restore();
 
@@ -269,33 +366,50 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const body = ctx.createLinearGradient(-SX * CUP_R, -SY * CUP_R, SX * CUP_R, SY * CUP_R);
     body.addColorStop(0, "#f8f3ea");
     body.addColorStop(0.55, "#e7ddce");
-    body.addColorStop(1, "#cdbfab");
+    body.addColorStop(1, "#cbbda8");
     circle(CUP_R);
     ctx.fillStyle = body;
     ctx.fill();
-    ctx.lineWidth = 0.45;
-    ctx.strokeStyle = "rgba(104, 84, 60, 0.4)";
-    ctx.stroke();
     // The inside wall takes the light the other way round.
-    const wall = ctx.createLinearGradient(-SX * 27, -SY * 27, SX * 27, SY * 27);
-    wall.addColorStop(0, "#a99a84");
+    const wallR = CUP_R - 6.4;
+    const wall = ctx.createLinearGradient(-SX * wallR, -SY * wallR, SX * wallR, SY * wallR);
+    wall.addColorStop(0, "#a69781");
     wall.addColorStop(0.5, "#d3c7b5");
     wall.addColorStop(1, "#f1eadd");
-    circle(27.3);
+    circle(wallR);
     ctx.fillStyle = wall;
     ctx.fill();
-    ctx.lineWidth = 0.9;
-    ctx.strokeStyle = "rgba(255, 253, 248, 0.8)";
-    ctx.beginPath();
-    ctx.arc(0, 0, 29.2, Math.PI * 0.85, Math.PI * 1.72);
+    ctx.save();
+    circle(CUP_R);
+    ctx.clip();
+    mottle(500, 30, CUP_R);
+    speckle(600, 250, (i) => {
+      const ang = hash(i + 610) * Math.PI * 2;
+      const dist = COFFEE_R + (CUP_R - COFFEE_R) * Math.sqrt(hash(i + 620));
+      return [Math.cos(ang) * dist, Math.sin(ang) * dist];
+    });
+    ctx.restore();
+    // The glaze runs thin over the lip and the clay warms it; then the lit and the shaded arc of the rim.
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = "rgba(176, 142, 100, 0.22)";
+    circle(CUP_R - 3.3);
     ctx.stroke();
-    ctx.strokeStyle = "rgba(94, 76, 54, 0.22)";
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = "rgba(118, 94, 66, 0.3)";
+    circle(CUP_R - 0.3);
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(255, 253, 248, 0.78)";
     ctx.beginPath();
-    ctx.arc(0, 0, 29.2, -Math.PI * 0.1, Math.PI * 0.62);
+    ctx.arc(0, 0, CUP_R - 3.2, Math.PI * 0.85, Math.PI * 1.72);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(94, 76, 54, 0.2)";
+    ctx.beginPath();
+    ctx.arc(0, 0, CUP_R - 3.2, -Math.PI * 0.1, Math.PI * 0.62);
     ctx.stroke();
 
     // Coffee: a dark mirror, shaded by the wall on the side of the window.
-    const coffee = ctx.createRadialGradient(2.5, 3.5, 2, 0, 0, COFFEE_R);
+    const coffee = ctx.createRadialGradient(4.3, 6, 3.4, 0, 0, COFFEE_R);
     coffee.addColorStop(0, "#1d120b");
     coffee.addColorStop(0.75, "#2a1a10");
     coffee.addColorStop(1, "#40281a");
@@ -305,43 +419,43 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.save();
     circle(COFFEE_R);
     ctx.clip();
-    const shade = ctx.createRadialGradient(SX * 7, SY * 7, COFFEE_R * 0.72, SX * 7, SY * 7, COFFEE_R * 1.3);
+    const shade = ctx.createRadialGradient(SX * 12, SY * 12, COFFEE_R * 0.72, SX * 12, SY * 12, COFFEE_R * 1.3);
     shade.addColorStop(0, "rgba(8, 4, 2, 0)");
     shade.addColorStop(1, "rgba(8, 4, 2, 0.6)");
     ctx.fillStyle = shade;
     ctx.fillRect(-COFFEE_R, -COFFEE_R, COFFEE_R * 2, COFFEE_R * 2);
     // The window, mirrored: two soft panes.
     ctx.rotate(-0.42);
-    for (const x of [-1.5, 6.4]) {
-      castShadow(still, "rgba(255, 238, 212, 0.2)", 1.8, 0, 0, () => {
+    for (const x of [-2.6, 11]) {
+      castShadow(still, "rgba(255, 238, 212, 0.2)", 3, 0, 0, () => {
         ctx.beginPath();
-        ctx.roundRect(x + 2, -1, 6.2, 12.5, 1);
+        ctx.roundRect(x + 3.4, -1.7, 10.6, 21.4, 1.7);
         ctx.fill();
       });
     }
     ctx.restore();
     // The thin amber ring where the coffee climbs the wall.
-    ctx.lineWidth = 0.85;
+    ctx.lineWidth = 1.4;
     ctx.strokeStyle = "rgba(168, 112, 58, 0.5)";
-    circle(COFFEE_R - 0.3);
+    circle(COFFEE_R - 0.5);
     ctx.stroke();
-    ctx.lineWidth = 0.5;
+    ctx.lineWidth = 0.8;
     ctx.strokeStyle = "rgba(255, 228, 190, 0.5)";
     ctx.beginPath();
-    ctx.arc(0, 0, COFFEE_R - 1.1, Math.PI * 0.08, Math.PI * 0.5);
+    ctx.arc(0, 0, COFFEE_R - 1.9, Math.PI * 0.08, Math.PI * 0.5);
     ctx.stroke();
-    ctx.lineWidth = 0.35;
+    ctx.lineWidth = 0.5;
     ctx.strokeStyle = "rgba(226, 190, 146, 0.6)";
-    for (let i = 0; i < 6; i++) {
-      const ang = Math.PI * (1.02 + 0.07 * i + 0.05 * hash(i));
-      const dist = COFFEE_R - 2.4 - 2.2 * hash(i + 9);
-      circle(0.45 + 0.6 * hash(i + 3), Math.cos(ang) * dist, Math.sin(ang) * dist);
+    for (let i = 0; i < 9; i++) {
+      const ang = Math.PI * (1.0 + 0.05 * i + 0.04 * hash(i));
+      const dist = COFFEE_R - 3.6 - 3.6 * hash(i + 9);
+      circle(0.6 + 0.9 * hash(i + 3), Math.cos(ang) * dist, Math.sin(ang) * dist);
       ctx.stroke();
     }
   }
 
   function paintCup(t: number): void {
-    const s = cupSprite;
+    const s = cupArt(cupSprite.canvas);
     const ctx = begin(s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (cupStill.width > 1) ctx.drawImage(cupStill, 0, 0);
@@ -351,23 +465,23 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (cup.ripples.length) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(0, 0, COFFEE_R - 0.6, 0, Math.PI * 2);
+      ctx.arc(0, 0, COFFEE_R - 1, 0, Math.PI * 2);
       ctx.clip();
       for (const r of cup.ripples) {
         const k = (t - r.at) / 1.7;
         for (let ring = 0; ring < 3; ring++) {
           const kk = k - ring * 0.13;
           if (kk <= 0 || kk >= 1) continue;
-          const rad = 1.5 + 34 * Math.pow(kk, 0.8);
+          const rad = 2.5 + 60 * Math.pow(kk, 0.8);
           const a = Math.pow(1 - kk, 1.6) * (1 - ring * 0.22);
-          ctx.lineWidth = 0.9;
+          ctx.lineWidth = 1.4;
           ctx.strokeStyle = `rgba(255, 232, 198, ${0.4 * a})`;
           ctx.beginPath();
           ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
           ctx.stroke();
           ctx.strokeStyle = `rgba(0, 0, 0, ${0.34 * a})`;
           ctx.beginPath();
-          ctx.arc(r.x, r.y, rad + 1.2, 0, Math.PI * 2);
+          ctx.arc(r.x, r.y, rad + 2, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
@@ -377,9 +491,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     for (const p of cup.puffs) {
       const k = (t - p.at) / p.life;
       if (k <= 0 || k >= 1) continue;
-      const x = p.x + (10 * k + 3 * Math.sin(k * 5 + p.drift)) * 1.2;
-      const y = p.y - 16 * k + 2 * Math.cos(k * 4 + p.drift);
-      const rad = 6 + 20 * k;
+      const x = p.x + (17 * k + 5 * Math.sin(k * 5 + p.drift)) * 1.2;
+      const y = p.y - 27 * k + 3.4 * Math.cos(k * 4 + p.drift);
+      const rad = 10 + 34 * k;
       const a = 0.17 * Math.sin(Math.PI * Math.pow(k, 0.7));
       const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
       g.addColorStop(0, `rgba(255, 252, 246, ${a})`);
@@ -391,7 +505,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   function puff(now: number, strong: boolean): void {
     const ang = Math.random() * Math.PI * 2;
-    const dist = Math.random() * 12;
+    const dist = Math.random() * 20;
     cup.puffs.push({
       x: Math.cos(ang) * dist,
       y: Math.sin(ang) * dist,
@@ -401,35 +515,46 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     });
   }
 
-  /** The note sits under the coaster, on the table: never over the book, never off the edge. */
+  /**
+   * The note sits on the table under the coaster: clear of the book, inside
+   * the window, and above the receipt, drawn out or not. Should the room
+   * under the coaster ever run out, it moves above the coaster instead.
+   */
   function placeNote(): void {
-    const lo = bookRight();
+    const lo = bookRight() + 10 * L.u;
     const hi = L.vw - 8;
     note.style.maxWidth = `${Math.max(60, hi - lo).toFixed(0)}px`;
     const half = note.offsetWidth / 2;
+    const tall = note.offsetHeight;
     const x = clamp(cup.x, lo + half, Math.max(lo + half, hi - half));
-    note.style.transform = `translate(${(x - half).toFixed(1)}px, ${(cup.y + (COASTER_R + 9) * L.u).toFixed(1)}px)`;
+    const reach = (COASTER_R * cup.k + 9) * L.u;
+    let y = cup.y + reach;
+    if (y + tall > slipTop() - 4 * L.u) y = Math.max(4, cup.y - reach - tall);
+    note.style.transform = `translate(${(x - half).toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
   /** The small type by the pen: beside the barrel, on whichever side has table for it. */
   function placeHint(): void {
     const half = hint.offsetWidth / 2;
+    const tall = hint.offsetHeight / 2;
     const lo = 6 + half;
-    const hi = Math.max(lo, bookLeft() - half);
+    const hi = Math.max(lo, bookLeft() - 8 * L.u - half);
+    // Far enough from the barrel that the type clears it at any angle.
+    const off = (PEN_R + 5) * L.u + Math.abs(Math.sin(pen.a)) * half + Math.abs(Math.cos(pen.a)) * tall;
     let side = Math.cos(pen.a) >= 0 ? 1 : -1;
-    let x = pen.x - Math.sin(pen.a) * side * 22 * L.u;
+    let x = pen.x - Math.sin(pen.a) * side * off;
     if (x < lo || x > hi) {
       side = -side;
-      x = pen.x - Math.sin(pen.a) * side * 22 * L.u;
+      x = pen.x - Math.sin(pen.a) * side * off;
     }
-    const y = pen.y + Math.cos(pen.a) * side * 22 * L.u;
-    hint.style.transform = `translate(${(clamp(x, lo, hi) - half).toFixed(1)}px, ${(y - hint.offsetHeight / 2).toFixed(1)}px)`;
+    const y = pen.y + Math.cos(pen.a) * side * off;
+    hint.style.transform = `translate(${(clamp(x, lo, hi) - half).toFixed(1)}px, ${(y - tall).toFixed(1)}px)`;
   }
 
   function tapCup(px: number, py: number): void {
     // The ring starts where the finger was, if that was over the coffee.
-    let x = (px - cup.x) / L.u;
-    let y = (py - cup.y) / L.u;
+    let x = (px - cup.x) / (L.u * cup.k);
+    let y = (py - cup.y) / (L.u * cup.k);
     const d = Math.hypot(x, y);
     if (d > COFFEE_R - 4) {
       x = (x / d) * (COFFEE_R - 6) * 0.4;
@@ -449,14 +574,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /* ------------------------------------------------------------------ pen */
 
-  const penSprite = sprite(PEN_LEN + 40, "pen");
+  const penSprite = sprite(PEN_LEN + 76, "pen");
   const hint = document.createElement("button");
   hint.type = "button";
   hint.className = "desk-hint";
   hint.tabIndex = -1;
   hint.textContent = site.desk.pen.hint;
   host.appendChild(hint);
-  const pen = { x: 0, y: 0, a: -0.5, vx: 0, vy: 0, va: 0, placed: false, drawn: NaN, hintTimer: 0 };
+  const pen = { x: 0, y: 0, a: -1.24, vx: 0, vy: 0, va: 0, placed: false, drawn: NaN, hintTimer: 0 };
 
   type Stops = Array<[number, string]>;
   /** Shading across a cylinder lying on the table at angle a, as gradient stops from one side to the other. */
@@ -483,87 +608,150 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     return stops;
   }
 
+  /*
+   * The pen, from its cap end at −half to its point at +half: a capped
+   * barrel of aged champagne brass with a satin, brushed finish, a grip of
+   * dark oiled walnut, a brass cone and a fine steel point, and a slim brass
+   * clip along the cap.
+   */
+  const PEN_GRIP = 44;
+  const PEN_CONE = 26;
+  const PEN_POINT = 10;
+
   function paintPen(): void {
     const s = penSprite;
     const ctx = begin(s);
     const a = pen.a;
     const half = PEN_LEN / 2;
-    const brass = cylinder(a, [112, 90, 54], [197, 170, 126], [236, 220, 184], 0.9);
-    const grip = cylinder(a, [22, 18, 15], [56, 48, 41], [112, 100, 88], 0.28);
+    const cone0 = half - PEN_POINT - PEN_CONE;
+    const grip0 = cone0 - PEN_GRIP;
+    const brass = cylinder(a, [124, 106, 78], [186, 166, 132], [224, 211, 184], 0.36);
+    const walnut = cylinder(a, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
+    const steel = cylinder(a, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
     const grad = (stops: Stops, r: number) => {
       const g = ctx.createLinearGradient(0, -r, 0, r);
       for (const [t, c] of stops) g.addColorStop(t, c);
       return g;
     };
+    // Half-width of the pen at a point along it.
+    const radius = (x: number) =>
+      x <= cone0 ? PEN_R : x <= half - PEN_POINT ? mix(PEN_R, 1.7, (x - cone0) / PEN_CONE) : mix(1.7, 0.45, (x - (half - PEN_POINT)) / PEN_POINT);
     const outline = () => {
       ctx.beginPath();
-      ctx.moveTo(-half + 2, -PEN_R);
-      ctx.lineTo(half - 23, -PEN_R);
-      ctx.lineTo(half - 7, -1.3);
-      ctx.lineTo(half, -0.35);
-      ctx.lineTo(half, 0.35);
-      ctx.lineTo(half - 7, 1.3);
-      ctx.lineTo(half - 23, PEN_R);
-      ctx.lineTo(-half + 2, PEN_R);
-      ctx.quadraticCurveTo(-half, PEN_R, -half, PEN_R - 2);
-      ctx.lineTo(-half, -PEN_R + 2);
-      ctx.quadraticCurveTo(-half, -PEN_R, -half + 2, -PEN_R);
+      ctx.moveTo(-half + 2.6, -PEN_R);
+      ctx.lineTo(cone0, -PEN_R);
+      ctx.lineTo(half - PEN_POINT, -1.7);
+      ctx.lineTo(half, -0.45);
+      ctx.lineTo(half, 0.45);
+      ctx.lineTo(half - PEN_POINT, 1.7);
+      ctx.lineTo(cone0, PEN_R);
+      ctx.lineTo(-half + 2.6, PEN_R);
+      ctx.quadraticCurveTo(-half, PEN_R, -half, PEN_R - 2.6);
+      ctx.lineTo(-half, -PEN_R + 2.6);
+      ctx.quadraticCurveTo(-half, -PEN_R, -half + 2.6, -PEN_R);
       ctx.closePath();
     };
     ctx.rotate(a);
-    // It lies on the table: a soft shadow down the light and a dark line of contact.
-    castShadow(s, `rgba(${SHADOW}, 0.4)`, 3, SX * 2.8, SY * 2.8, () => {
-      outline();
-      ctx.fill();
-    });
-    castShadow(s, `rgba(${SHADOW}, 0.5)`, 0.9, SX * 0.9, SY * 0.9, () => {
-      outline();
-      ctx.fill();
-    });
+    // It lies on the oak in the afternoon sun: a wide soft shadow down the
+    // light, a nearer one, and the close shade right under the barrel, all
+    // in the warm umber of the shadow of the book.
+    for (const [alpha, blur, reach] of [
+      [0.16, 6.5, 4.4],
+      [0.22, 2.2, 1.8],
+      [0.26, 0.85, 0.5],
+    ]) {
+      castShadow(s, `rgba(${SHADOW}, ${alpha})`, blur, SX * reach, SY * reach, () => {
+        outline();
+        ctx.fill();
+      });
+    }
     ctx.save();
     outline();
     ctx.clip();
-    // Barrel in brushed brass, grip in dark resin, then the brass cone of the tip.
+    // Barrel and cap in brass, then the grip in walnut.
     ctx.fillStyle = grad(brass, PEN_R);
-    ctx.fillRect(-half, -PEN_R, PEN_LEN, PEN_R * 2);
-    ctx.fillStyle = grad(grip, PEN_R);
-    ctx.fillRect(half - 51, -PEN_R, 28, PEN_R * 2);
-    ctx.fillRect(half - 7, -PEN_R, 7, PEN_R * 2);
-    // Fine lines along the brushed barrel.
-    for (let i = 0; i < 7; i++) {
-      const y = (hash(i + 20) * 2 - 1) * PEN_R * 0.86;
-      ctx.fillStyle = hash(i) > 0.5 ? "rgba(255, 246, 222, 0.1)" : "rgba(70, 50, 20, 0.07)";
-      ctx.fillRect(-half + 4, y, PEN_LEN - 58, 0.28);
+    ctx.fillRect(-half, -PEN_R, grip0 + half, PEN_R * 2);
+    ctx.fillStyle = grad(walnut, PEN_R);
+    ctx.fillRect(grip0, -PEN_R, PEN_GRIP, PEN_R * 2);
+    // The cone and the point narrow, and their shading narrows with them.
+    for (let x = cone0; x < half; x += 1) {
+      const r = radius(x + 0.5);
+      ctx.fillStyle = grad(x < half - PEN_POINT ? brass : steel, r);
+      ctx.fillRect(x, -r, 1.06, r * 2);
     }
-    // Knurling on the grip, and the seams between the parts.
-    ctx.fillStyle = "rgba(0, 0, 0, 0.26)";
-    for (let x = half - 49.4; x < half - 24; x += 1.25) ctx.fillRect(x, -PEN_R, 0.42, PEN_R * 2);
-    ctx.fillStyle = "rgba(60, 42, 18, 0.5)";
-    for (const x of [-half + 4.2, half - 53.6, half - 51.2, half - 23.2]) ctx.fillRect(x, -PEN_R, 0.45, PEN_R * 2);
-    ctx.fillStyle = "rgba(255, 244, 214, 0.34)";
-    for (const x of [-half + 4.7, half - 53.1]) ctx.fillRect(x, -PEN_R, 0.4, PEN_R * 2);
+    // Brushed along its length: many fine short lines, lighter and darker than the metal.
+    for (let i = 0; i < 64; i++) {
+      const y = (hash(i + 20) * 2 - 1) * PEN_R * 0.9;
+      const x = -half + 3 + hash(i + 90) * (grip0 + half - 30);
+      const len = 14 + 60 * hash(i + 160);
+      ctx.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
+      ctx.fillRect(x, y, Math.min(len, grip0 - 1 - x), 0.26);
+    }
+    // Patina: where a hand has held it the brass has gone a shade deeper, in soft patches.
+    for (let i = 0; i < 12; i++) {
+      const x = -half + 8 + hash(i + 400) * (grip0 + half - 16);
+      const y = (hash(i + 410) * 2 - 1) * PEN_R * 0.6;
+      const reach = 9 + 16 * hash(i + 420);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1, 0.34);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+      const deep = hash(i + 430) > 0.4;
+      g.addColorStop(0, deep ? "rgba(104, 82, 50, 0.1)" : "rgba(255, 244, 222, 0.07)");
+      g.addColorStop(1, deep ? "rgba(104, 82, 50, 0)" : "rgba(255, 244, 222, 0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
+      ctx.restore();
+    }
+    // Fine knurling on the walnut: close rings, each with a hair of light on its near side.
+    for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
+      ctx.fillStyle = "rgba(20, 14, 9, 0.2)";
+      ctx.fillRect(x, -PEN_R, 0.36, PEN_R * 2);
+      ctx.fillStyle = "rgba(190, 168, 142, 0.07)";
+      ctx.fillRect(x + 0.42, -PEN_R, 0.3, PEN_R * 2);
+    }
+    // Seams: the end of the cap, where the cap meets the barrel, and the brass rings that hold the grip.
+    const seam = (x: number, strength: number) => {
+      ctx.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
+      ctx.fillRect(x, -PEN_R, 0.42, PEN_R * 2);
+      ctx.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
+      ctx.fillRect(x + 0.46, -PEN_R, 0.36, PEN_R * 2);
+    };
+    seam(-half + 5.6, 0.8);
+    seam(-half + 104, 1);
+    seam(-half + 106.4, 0.55);
+    for (const x of [grip0 - 2.6, cone0]) {
+      ctx.fillStyle = grad(brass, PEN_R);
+      ctx.fillRect(x, -PEN_R, 2.6, PEN_R * 2);
+      seam(x - 0.2, 0.9);
+      seam(x + 2.4, 0.6);
+    }
+    seam(half - PEN_POINT - 0.3, 0.7);
     ctx.restore();
-    ctx.lineWidth = 0.3;
-    ctx.strokeStyle = "rgba(60, 42, 18, 0.45)";
-    outline();
-    ctx.stroke();
-    // The clip, a slim dark bar sprung from the cap.
+    // The clip: a slim bar of the same brass, sprung from the end of the cap.
     const clip = () => {
       ctx.beginPath();
-      ctx.roundRect(-half + 4.4, -1.25, 38, 2.5, 1.2);
+      ctx.roundRect(-half + 7.2, -1.45, 70, 2.9, 1.45);
     };
-    castShadow(s, `rgba(${SHADOW}, 0.42)`, 0.9, SX * 1.1, SY * 1.1, () => {
+    castShadow(s, `rgba(${SHADOW}, 0.3)`, 1.1, SX * 1.3, SY * 1.3, () => {
       clip();
       ctx.fill();
     });
     clip();
-    ctx.fillStyle = grad(cylinder(a, [26, 21, 17], [62, 53, 45], [128, 114, 100], 0.4), 1.25);
+    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), 1.45);
+    ctx.fill();
+    // Where the clip is fixed to the cap, and the small boss at its free end.
+    ctx.fillStyle = "rgba(84, 64, 34, 0.3)";
+    ctx.fillRect(-half + 12.4, -1.45, 0.4, 2.9);
+    ctx.beginPath();
+    ctx.arc(-half + 74.4, 0, 1.9, 0, Math.PI * 2);
+    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), 1.9);
     ctx.fill();
     pen.drawn = a;
   }
 
   function penBounds(): { x0: number; x1: number; y0: number; y1: number } {
-    return { x0: 8, x1: Math.max(16, bookLeft() - 4 * L.u), y0: 8, y1: L.vh - 8 };
+    return { x0: 8, x1: Math.max(16, bookLeft() - 12 * L.u), y0: 8, y1: L.vh - 8 };
   }
 
   /** Keep both ends of the pen on the table; a wall gives a soft bounce. */
@@ -680,8 +868,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (p.x > L.vw - m) (p.x = L.vw - m), (p.vx = -Math.abs(p.vx) * 0.3);
     if (p.y < m) (p.y = m), (p.vy = Math.abs(p.vy) * 0.3);
     if (p.y > L.vh - m) (p.y = L.vh - m), (p.vy = -Math.abs(p.vy) * 0.3);
-    const x0 = bookLeft() - m * 0.5;
-    const x1 = bookRight() + m * 0.5;
+    const x0 = bookLeft() - m;
+    const x1 = bookRight() + m;
     if (p.x > x0 && p.x < x1) {
       const toLeft = p.x - x0 < x1 - p.x;
       p.x = toLeft ? x0 : x1;
@@ -786,9 +974,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const dy = y - pen.y;
     const along = (dx * Math.cos(pen.a) + dy * Math.sin(pen.a)) / L.u;
     const across = (-dx * Math.sin(pen.a) + dy * Math.cos(pen.a)) / L.u;
-    return Math.abs(along) <= PEN_LEN / 2 + 4 && Math.abs(across) <= 9 ? along : null;
+    return Math.abs(along) <= PEN_LEN / 2 + 4 && Math.abs(across) <= 10 ? along : null;
   }
-  const onCup = (x: number, y: number) => Math.hypot(x - cup.x, y - cup.y) <= COASTER_R * L.u;
+  const onCup = (x: number, y: number) => Math.hypot(x - cup.x, y - cup.y) <= COASTER_R * cup.k * L.u;
 
   function showHint(): void {
     hint.dataset.on = "1";
@@ -902,7 +1090,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         // A tap near an end spins the pen about its middle; one on the barrel rolls it aside.
         const end = Math.abs(g.s) / (PEN_LEN / 2);
         if (end > 0.35) {
-          pen.va += (g.s > 0 ? 1 : -1) * (5 + 5 * end) * (hash(clock) > 0.5 ? 1 : -1);
+          pen.va += (g.s > 0 ? 1 : -1) * (1.6 + 1.8 * end) * (hash(clock) > 0.5 ? 1 : -1);
         } else {
           const side = hash(clock + 1) > 0.5 ? 1 : -1;
           pen.vx += -Math.sin(pen.a) * side * 110 * L.u;
@@ -1084,9 +1272,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         placeSlip();
         return;
       }
+      const margin = l.vw - (l.cx + l.W);
+      // The cup at life size needs its coaster's width of table; with less, it is a smaller cup.
+      cup.k = clamp((margin / l.u - RIM - CUP_GAP + CUP_BLEED) / (2 * COASTER_R), 0.6, 1);
+      cupSprite.size = CUP_SPRITE * cup.k;
       for (const s of [cupSprite, penSprite, ...petals.map((p) => p.sprite)]) fit(s);
 
-      const margin = l.vw - (l.cx + l.W);
       const cb = cupBounds();
       if (!cup.placed) {
         cup.tx = l.cx + l.W + margin * 0.54;
@@ -1103,9 +1294,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       paintCup(clock);
 
       if (!pen.placed) {
+        // Left where it was put down: leaning a little off the upright, low on the table left of the book.
         pen.x = (l.cx - l.W) * 0.5;
-        pen.y = l.top + l.H - 96 * l.u;
-        pen.a = -0.52;
+        pen.y = l.top + l.H - 150 * l.u;
+        pen.a = -1.24;
         pen.placed = true;
       }
       pen.vx = pen.vy = pen.va = 0;
@@ -1138,7 +1330,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         placeSlip();
       }
     },
-    cup: () => ({ x: cup.x, y: cup.y, amount: L.show ? 1 : 0 }),
+    cup: () => ({ x: cup.x, y: cup.y, amount: L.show ? 1 : 0, radius: COASTER_R * cup.k }),
     dispose() {
       disposed = true;
       cancelAnimationFrame(raf);

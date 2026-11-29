@@ -46,7 +46,8 @@ export type OverScene = {
   a: OverFace;
   b: OverFace;
   open: number;
-  alpha: number;
+  /** Leaves resting left and right of the spine, as a share of the block: the height of each arch. */
+  stacks: [number, number];
   shadow: number;
   skirt: number;
   bleed: number;
@@ -61,8 +62,8 @@ export type LightScene = {
   ease: [number, number];
   /** Flat part of a turning leaf: its side, its fold, and the share its upper face is spared. */
   curl: null | { side: 1 | -1; fold: Fold; spare: number };
-  /** The cup on the table: its centre (CSS px) and how much of its light shows. */
-  cup: { x: number; y: number; amount: number };
+  /** The cup on the table: its centre (CSS px), how much of its light shows, the radius of its coaster (logical). */
+  cup: { x: number; y: number; amount: number; radius: number };
 };
 
 export type Over = {
@@ -312,6 +313,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.uniform4f(leaf.u("uFaceB"), s.b.paper, s.b.seed, inkB ? 1 : 0, 0);
         gl.uniform1f(leaf.u("uSkirt"), s.skirt);
         gl.uniform1f(leaf.u("uOpen"), s.open);
+        gl.uniform2f(leaf.u("uStacks"), s.stacks[0], s.stacks[1]);
         gl.uniform1f(leaf.u("uBleed"), s.bleed);
         gl.activeTexture(gl.TEXTURE3);
         gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
@@ -321,7 +323,6 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.bindTexture(gl.TEXTURE_2D, ta.tex);
         gl.uniform1i(leaf.u("uCast"), 4);
         gl.uniform1f(leaf.u("uCastGain"), s.shadow);
-        gl.uniform1f(leaf.u("uAlpha"), s.alpha);
         gl.bindVertexArray(mesh);
         // Two passes, far side first. The winding makes the front of every
         // triangle face A, whichever stack the leaf lifts from, so the
@@ -354,7 +355,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       } else {
         gl.uniform3f(lightProg.u("uCurl"), 0, 1, 0);
       }
-      gl.uniform3f(lightProg.u("uCup"), light.cup.x, light.cup.y, light.cup.amount);
+      gl.uniform4f(lightProg.u("uCup"), light.cup.x, light.cup.y, light.cup.amount, light.cup.radius);
       gl.bindVertexArray(tri);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);

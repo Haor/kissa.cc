@@ -15,16 +15,7 @@ export const viewport: Viewport = {
 };
 
 // Self-hosted subsets from scripts/gen-fonts.ts; @font-face lives in globals.css.
-const FONTS = [
-  "kissa-type-400",
-  "kissa-type-400-italic",
-  "kissa-type-700",
-  "kissa-display-400",
-  "kissa-book-400",
-  "kissa-book-500",
-  "kissa-mincho-400",
-  "kissa-marks-400",
-];
+const FONTS = ["kissa-type-400", "kissa-type-700", "kissa-mincho-400", "kissa-marks-400"];
 
 // Runs before first paint, so the folio layout applies without a flash of
 // the no-script page list.

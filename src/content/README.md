@@ -11,8 +11,8 @@
    否则线上会用系统字体回退显示这些字符。
 4. 推送到 `master`，Cloudflare Pages 自动构建。
 
-站点按原样显示每个字符串，不会改变大小写。箭头和对勾只有 `→ ← ↗ ↺ ✓` 这五个可用
-（由 `scripts/gen-marks.py` 绘制），用到其他符号前先确认字体里有。日文字符由 Zen Old Mincho 子集提供，
+站点按原样显示每个字符串，不会改变大小写。全站拉丁文字只用一款等宽字体（Kissa Type，常规与粗体两个字重，没有斜体），
+它自带 `→ ←`；`↗ ↺ ✓` 由 `scripts/gen-marks.py` 按同样的字宽和笔画补画。用到其他符号前先确认字体里有。日文字符由 Zen Old Mincho 子集提供，
 目前只含 `喫茶椎名晴樹`。
 
 ## 结构
@@ -25,7 +25,7 @@
   "cover": {                                          // 封面：浅拿铁卡 + 米白纸贴签
     "label": {
       "title",                                        // 主标 AS I DREAMED，贴签上最大的一行，不换行
-      "subtitle",                                     // 斜体副标 personal folio · Kissa
+      "subtitle",                                     // 副标 personal folio · Kissa
       "vertical",                                     // 右侧竖排日文
       "formula": [{ "key", "value" }],                // 配方表，固定三行，key 自带冒号
       "site", "mark"                                  // 贴签底行：KISSA.CC … NO. 03 · 2026
@@ -61,7 +61,7 @@
     "folio", "intro",
     "projects": [{ "title", "note", "links": [{ "label", "href" }] }],   // 最多 4 个，label 后自动加 ↗
     "moreLabel",
-    "more": [{ "title", "by", "byIsHandle", "href" }],                   // 最多 2 行
+    "more": [{ "title", "by", "byIsHandle", "href" }],                   // 最多 2 行；byIsHandle 为 false 时 by 用更浅的墨色
     "prev", "page", "next"
   },
 
@@ -77,7 +77,7 @@
     "folio", "intro", "contactLabel",
     "contacts": [{ "key", "value", "href", "copy" }], // href 非空：整行是链接；href 为空：行尾是 Copy 按钮，复制 copy
     "copyLabel", "copiedLabel",
-    "closing",                                        // 页尾一行斜体落款
+    "closing",                                        // 页尾一行落款
     "prev", "page", "next"
   },
 
@@ -91,9 +91,10 @@
 }
 ```
 
-每页都有 `prev` 和 `next`：桌面双页模式只显示外侧的那一个，窄屏单叶模式两个都显示。
+每页都有 `prev` 和 `next`：宽屏展示整个跨页时只显示外侧的那一个，窄屏一次只看一页时两个都显示。
 
-每页的空间是固定的（逻辑尺寸 420 × 588）。增加条目前先确认页面还放得下：
+每页的空间是固定的（宽屏逻辑尺寸 420 × 588；窄屏每页约 340 个单位宽，等宽字体每个字符占字号的 0.55 倍，
+加长文案前按这个宽度估一下会不会折行）。增加条目前先确认页面还放得下：
 Page 07 保持 4 个项目和 2 行附注；封面主标只有一行；小票的 `title` 不超过 22 个字符、`total` 不超过 25 个字符。
 
 Page 03 的五幅画面、Page 04 的墨点分布、Page 05 的网络和 Page 06 的游戏是程序绘制的，

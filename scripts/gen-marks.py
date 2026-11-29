@@ -1,9 +1,10 @@
-"""Draw the five marks the text faces do not have: arrows and a tick.
+"""Draw the marks the text face does not have: two arrows and a tick.
 
-Courier Prime, Cutive and Lora carry no arrows, so the folio sets them from
-this small font ("Kissa Marks"), drawn to sit beside Courier Prime: the same
-600-unit advance, the same 66-unit monoline stroke with round ends, centred
-on the height of the Courier Prime hyphen.
+FF Magda Clean Mono carries → and ← but no ↗, ↺ or ✓, so the folio sets
+those from this small font ("Kissa Marks"), drawn to sit beside Magda: the
+same 550-unit advance, the same 70-unit monoline stroke with round ends, on
+the axis of Magda's own arrows, with the same vertical metrics. → and ← are
+drawn too, as a fallback; the text face comes first and sets its own.
 
 Usage: python3 gen-marks.py <output.woff2>
 """
@@ -15,10 +16,10 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 UPM = 1000
-ADVANCE = 600
-STROKE = 66
-AXIS = 284  # centre of the Courier Prime hyphen
-ASCENT, DESCENT = 781, -342
+ADVANCE = 550
+STROKE = 70
+AXIS = 281  # axis of the Magda arrows; its hyphen sits four units higher
+ASCENT, DESCENT = 815, -185
 OVERLAP_SIMPLE = 0x40
 
 Point = tuple[float, float]
@@ -58,11 +59,11 @@ def arc(centre: Point, radius: float, start: float, end: float, width: float = S
 
 
 def arrow_right() -> list[list[Point]]:
-    tip = (522, AXIS)
+    tip = (512, AXIS)
     return [
-        capsule((78, AXIS), tip),
-        capsule((372, AXIS + 150), tip),
-        capsule((372, AXIS - 150), tip),
+        capsule((34, AXIS), tip),
+        capsule((296, AXIS + 192), tip),
+        capsule((296, AXIS - 192), tip),
     ]
 
 
@@ -71,18 +72,19 @@ def mirror(contours: list[list[Point]]) -> list[list[Point]]:
 
 
 def arrow_up_right() -> list[list[Point]]:
-    tip = (478, AXIS + 178)
+    # Magda's → turned an eighth of a circle: the barbs lie along the cell.
+    tip = (453, AXIS + 176)
     return [
-        capsule((122, AXIS - 178), tip),
-        capsule((tip[0] - 232, tip[1]), tip),
-        capsule((tip[0], tip[1] - 232), tip),
+        capsule((97, AXIS - 180), tip),
+        capsule((tip[0] - 250, tip[1]), tip),
+        capsule((tip[0], tip[1] - 250), tip),
     ]
 
 
 def arrow_anticlockwise() -> list[list[Point]]:
     # As tall as a capital, so the open ring still reads at small sizes.
-    centre = (300, 290)
-    radius = 228
+    centre = (275, 296)
+    radius = 216
     head = 128.0
     gap = 78.0
     tip = (centre[0] + radius * math.cos(math.radians(head)), centre[1] + radius * math.sin(math.radians(head)))
@@ -91,13 +93,13 @@ def arrow_anticlockwise() -> list[list[Point]]:
     barbs = []
     for swing in (-50, 36):
         t = travel + math.pi + math.radians(swing)
-        barbs.append(capsule((tip[0] + 178 * math.cos(t), tip[1] + 178 * math.sin(t)), tip))
+        barbs.append(capsule((tip[0] + 176 * math.cos(t), tip[1] + 176 * math.sin(t)), tip))
     return arc(centre, radius, head + gap - 360, head) + barbs
 
 
 def tick() -> list[list[Point]]:
-    knee = (252, AXIS - 168)
-    return [capsule((112, AXIS - 20), knee), capsule(knee, (498, AXIS + 226))]
+    knee = (228, AXIS - 172)
+    return [capsule((92, AXIS - 22), knee), capsule(knee, (462, AXIS + 232))]
 
 
 GLYPHS = {
@@ -133,7 +135,7 @@ def build(output: str) -> None:
     fb.setupHorizontalMetrics({name: (ADVANCE, bearings.get(name, 0)) for name in order})
     fb.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
     fb.setupNameTable({"familyName": "Kissa Marks", "styleName": "Regular"})
-    fb.setupOS2(sTypoAscender=ASCENT, sTypoDescender=DESCENT, sTypoLineGap=0, usWinAscent=ASCENT, usWinDescent=-DESCENT)
+    fb.setupOS2(sTypoAscender=ASCENT, sTypoDescender=DESCENT, sTypoLineGap=0, usWinAscent=872, usWinDescent=242)
     fb.setupPost()
     fb.font.flavor = "woff2"
     fb.save(output)

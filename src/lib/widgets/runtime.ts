@@ -11,10 +11,9 @@ import { touch } from "../folio/bus";
 export const INK = "31, 27, 23";
 export const ink = (alpha: number) => `rgba(${INK}, ${alpha})`;
 
-const TYPE = '"Kissa Type", "Kissa Marks", "Courier New", monospace';
-/** Typewriter face at a size in logical units. */
-export const typeFont = (size: number, style: "" | "italic" | "bold" = "") =>
-  `${style === "italic" ? "italic " : ""}${style === "bold" ? "700" : "400"} ${size}px ${TYPE}`;
+const TYPE = '"Kissa Type", "Kissa Marks", ui-monospace, monospace';
+/** The folio's type at a size in logical units: regular, or bold. */
+export const typeFont = (size: number, style: "" | "bold" = "") => `${style === "bold" ? "700" : "400"} ${size}px ${TYPE}`;
 
 export type Draw = {
   ctx: CanvasRenderingContext2D;

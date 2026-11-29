@@ -371,7 +371,7 @@
               "$ref": "#/definitions/text"
             }
           ],
-          "description": "One italic line under the title."
+          "description": "One line under the title."
         },
         "link": {
           "type": "object",
@@ -519,7 +519,7 @@
               "$ref": "#/definitions/text"
             }
           ],
-          "description": "One italic line under the title."
+          "description": "One line under the title."
         },
         "link": {
           "type": "object",
@@ -677,7 +677,7 @@
               "$ref": "#/definitions/text"
             }
           ],
-          "description": "One italic line under the title."
+          "description": "One line under the title."
         },
         "link": {
           "type": "object",
@@ -821,7 +821,7 @@
               "$ref": "#/definitions/text"
             }
           ],
-          "description": "One italic line under the title."
+          "description": "One line under the title."
         },
         "link": {
           "type": "object",
@@ -975,7 +975,7 @@
               "$ref": "#/definitions/text"
             }
           ],
-          "description": "One italic line under the title."
+          "description": "One line under the title."
         },
         "link": {
           "type": "object",
@@ -1155,7 +1155,7 @@
               },
               "byIsHandle": {
                 "type": "boolean",
-                "description": "true sets \"by\" upright (a handle), false in italics (a credit)."
+                "description": "true sets \"by\" in the ink of a handle, false in the lighter ink of a credit."
               },
               "href": {
                 "$ref": "#/definitions/url"

@@ -7,7 +7,9 @@
 - 桌面端共 7 个状态：封面 → Spread I（01 Profile | 02 X）→ Spread II（03 Instagram | 04 GitHub）→
   Spread III（05 Hugging Face | 06 Steam）→ Spread IV（07 Works | 08 Machinery）→
   Spread V（09 Notes | 10 Contact）→ 封底。
-- 窄屏（`< 768px`）切换为单叶翻页：封面 → 01 → … → 10 → 封底，共 12 个状态。
+- 窄屏（`< 768px`）是同一本六叶双面的书，只是凑近了看：一次取一页（封面 → 01 → … → 10 → 封底，共 12 个取景位置），
+  页面几乎占满屏幕，另一侧留出书脊和对页的一条边。同一跨页的两页之间是横向平移越过书脊，跨到下一张纸叶时才翻页，
+  向前、向后都是真实的卷页。
 - 全站只用暖中性色：浅橡木、拿铁卡、燕麦与象牙纸、炭褐墨、香槟黄铜、杏白花瓣。没有绿色。
 - 视口四角没有悬浮界面。声音默认关闭，开关是 Page 01 页脚里的一行小字。
 
@@ -31,9 +33,13 @@
 只在桌面宽屏、打开的手帖两侧各留出至少 150px 桌面时出现，窄屏与移动端不显示。
 它们位于桌面之上、光影之下，和纸页落在同一片树影里。
 
-- **咖啡杯与亚麻杯垫**（右上）：点击荡开涟漪、升起一缕蒸汽并显示一行风味注；按住可在右侧桌面上推动，不会进入手帖范围。
-- **黄铜笔**（左下）：可拖动、甩动，轻点两端会旋转，带平动与转动的惯性和桌边的回弹；
-  双击笔身或点击悬停时出现的 `sketch ↗`，翻到 Page 09。
+物件按书页的比例取实物大小（页宽 420 个单位约合 A5 的 148 mm）。
+
+- **咖啡杯与亚麻杯垫**（右上）：杯口约 106 个单位、杯垫约 156 个单位；桌面不够宽时等比缩小，最小到六成。
+  点击荡开涟漪、升起一缕蒸汽并显示一行风味注；按住可在右上角的桌面上推动：离书至少 16 个单位，
+  杯垫最多探出窗口右缘 20 个单位，并始终留在小票上方，风味注因此不会碰到书或小票。
+- **黄铜笔**（左下）：约 270 个单位长，缎面拉丝的香槟黄铜笔身、胡桃木握位、钢笔尖。可拖动、甩动，轻点两端会转动，
+  带平动与转动的惯性和桌边的回弹；双击笔身或点击悬停时出现的 `sketch ↗`，翻到 Page 09。
 - **三片花瓣**（左上、右下）：指针从旁边掠过时被带起的风推动，滑行、打转后停下。
 - **小票**：夹在右侧书页下，露出一小截；悬停再探出一点，点击或向右轻拉抽出整张，再点或翻页时收回。
 
@@ -46,10 +52,12 @@
 
 - Next.js 15 + React 19 + TypeScript，`output: "export"` 输出纯静态 `out/`（Cloudflare Pages）。
 - 手写 WebGL2（GLSL ES 3.00），无第三方 3D 或翻页库，无 CSS 框架。
-- 字体全部子集化自托管（8 个 woff2，约 60 KB），均为 SIL OFL：
-  Courier Prime（Kissa Type：标签、编号、句柄、斜体注脚）、Cutive（Kissa Display：`AS I DREAMED`、姓名、平台名、小标题）、
-  Lora（Kissa Book：正文、标题、参数值，只用正体）、Zen Old Mincho（Kissa Mincho：`喫茶`、`椎名晴樹`）。
-  这几款字体都没有箭头和对勾，`→ ← ↗ ↺ ✓` 由 `scripts/gen-marks.py` 按 Courier Prime 的字宽与笔画绘制（Kissa Marks）。
+- 字体全部子集化自托管（4 个 woff2，约 15 KB）。全站拉丁文字只用一款等宽标签体，常规与粗体两个字重，没有斜体；
+  层级只靠粗细、字号、字距、大小写和四级墨色区分：
+  - Kissa Type（400 / 700）：FF Magda Clean Mono OT。这是商业字体，源文件由站点所有者提供，不随仓库分发；
+    在网页上使用需要所有者自己持有相应的网页字体授权。
+  - Kissa Mincho：Zen Old Mincho（SIL OFL），只含 `喫茶椎名晴樹`。
+  - Kissa Marks：Magda 没有的 `↗ ↺ ✓`，由 `scripts/gen-marks.py` 按 Magda 的字宽（550）与笔画（70）绘制。
 
 ## 本地开发
 
@@ -65,13 +73,13 @@ npx tsc --noEmit   # 类型检查
 ```bash
 python3 -m venv /tmp/fontvenv
 /tmp/fontvenv/bin/pip install fonttools brotli
-# scripts/font-sources/（均来自 Google Fonts）:
-#   CourierPrime-Regular.ttf, CourierPrime-Bold.ttf, CourierPrime-Italic.ttf, Cutive-Regular.ttf,
-#   Lora-Regular.ttf, Lora-Medium.ttf, ZenOldMincho-Regular.ttf
-# Lora 只发布可变字体，两个静态字重用 fontTools 取实例：
-#   /tmp/fontvenv/bin/fonttools varLib.instancer "Lora[wght].ttf" wght=400 -o Lora-Regular.ttf
-#   /tmp/fontvenv/bin/fonttools varLib.instancer "Lora[wght].ttf" wght=500 -o Lora-Medium.ttf
+# scripts/font-sources/:
+#   FFMagdaCleanMono-Regular.ttf, FFMagdaCleanMono-Bold.ttf   所有者提供的授权字体
+#   ZenOldMincho-Regular.ttf                                  Google Fonts
 ```
+
+拿到的两个 Magda 文件内部名称是乱码，而且都声明自己是 400 字重。`scripts/normalize-font.py` 会先写出一份
+名称表干净（`Kissa Type` / `Regular`、`Bold`）、字重与样式标志正确的副本，再从副本切子集；连字特性不保留。
 
 没有 `pyftsubset` 时脚本直接跳过，构建使用已提交的 `public/fonts/*.woff2`。
 在 `site.json` 里加入新的非 ASCII 字符后，需要在本地重新运行一次 `gen-fonts` 并提交生成的字体。
@@ -85,7 +93,7 @@ python3 -m venv /tmp/fontvenv
 
 ```
 page → Folio
-        ├─ canvas[data-under]  WebGL2，DOM 之下：程序化浅橡木桌面、纸张肌理、纸叠切口、投影、中缝（全部按受光状态绘制）
+        ├─ canvas[data-under]  WebGL2，DOM 之下：程序化浅橡木桌面、纸张肌理、布面书脊、封面卡外檐、投影、中缝（全部按受光状态绘制）
         ├─ .stage              十二个原生 DOM 页面（背景透明），文字、链接、选择、焦点全部是原生的；页内小图是 <canvas>
         ├─ .desk               桌面物件：每件一张小 canvas，小票是 DOM
         └─ canvas[data-over]   WebGL2，DOM 之上：纸页被掀起时的卷曲部分和它的投影；始终叠在最上的午后光影
@@ -97,8 +105,12 @@ page → Folio
   正反面由三角形朝向（`gl_FrontFacing`）决定，法线按片元到折线的距离解析计算，分背面、正面两遍绘制。
 - 卷起部分的纹理按 DOM 的真实字形位置（`Range.getClientRects()`）用 Canvas2D 逐字绘制，页内的 `<canvas>` 原样拷入。
   页面内容变化后只做标记，在纸叶离开桌面前的那一刻重新印一次；翻页期间页内小图暂停，所以平贴部分和卷起部分是同一帧。
-- 手帖的厚度只画在外切口：每张纸比上一张多露出 1.45 个逻辑单位，封面卡再多露出 1 个单位，
-  上下边与顶页齐平。切口层数随两侧的纸叶数变化，翻动中的纸叶离开一侧、落到另一侧时连续增减。
+- 正俯视看不到书口，所以手帖的厚度不画在外切口，而是从书脊和投影读出来：
+  - 合上时，封面卡沿书脊包一条约 15 个单位宽的书布，按圆柱面对着窗光着色，旁边是一道压出的铰链槽；
+    纸本整体的投影分四层（贴地、近影、沿光线投出的本体影、大范围柔影），随纸叠高度加深、拉远。
+  - 摊开时，左右两页从中缝拱起的高度和中缝的暗部各自跟随那一侧的纸叶数，书脊上下两端在桌面上各有一小片影子；
+    页面外缘只露出下面那张封面卡多出的 2.25 个单位（内侧约 1 个单位是纸叠的脚，在阴影里），不会有白纸伸到封面外面。
+  - 上下边始终与顶页齐平。两侧的纸叶数在翻动中连续增减，所以拱起、投影和外檐都不会跳变。
 - 光影是盖在所有内容之上的一层：室内影区与窗外树影（低分辨率绘制后放大），以及咖啡杯聚起的一小片暖金光。
   桌面、纸、文字、封面贴签、桌面物件和翻动中的纸页因此落在同一片树影里。
   被掀起的纸页自己计算这层光影，光影层用深度把它让开。
@@ -116,7 +128,7 @@ page → Folio
 | [`src/lib/folio/shaders.ts`](src/lib/folio/shaders.ts) | 全部 GLSL |
 | [`src/lib/folio/under.ts`](src/lib/folio/under.ts) · [`over.ts`](src/lib/folio/over.ts) | 两个 WebGL2 渲染器 |
 | [`src/lib/folio/painter.ts`](src/lib/folio/painter.ts) | DOM 页面 → Canvas2D 纹理（文字、纯色背景、实线与点线边框、外投影、`<canvas>`；不绘制伪元素） |
-| [`src/lib/folio/model.ts`](src/lib/folio/model.ts) | 纸叶与页面的对应关系、切口宽度 |
+| [`src/lib/folio/model.ts`](src/lib/folio/model.ts) | 纸叶与页面的对应关系、窄屏的取景页、封面卡外檐的宽度 |
 | [`src/lib/folio/bus.ts`](src/lib/folio/bus.ts) | 手帖、页内小图、桌面物件之间的几个事件 |
 | [`src/lib/widgets/`](src/lib/widgets/) | 页内小图：`runtime.ts` 是共用的尺寸、时钟与指针换算，其余每个文件一幅 |
 | [`src/lib/desk/desk.ts`](src/lib/desk/desk.ts) | 咖啡杯、黄铜笔、花瓣、小票 |
@@ -128,12 +140,13 @@ page → Folio
 |---|---|
 | 鼠标靠近页角 / 悬停翻页按钮 | 纸角微微掀起 |
 | 拖动页角或外缘 | 纸页跟手卷起；过半或快速甩动松手即翻过，否则落回 |
-| 点击页面外缘、`Open →`、`Next →`、`← Prev`、`← Cover`、`Close ↺` | 翻一页（单叶模式下每页同时有向前和向后的按钮） |
+| 点击页面外缘、`Open →`、`Next →`、`← Prev`、`← Cover`、`Close ↺` | 前进或后退一步（窄屏每页同时有向前和向后的按钮） |
 | Page 01 的目录 | 连续快翻到对应页（每张纸叶约 0.24 秒） |
 | `↺ Open from start` | 连续翻回封面 |
 | 滚轮 / 触控板 | 一次手势翻一页 |
 | `→` `←` `Space` `PageUp/PageDown` `Home` `End` | 翻页 / 跳到首尾 |
-| 触屏左右滑动、轻点左右边缘 | 翻页（Page 06 的游戏和 Page 09 的画纸占用自己范围内的触摸，从页边或页脚翻页） |
+| 窄屏左右滑动 | 同一跨页内：书跟着手指横向平移越过书脊，过半或带速度松手就换到对页；跨纸叶：纸页跟手卷起，向前从右下角、向后从左下角 |
+| 窄屏轻点页面外侧 22% 或露出的对页边 | 前进或后退一步（Page 06 的游戏和 Page 09 的画纸占用自己范围内的触摸，从页边或页脚换页） |
 
 ## 部署
 
