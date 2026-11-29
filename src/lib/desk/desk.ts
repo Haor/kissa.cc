@@ -30,6 +30,8 @@ export type DeskLayout = {
   H: number;
   /** False on a table too narrow to hold anything beside the open spread. */
   show: boolean;
+  /** Where the book lies in this window: see Desk.book. */
+  book: { left: number; right: number; slipRight: number | null };
 };
 
 export type DeskApi = {
@@ -43,8 +45,12 @@ export type DeskApi = {
 
 export type Desk = {
   layout(l: DeskLayout): void;
-  /** Right edge of the book (CSS px), or null with no pages on the right; turning: a leaf is in the air. */
-  book(right: number | null, turning: boolean): void;
+  /**
+   * Where the book lies now (CSS px): its outer edges, which follow a leaf as
+   * it turns; the edge the receipt is tucked under, or null with no pages on
+   * the right; turning: a leaf is in the air.
+   */
+  book(left: number, right: number, slipRight: number | null, turning: boolean): void;
   /** Where the cup stands and the radius of its coaster (units), for the light it gathers. */
   cup(): { x: number; y: number; amount: number; radius: number };
   dispose(): void;
@@ -65,8 +71,15 @@ const CUP_SPRITE = 400;
 /** Oak kept clear between the book and the coaster, and how far the coaster may run off the table's edge. */
 const CUP_GAP = 16;
 const CUP_BLEED = 20;
-/** Room under the coaster for the flavour note, above the receipt. */
-const NOTE_ROOM = 52;
+/** Oak kept clear between the book and a pen or a petal lying beside it. */
+const PEN_GAP = 12;
+const PETAL_GAP = 16;
+/**
+ * The fastest an edge of the book moves what lies in its way, units a second.
+ * A leaf riffled over is under that, so the edge keeps up with it; a book
+ * that changes all at once (no curl to show) still arrives as a push.
+ */
+const SWEEP = 1800;
 const PEN_LEN = 270;
 const PEN_R = 5.2;
 /** Table kept in the pen's canvas around it, for its shadow: the widest one, of a pen held above the page. */
@@ -75,10 +88,16 @@ const PEN_ROOM = 44;
 const PEN_WRITE = -0.84;
 /** How far the cover card stands out past the pages of the open book. */
 const RIM = 2.5;
+/** How far into the page the point of a pen carried in from the table goes before it writes, and the hand speed (units a second) under which it comes down. */
+const NIB_INSET = 12;
+const NIB_SPEED = 900;
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
 const SLIP_PEEK = 18;
+/** Oak between the book and the receipt drawn out, and the table kept in its port above and below it, for its shadow. */
+const SLIP_CLEAR = 12;
+const SLIP_PAD = 28;
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -122,7 +141,7 @@ function hash(n: number): number {
 
 export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   const root = host.closest<HTMLElement>(".folio") ?? host;
-  let L: DeskLayout = { vw: 0, vh: 0, u: 1, cx: 0, top: 0, W: 0, H: 0, show: false };
+  let L: DeskLayout = { vw: 0, vh: 0, u: 1, cx: 0, top: 0, W: 0, H: 0, show: false, book: { left: 0, right: 0, slipRight: null } };
   let disposed = false;
   let raf = 0;
   let steamTimer = 0;
@@ -162,11 +181,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     s.canvas.style.transform = `translate(${(x - half).toFixed(2)}px, ${(y - half).toFixed(2)}px)`;
   }
 
-  /** Outer edges of the open spread (CSS px): the table lies left of one and right of the other. */
-  const bookLeft = () => L.cx - L.W - RIM * L.u;
-  const bookRight = () => L.cx + L.W + RIM * L.u;
-  /** Top of the receipt tucked under the right-hand pages. */
-  const slipTop = () => L.top + L.H * 0.33;
+  /**
+   * Outer edges of the book (CSS px): the table lies left of one and right of
+   * the other. `to` is where the folio has them, closed or open or in between;
+   * the table follows at SWEEP at most, so that an edge always arrives as a
+   * push on what lies beside it.
+   */
+  const book = { left: 0, right: 0, to: { left: 0, right: 0 }, at: 0 };
+  const bookLeft = () => book.left;
+  const bookRight = () => book.right;
 
   /* ------------------------------------------------------------------ cup */
 
@@ -188,6 +211,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     nextPuff: 0,
     flavour: 0,
     noteTimer: 0,
+    // The side of the coaster the note is on, 0 under it .. 1 above it, and the side it is going to.
+    noteSide: 0,
+    noteTo: 0,
     drawn: -1,
   };
 
@@ -200,20 +226,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   });
 
   /**
-   * The cup keeps to the upper right of the table: clear of the book by a
-   * strip of oak, above the receipt with room for its note between them, and
-   * no farther off the table's edge than a coaster may hang.
+   * The cup has the whole table right of the book, from the head of the
+   * window to its foot: clear of the book by a strip of oak, and no farther
+   * off the table's edge than a coaster may hang. It stands on the receipt
+   * where the two meet.
    */
   function cupBounds(): { x0: number; x1: number; y0: number; y1: number } {
     const r = COASTER_R * cup.k * L.u;
     const x0 = bookRight() + CUP_GAP * L.u + r;
     const y0 = r + 10;
-    return {
-      x0,
-      x1: Math.max(x0, L.vw + CUP_BLEED * L.u - r),
-      y0,
-      y1: Math.max(y0, slipTop() - NOTE_ROOM * L.u - r),
-    };
+    return { x0, x1: Math.max(x0, L.vw + CUP_BLEED * L.u - r), y0, y1: Math.max(y0, L.vh - r - 10) };
   }
 
   function paintCupStill(): void {
@@ -544,9 +566,11 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   }
 
   /**
-   * The note sits on the table under the coaster: clear of the book, inside
-   * the window, and above the receipt, drawn out or not. Should the room
-   * under the coaster ever run out, it moves above the coaster instead.
+   * The note sits on the table under the coaster, clear of the book and
+   * inside the window. Where the foot of the window or the receipt leaves it
+   * no room there, it sits above the coaster instead; so the cup itself may
+   * stand anywhere. With the cup in the middle of the receipt, the note steps
+   * off the paper by the shorter way.
    */
   function placeNote(): void {
     const lo = bookRight() + 10 * L.u;
@@ -556,8 +580,20 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const tall = note.offsetHeight;
     const x = clamp(cup.x, lo + half, Math.max(lo + half, hi - half));
     const reach = (COASTER_R * cup.k + 9) * L.u;
-    let y = cup.y + reach;
-    if (y + tall > slipTop() - 4 * L.u) y = Math.max(4, cup.y - reach - tall);
+    const under = cup.y + reach;
+    const over = cup.y - reach - tall;
+    const slip = slipBox();
+    const onSlip = (y: number) => !!slip && x + half > slip.x0 && x - half < slip.x1 && y + tall > slip.y0 && y < slip.y1;
+    const fits = (y: number) => y >= 4 && y + tall <= L.vh - 12;
+    // Each side as it would be with the note moved off the receipt, and how far that takes it from the coaster.
+    const low = slip && onSlip(under) ? slip.y1 + 3 * L.u : under;
+    const high = slip && onSlip(over) ? slip.y0 - tall - 3 * L.u : over;
+    const lowCost = fits(low) ? low - under : Infinity;
+    const highCost = fits(high) ? over - high : Infinity;
+    cup.noteTo = lowCost <= highCost && (lowCost < Infinity || !fits(over)) ? 0 : 1;
+    // Out of sight it changes sides at once; in sight it is moved there (see tick).
+    if (!note.dataset.on || api.reduced()) cup.noteSide = cup.noteTo;
+    const y = mix(fits(low) ? low : under, fits(high) ? high : Math.max(4, over), smooth(0, 1, cup.noteSide));
     note.style.transform = `translate(${(x - half).toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
@@ -625,6 +661,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     lift: 0,
     // Carried over the book: it no longer slides on the table, its point follows the hand.
     carried: false,
+    // Picked up with a tap while the notes page lies open: it stays in the
+    // hand with no button held, and writes only while the hand presses.
+    poised: false,
+    // Where it was picked up from, to be put back there.
+    home: null as Pose | null,
+    // The hand that has it (CSS px), where that hand was a frame ago, and its speed (px a second).
+    hand: { x: 0, y: 0, x0: 0, y0: 0, v: 0 },
     // The drawing its point is writing on, while it is.
     pad: null as HTMLCanvasElement | null,
     // Being put back down on the table.
@@ -810,7 +853,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
    * stops dead at the edges of the window, and makes no sound.
    */
   function penWalls(body: Body, held: boolean): void {
-    const b = { x0: 8, x1: held ? L.vw - 8 : Math.max(16, bookLeft() - 12 * L.u), y0: 8, y1: L.vh - 8 };
+    const b = { x0: 8, x1: held ? L.vw - 8 : Math.max(16, bookLeft() - PEN_GAP * L.u), y0: 8, y1: L.vh - 8 };
     const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
     for (const s of [-PEN_LEN / 2, PEN_LEN / 2]) {
       const rx = Math.cos(body.a) * s * L.u;
@@ -843,9 +886,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
   }
 
-  /** The pose nearest to the pen's own in which all of it lies on its table. */
-  function penRest(): Pose {
-    const body: Body = { x: pen.x, y: pen.y, a: pen.a, vx: 0, vy: 0, va: 0 };
+  /** The pose nearest to a given one (the pen's own, if none is given) in which all of the pen lies on its table. */
+  function penRest(from: Pose = pen): Pose {
+    const body: Body = { x: from.x, y: from.y, a: from.a, vx: 0, vy: 0, va: 0 };
     for (let i = 0; i < 6; i++) penWalls(body, false);
     return { x: body.x, y: body.y, a: body.a };
   }
@@ -887,6 +930,29 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     api.goToFace(site.desk.pen.face);
   }
 
+  /** Into the hand, to stay there: its point goes where the pointer does. */
+  function pickUp(home: Pose, x: number, y: number): void {
+    pen.poised = true;
+    pen.home = home;
+    pen.glide = null;
+    pen.vx = pen.vy = pen.va = 0;
+    Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
+    delete hint.dataset.on;
+    root.dataset.deskCursor = "write";
+  }
+
+  /** Out of the hand: carried back to where it was picked up, and set down there. */
+  function putBack(): void {
+    if (!pen.poised) return;
+    pen.poised = false;
+    penUp();
+    if (grab?.kind === "ink") grab = null;
+    delete root.dataset.deskCursor;
+    setDown(pen.home ?? penRest(), 0.5);
+    pen.home = null;
+    wake();
+  }
+
   /* --------------------------------------------------------------- petals */
 
   type Petal = { sprite: Sprite; x: number; y: number; a: number; vx: number; vy: number; va: number; tone: number; drawn: number; fx: number; fy: number };
@@ -896,6 +962,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     { fx: 0.62, fy: 0.25, a: 2.6, tone: 1 },
     { fx: -0.42, fy: 0.9, a: -1.9, tone: 0.5 },
   ].map((p, i) => ({ ...p, sprite: sprite(72, `petal${i}`), x: 0, y: 0, vx: 0, vy: 0, va: 0, drawn: NaN }));
+  // Petals lie flat on the wood, under the tall ceramic cup and the pen.
+  for (const p of petals) host.insertBefore(p.sprite.canvas, cupSprite.canvas);
   let petalsPlaced = false;
 
   function paintPetal(p: Petal): void {
@@ -955,20 +1023,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     p.drawn = p.a;
   }
 
-  /** Keep a petal on the table: inside the window, outside the book. */
-  function petalWalls(p: Petal): void {
-    const m = 16 * L.u;
+  /**
+   * Keep a petal on the table: inside the window, outside the book. One
+   * that the book reaches is moved on by its edge, and drifts a little
+   * farther on the air the page pushes ahead of it. Returns whether it did.
+   */
+  function petalWalls(p: Petal): boolean {
+    const m = PETAL_GAP * L.u;
     if (p.x < m) (p.x = m), (p.vx = Math.abs(p.vx) * 0.3);
     if (p.x > L.vw - m) (p.x = L.vw - m), (p.vx = -Math.abs(p.vx) * 0.3);
     if (p.y < m) (p.y = m), (p.vy = Math.abs(p.vy) * 0.3);
     if (p.y > L.vh - m) (p.y = L.vh - m), (p.vy = -Math.abs(p.vy) * 0.3);
     const x0 = bookLeft() - m;
     const x1 = bookRight() + m;
-    if (p.x > x0 && p.x < x1) {
-      const toLeft = p.x - x0 < x1 - p.x;
-      p.x = toLeft ? x0 : x1;
-      p.vx = (toLeft ? -1 : 1) * Math.abs(p.vx) * 0.3;
-    }
+    if (p.x <= x0 || p.x >= x1) return false;
+    const toLeft = p.x - x0 < x1 - p.x;
+    p.x = toLeft ? x0 : x1;
+    p.vx = (toLeft ? -1 : 1) * Math.max(Math.abs(p.vx) * 0.3, 34 * L.u);
+    if (Math.abs(p.va) < 0.3) p.va += (hash(p.fx * 31 + clock) - 0.5) * 1.6;
+    return true;
   }
 
   /* ----------------------------------------------------------------- slip */
@@ -1007,18 +1080,40 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     line("slip-quote", d.lines[Math.floor(Math.random() * d.lines.length)]);
     line("slip-total", d.total);
     line("slip-tab", d.tab);
-    line("slip-shade", "");
   }
   slip.appendChild(paper);
-  port.appendChild(slip);
-  host.appendChild(port);
-  const slipState = { out: false, right: null as number | null, shownRight: NaN, tucked: true, drag: null as null | { id: number; x0: number; moved: boolean } };
+  // The shade of the pages that lie on it: not on the slip but in the port,
+  // at the edge of the book, where it stays while the slip slides under it.
+  const shade = document.createElement("span");
+  shade.className = "slip-shade";
+  port.append(slip, shade);
+  // Under everything else on the table: the cup may stand on it.
+  host.prepend(port);
+  const slipState = {
+    out: false,
+    right: null as number | null,
+    shownRight: NaN,
+    tucked: true,
+    scale: 1,
+    drag: null as null | { id: number; x0: number; moved: boolean },
+  };
+  /** Top of the receipt (CSS px): a third of the way down the page, a smaller one centred on the same line. */
+  const slipTop = () => L.top + L.H * 0.33 + (SLIP_H * L.u * (1 - slipState.scale)) / 2;
+  /** The part of the receipt that shows on the table (CSS px), if any does. */
+  function slipBox(): { x0: number; x1: number; y0: number; y1: number } | null {
+    const r = slipState.right;
+    if (r === null || !L.show) return null;
+    const k = slipState.scale;
+    const y0 = slipTop();
+    return { x0: r, x1: r + (slipState.out ? SLIP_CLEAR + SLIP_W * k : SLIP_PEEK) * L.u, y0, y1: y0 + SLIP_H * k * L.u };
+  }
 
   function setSlip(out: boolean): void {
     if (slipState.out === out) return;
     slipState.out = out;
     slip.dataset.out = out ? "1" : "0";
     sound.play("slip");
+    placeNote();
   }
 
   function onSlipDown(e: PointerEvent): void {
@@ -1057,7 +1152,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   type Grab =
     | { kind: "cup"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
-    | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number; home: Pose };
+    | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number; home: Pose }
+    // The pen that was picked up is pressed to the paper.
+    | { kind: "ink"; id: number };
   let grab: Grab | null = null;
   let lastTap = { at: -1e9, x: 0, y: 0, pen: false };
   let wind = { x: 0, y: 0, at: 0, vx: 0, vy: 0 };
@@ -1071,6 +1168,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     return Math.abs(along) <= PEN_LEN / 2 + 4 && Math.abs(across) <= 10 ? along : null;
   }
   const onCup = (x: number, y: number) => Math.hypot(x - cup.x, y - cup.y) <= COASTER_R * cup.k * L.u;
+  const onBook = (x: number, y: number) => x >= bookLeft() && x <= bookRight() && y >= L.top && y <= L.top + L.H;
+  const inBox = (r: DOMRect, x: number, y: number, inset = 0) => x >= r.left + inset && x <= r.right - inset && y >= r.top + inset && y <= r.bottom - inset;
+
+  /** The table has this press: the page under the pointer must not start to turn. */
+  function take(e: PointerEvent): void {
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      root.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already released */
+    }
+  }
 
   function showHint(): void {
     hint.dataset.on = "1";
@@ -1082,6 +1192,26 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (!L.show || e.button !== 0 || grab) return;
     const x = e.clientX;
     const y = e.clientY;
+    if (pen.poised) {
+      const pad = sketchPad();
+      if (pad && e.target === pad && inBox(pad.getBoundingClientRect(), x, y)) {
+        // On the drawing: the point comes down, and the press is the pen's.
+        const p = penPoint();
+        // A finger gives no word of where it is until it lands: the pen is there with it.
+        if (Math.hypot(p.x - x, p.y - y) > 40 * L.u) (pen.x += x - p.x), (pen.y += y - p.y);
+        Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
+        grab = { kind: "ink", id: e.pointerId };
+        take(e);
+        wake();
+      } else if (!onBook(x, y)) {
+        // On the table: the pen is put down, and the press does nothing else.
+        e.stopPropagation();
+        e.preventDefault();
+        putBack();
+      }
+      // Anywhere else on the book the press is the page's: a link, a corner to turn.
+      return;
+    }
     let s = onPen(x, y);
     // The first tap may have rolled the pen from under the finger: a second
     // one in the same place still belongs to it.
@@ -1091,20 +1221,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // Taken while it was being put down, it still belongs where it was going.
       const home = pen.glide ? pen.glide.to : { x: pen.x, y: pen.y, a: pen.a };
       pen.glide = null;
+      Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
       grab = { kind: "pen", id: e.pointerId, s, x0: x, y0: y, moved: false, px: x, py: y, home };
     } else if (onCup(x, y)) {
       grab = { kind: "cup", id: e.pointerId, dx: cup.x - x, dy: cup.y - y, x0: x, y0: y, moved: false };
     } else {
       return;
     }
-    // The table has it: the page under the pointer must not start to turn.
-    e.stopPropagation();
-    e.preventDefault();
-    try {
-      root.setPointerCapture(e.pointerId);
-    } catch {
-      /* pointer already released */
-    }
+    take(e);
     root.dataset.deskCursor = "grabbing";
     wake();
   }
@@ -1148,15 +1272,27 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
     if (grab && e.pointerId === grab.id) {
       e.stopPropagation();
-      if (!grab.moved && Math.hypot(x - grab.x0, y - grab.y0) > 4) grab.moved = true;
+      if (grab.kind !== "ink" && !grab.moved && Math.hypot(x - grab.x0, y - grab.y0) > 4) grab.moved = true;
       if (grab.kind === "cup") {
         const b = cupBounds();
         cup.tx = clamp(x + grab.dx, b.x0, b.x1);
         cup.ty = clamp(y + grab.dy, b.y0, b.y1);
-      } else {
+      } else if (grab.kind === "pen") {
         grab.px = x;
         grab.py = y;
+        pen.hand.x = x;
+        pen.hand.y = y;
+      } else {
+        pen.hand.x = x;
+        pen.hand.y = y;
       }
+      wake();
+      return;
+    }
+    if (pen.poised) {
+      pen.hand.x = x;
+      pen.hand.y = y;
+      if (root.dataset.deskCursor !== "write") root.dataset.deskCursor = "write";
       wake();
       return;
     }
@@ -1174,6 +1310,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const g = grab;
     grab = null;
     e.stopPropagation();
+    if (g.kind === "ink") {
+      // The point leaves the paper; the pen stays in the hand.
+      penUp();
+      wake();
+      return;
+    }
     delete root.dataset.deskCursor;
     if (g.kind === "pen" && g.moved) {
       penUp();
@@ -1198,6 +1340,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         tapCup(e.clientX, e.clientY);
       } else if (twice) {
         toSketch();
+      } else if (sketchPad()) {
+        // The notes page lies open: a tap takes the pen up to write on it.
+        pickUp(g.home, e.clientX, e.clientY);
       } else {
         // A tap near an end spins the pen about its middle; one on the barrel rolls it aside.
         const end = Math.abs(g.s) / (PEN_LEN / 2);
@@ -1231,11 +1376,58 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     wake();
   }
 
+  function onKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") putBack();
+  }
+
+  window.addEventListener("keydown", onKey);
   root.addEventListener("folio:breeze", onBreeze);
   root.addEventListener("pointerdown", onDown, true);
   root.addEventListener("pointermove", onMove, true);
   root.addEventListener("pointerup", onUp, true);
   root.addEventListener("pointercancel", onUp, true);
+
+  /* ----------------------------------------------------------------- book */
+
+  /**
+   * Bring the edges of the book to where the folio has them, at SWEEP at
+   * most, and move what they reach out of their way: the cup, the pen where
+   * it lies, the petals. The folio calls this (through book()) in the frame
+   * in which it draws the pages there, so nothing is a frame behind them.
+   * Returns whether an edge moved.
+   */
+  function sweepBook(now: number): boolean {
+    const dt = clamp((now - book.at) / 1000, 0, 1 / 50);
+    book.at = now;
+    const reach = api.reduced() ? Infinity : SWEEP * L.u * dt;
+    let swept = false;
+    for (const side of ["left", "right"] as const) {
+      const gap = book.to[side] - book[side];
+      if (gap === 0) continue;
+      book[side] += clamp(gap, -reach, reach);
+      swept = true;
+    }
+    if (!swept || !L.show) return swept;
+    const cb = cupBounds();
+    cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+    if (cup.x < cb.x0) {
+      cup.x = cb.x0;
+      place(cupSprite, cup.x, cup.y);
+      if (note.dataset.on) placeNote();
+      api.requestFrame();
+    }
+    // In the hand, or on its way down, the pen is not on the table (a glide ends beside the book: see tick).
+    if (grab?.kind !== "pen" && !pen.poised && !pen.glide) {
+      const rest = penRest();
+      if (rest.x !== pen.x || rest.y !== pen.y || rest.a !== pen.a) {
+        Object.assign(pen, rest);
+        place(penSprite, pen.x, pen.y);
+        placeHint();
+      }
+    }
+    for (const p of petals) if (petalWalls(p)) place(p.sprite, p.x, p.y);
+    return swept;
+  }
 
   /* ---------------------------------------------------------------- frame */
 
@@ -1256,10 +1448,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     let moving = false;
     const calm = api.reduced();
 
-    // Cup: follows the hand with the drag of the cloth on the wood.
+    // An edge of the book still on its way (see sweepBook) goes on.
+    const swept = sweepBook(now);
+
+    // Cup: follows the hand with the drag of the cloth on the wood, and
+    // gives way to the book: its edge is a wall, and the cup is never under it.
     const k = 1 - Math.exp(-dt * 13);
     const cx0 = cup.x;
     const cy0 = cup.y;
+    const cb = cupBounds();
+    cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+    cup.ty = clamp(cup.ty, cb.y0, cb.y1);
     cup.x += (cup.tx - cup.x) * k;
     cup.y += (cup.ty - cup.y) * k;
     if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05) {
@@ -1268,10 +1467,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     } else {
       moving = true;
     }
+    cup.x = Math.max(cup.x, cb.x0);
+    if (cup.noteSide !== cup.noteTo) {
+      const step = dt * 5;
+      cup.noteSide = Math.abs(cup.noteTo - cup.noteSide) <= step ? cup.noteTo : cup.noteSide + Math.sign(cup.noteTo - cup.noteSide) * step;
+    }
+    const noteMoving = cup.noteSide !== cup.noteTo;
     if (cup.x !== cx0 || cup.y !== cy0) {
       place(cupSprite, cup.x, cup.y);
       placeNote();
       api.requestFrame();
+    } else if (noteMoving || (swept && note.dataset.on)) {
+      placeNote();
     }
     cup.ripples = cup.ripples.filter((r) => clock - r.at < 2.2);
     cup.puffs = cup.puffs.filter((p) => clock - p.at < p.life);
@@ -1290,9 +1497,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     if (cupBusy) moving = true;
     let onlySteam = !moving || (cup.ripples.length === 0 && cup.x === cup.tx && cup.y === cup.ty);
+    if (swept || noteMoving) {
+      moving = true;
+      onlySteam = false;
+    }
 
     // Pen: a rigid body pulled by a spring at the point it was taken; over
-    // the book it is in the hand, and its point goes where the hand does.
+    // the book, or picked up to write, it is in the hand, and its point goes
+    // where the hand does.
     const held = grab?.kind === "pen" ? grab : null;
     if (held) {
       const edge = bookLeft();
@@ -1306,12 +1518,22 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         held.s = PEN_LEN / 2 - PEN_POINT - PEN_CONE - PEN_GRIP / 2;
       }
     }
-    const cursor = held ? (pen.carried ? "write" : "grabbing") : null;
+    const inHand = pen.poised || (!!held && pen.carried);
+    const cursor = inHand ? "write" : held ? "grabbing" : null;
     if (cursor && root.dataset.deskCursor !== cursor) root.dataset.deskCursor = cursor;
+    const hand = pen.hand;
+    hand.v = mix(hand.v, Math.hypot(hand.x - hand.x0, hand.y - hand.y0) / dt, 0.5);
+    hand.x0 = hand.x;
+    hand.y0 = hand.y;
+    const px0 = pen.x;
+    const py0 = pen.y;
     let liftTo = 0;
+    let settled = true;
     const gliding = !!pen.glide;
     if (pen.glide) {
       const g = pen.glide;
+      // The book may have opened over the place it is going to: it is put down beside the book.
+      g.to = penRest(g.to);
       g.t = Math.min(1, g.t + dt / g.dur);
       const e = g.t < 0.5 ? 4 * g.t * g.t * g.t : 1 - Math.pow(-2 * g.t + 2, 3) / 2;
       pen.x = mix(g.from.x, g.to.x, e);
@@ -1324,21 +1546,42 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         pen.lift = liftTo = 0;
         sound.play("pen");
       }
-    } else if (held && pen.carried) {
+    } else if (inHand) {
       pen.vx = pen.vy = pen.va = 0;
       pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
       const half = (PEN_LEN / 2) * L.u;
       const follow = 1 - Math.exp(-dt * 26);
-      pen.x += (held.px - Math.cos(pen.a) * half - pen.x) * follow;
-      pen.y += (held.py - Math.sin(pen.a) * half - pen.y) * follow;
+      const tx = hand.x - Math.cos(pen.a) * half;
+      const ty = hand.y - Math.sin(pen.a) * half;
+      pen.x += (tx - pen.x) * follow;
+      pen.y += (ty - pen.y) * follow;
+      const turned = Math.abs(wrap(PEN_WRITE - pen.a));
+      if (Math.hypot(tx - pen.x, ty - pen.y) < 0.05 && turned < 0.002) {
+        pen.x = tx;
+        pen.y = ty;
+        pen.a += wrap(PEN_WRITE - pen.a);
+      } else {
+        settled = false;
+      }
       // On the notes page the point comes down and writes; elsewhere it stays above the paper.
       const pad = sketchPad();
       const p = penPoint();
       const rect = pad?.getBoundingClientRect();
-      const onPad = !!rect && p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
-      const ready = Math.hypot(p.x - held.px, p.y - held.py) < 5 * L.u && Math.abs(wrap(PEN_WRITE - pen.a)) < 0.12;
-      if (pad && onPad && (pen.pad === pad || ready)) {
-        nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now });
+      const ready = Math.hypot(p.x - hand.x, p.y - hand.y) < 5 * L.u && turned < 0.12;
+      let touch = false;
+      if (pad && rect && inBox(rect, p.x, p.y)) {
+        if (pen.poised) {
+          // Picked up, it writes while the hand presses it to the paper.
+          touch = grab?.kind === "ink" && (pen.pad === pad || ready);
+        } else {
+          // Carried in from the table it comes down by itself, but not in
+          // passing: once it is well onto the page, and the hand has slowed
+          // to write. So the way in leaves no line from the edge of the page.
+          touch = pen.pad === pad || (ready && inBox(rect, p.x, p.y, NIB_INSET * L.u) && hand.v < NIB_SPEED * L.u);
+        }
+      }
+      if (pad && touch) {
+        nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now, soft: !pen.poised });
         pen.pad = pad;
       } else {
         penUp();
@@ -1372,6 +1615,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         pen.x += pen.vx * h;
         pen.y += pen.vy * h;
         pen.a += pen.va * h;
+        // The edge of the book, as it opens, moves the pen out of its way.
         penWalls(pen, !!held);
       }
     }
@@ -1379,19 +1623,22 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.lift += (liftTo - pen.lift) * (1 - Math.exp(-dt * 11));
       if (Math.abs(liftTo - pen.lift) < 0.01) pen.lift = liftTo;
     }
-    const raised = pen.lift > 0 || pen.carried;
+    const raised = pen.lift > 0 || inHand;
     if (raised !== (penSprite.canvas.dataset.lifted === "1")) {
       if (raised) penSprite.canvas.dataset.lifted = "1";
       else delete penSprite.canvas.dataset.lifted;
     }
-    const penMoving = Math.hypot(pen.vx, pen.vy) > 0.5 || Math.abs(pen.va) > 0.004 || !!held || gliding || pen.lift !== liftTo;
+    const penMoving =
+      Math.hypot(pen.vx, pen.vy) > 0.5 || Math.abs(pen.va) > 0.004 || !!held || gliding || pen.lift !== liftTo || !settled || grab?.kind === "ink";
     if (penMoving) {
       moving = true;
       onlySteam = false;
-      place(penSprite, pen.x, pen.y);
-      placeHint();
     } else {
       pen.vx = pen.vy = pen.va = 0;
+    }
+    if (penMoving || pen.x !== px0 || pen.y !== py0) {
+      place(penSprite, pen.x, pen.y);
+      placeHint();
     }
     const liftOff = Math.abs(pen.lift - pen.drawnLift);
     if (!(Math.abs(pen.a - pen.drawn) < 0.004) || liftOff > 0.015 || (liftOff > 0 && pen.lift === liftTo)) paintPen();
@@ -1399,7 +1646,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // Petals: almost weightless, so the air decides and the wood soon stops them.
     for (const p of petals) {
       const v = Math.hypot(p.vx, p.vy);
-      if (v < 1.2 && Math.abs(p.va) < 0.02) {
+      if (v < 1.2 && Math.abs(p.va) < 0.02 && !petalWalls(p)) {
         p.vx = p.vy = p.va = 0;
         if (!(Math.abs(p.a - p.drawn) < 0.01)) paintPetal(p);
         continue;
@@ -1442,21 +1689,35 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     if (r !== null && r !== slipState.shownRight) {
       slipState.shownRight = r;
-      port.style.transform = `translate(${r.toFixed(2)}px, ${(L.top + L.H * 0.33).toFixed(1)}px)`;
+      // On a whole device pixel, and half of one under the edge of the book:
+      // no hairline of table shows between the two.
+      const dpr = window.devicePixelRatio || 1;
+      const x = Math.round(r * dpr) / dpr - 0.5 / dpr;
+      const y = Math.round((slipTop() - SLIP_PAD * L.u) * dpr) / dpr;
+      port.style.transform = `translate(${x.toFixed(3)}px, ${y.toFixed(3)}px)`;
     }
   }
 
   return {
     layout(l) {
       const first = !L.show && l.show;
+      // A pen picked up does not stay in the hand while the table is laid again.
+      putBack();
       L = l;
       host.style.setProperty("--u", `${l.u}px`);
       // The receipt is as wide as the table lets it be.
       const room = l.vw - (l.cx + l.W) - 26 * l.u;
-      host.style.setProperty("--slip-scale", String(clamp(room / (SLIP_W * l.u), 0.6, 1)));
+      slipState.scale = clamp(room / (SLIP_W * l.u), 0.6, 1);
+      host.style.setProperty("--slip-scale", String(slipState.scale));
       host.style.setProperty("--slip-w", `${SLIP_W * l.u}px`);
       host.style.setProperty("--slip-h", `${SLIP_H * l.u}px`);
       host.style.setProperty("--slip-peek", `${SLIP_PEEK * l.u}px`);
+      host.style.setProperty("--slip-clear", `${SLIP_CLEAR * l.u}px`);
+      host.style.setProperty("--slip-pad", `${SLIP_PAD * l.u}px`);
+      // A new table: the book is where the folio has it, with nothing to push.
+      book.left = book.to.left = l.book.left;
+      book.right = book.to.right = l.book.right;
+      slipState.right = l.book.slipRight;
       if (!l.show) {
         cancelAnimationFrame(raf);
         clearTimeout(steamTimer);
@@ -1474,7 +1735,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
       const cb = cupBounds();
       if (!cup.placed) {
-        cup.tx = l.cx + l.W + margin * 0.54;
+        // Beside where the open spread ends, so that opening the book leaves it where it stands.
+        cup.tx = l.cx + l.W + Math.max(margin * 0.54, (RIM + CUP_GAP + COASTER_R * cup.k) * l.u);
         cup.ty = l.top + 62 * l.u;
         cup.placed = true;
       }
@@ -1496,6 +1758,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
       pen.vx = pen.vy = pen.va = 0;
       if (pen.glide) Object.assign(pen, pen.glide.to, { glide: null, lift: 0 });
+      if (pen.home) pen.home = penRest(pen.home);
       // A pen in the hand is where the hand has it; one on the table stays on the table.
       if (grab?.kind !== "pen") Object.assign(pen, penRest());
       place(penSprite, pen.x, pen.y);
@@ -1508,8 +1771,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           p.x = p.fx >= 0 ? (l.cx - l.W) * p.fx : l.cx + l.W + margin * (1 + p.fx);
           p.y = l.vh * p.fy;
         }
-        p.vx = p.vy = p.va = 0;
         petalWalls(p);
+        p.vx = p.vy = p.va = 0;
         place(p.sprite, p.x, p.y);
         paintPetal(p);
       }
@@ -1518,12 +1781,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       placeSlip();
       wake();
     },
-    book(right, turning) {
+    book(left, right, slipRight, turning) {
       if (turning && slipState.out) setSlip(false);
-      if (right !== slipState.right) {
-        slipState.right = right;
+      // Picked up to write on a page that is no longer open: the pen goes back to the table.
+      if (pen.poised && !sketchPad()) putBack();
+      if (slipRight !== slipState.right) {
+        slipState.right = slipRight;
         placeSlip();
       }
+      if (left === book.to.left && right === book.to.right) return;
+      book.to.left = left;
+      book.to.right = right;
+      sweepBook(performance.now());
+      wake();
     },
     cup: () => ({ x: cup.x, y: cup.y, amount: L.show ? 1 : 0, radius: COASTER_R * cup.k }),
     dispose() {
@@ -1532,6 +1802,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       clearTimeout(steamTimer);
       clearTimeout(cup.noteTimer);
       clearTimeout(pen.hintTimer);
+      window.removeEventListener("keydown", onKey);
       root.removeEventListener("folio:breeze", onBreeze);
       root.removeEventListener("pointerdown", onDown, true);
       root.removeEventListener("pointermove", onMove, true);

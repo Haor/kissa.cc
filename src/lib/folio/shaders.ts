@@ -135,6 +135,7 @@ const vec3 CLOTH = vec3(0.79608, 0.73725, 0.65098);  // #CBBCA6
 const float BAND = 15.0;    // width of the cloth on the card, logical units
 const float ROUND = 9.5;    // run of the rounded back
 const float GROOVE = 16.1;  // the scored hinge, from the spine edge
+const float TURN_IN = 2.5;  // cloth turned in over the head and the tail of the card
 
 // card: the card as paperSheet drew it. x: logical units from the spine edge;
 // y: down the cover; h: its height; side: +1 when the cover lies right of the
@@ -153,6 +154,12 @@ vec3 spineBand(vec3 card, float x, float y, float h, float side) {
   vec3 c = mix(card, cloth, onCloth);
   // The cloth stands a hair proud of the card: a fine shade along its edge.
   c *= 1.0 - 0.07 * exp(-pow((x - BAND - 0.25) / 0.5, 2.0));
+  // At the head and the tail the cloth is turned in over the edge of the
+  // card: for 2.5 units it lies double and rolls off to the edge, and a
+  // faint line shows where the turned-in part ends under it.
+  float cap = min(y, h - y);
+  float roll = 1.0 - smoothstep(0.0, TURN_IN, cap);
+  c *= 1.0 - onCloth * (0.1 * roll * roll + 0.035 * exp(-pow((cap - TURN_IN) / 0.4, 2.0)));
 
   // The rounded back: the normal leans out over the edge, towards the window
   // on the front cover and away from it on the back cover.

@@ -259,9 +259,9 @@
   "desk": {
     "cup": {
       "notes": [
-        "Ethiopia Guji · 92°C · hand-drip",
-        "Kenya AA · washed · afternoon",
-        "Colombia Pink Bourbon · honey"
+        "Ethiopia Guji\n92°C · hand-drip",
+        "Kenya AA\nwashed · afternoon",
+        "Colombia Huila\n89°C · slow pour"
       ]
     },
     "pen": { "hint": "sketch ↗", "face": "p9" },

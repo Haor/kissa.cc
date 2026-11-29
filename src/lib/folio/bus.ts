@@ -27,8 +27,12 @@ export function breeze(from: Element): void {
   from.closest(".folio")?.dispatchEvent(new CustomEvent("folio:breeze"));
 }
 
-/** One touch of the pen from the table on a drawing: where its point is (client px), and when (ms). */
-export type Nib = { kind: "down" | "move" | "up"; x: number; y: number; t: number };
+/**
+ * One touch of the pen from the table on a drawing: where its point is
+ * (client px), and when (ms). soft: it came down in passing, carried in from
+ * the table, so the line begins fine; otherwise it was pressed to the paper.
+ */
+export type Nib = { kind: "down" | "move" | "up"; x: number; y: number; t: number; soft?: boolean };
 
 export function nib(drawing: Element, detail: Nib): void {
   drawing.dispatchEvent(new CustomEvent<Nib>("folio:nib", { detail }));

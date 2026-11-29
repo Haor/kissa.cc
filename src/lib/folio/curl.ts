@@ -122,6 +122,29 @@ export function clipRect(W: number, H: number, f: Fold, side: 1 | -1): Vec[] {
   return out;
 }
 
+/**
+ * How far the paper of a curling leaf reaches along x, seen from above: the
+ * part that lies flat, the roll, and the part turned over. Returns [lo, hi]
+ * in the canonical frame; lo below zero is paper that has crossed the spine.
+ */
+export function footprint(W: number, H: number, f: Fold): [number, number] {
+  const turned = PI * f.r;
+  let lo = 0;
+  let hi = 0;
+  for (const p of clipRect(W, H, f, -1)) hi = Math.max(hi, p.x);
+  const lifted = clipRect(W, H, f, 1);
+  // The roll stands out past the fold line by its radius.
+  if (lifted.length) hi += Math.max(0, f.nx) * f.r;
+  for (const p of lifted) {
+    const d = (p.x - f.fx) * f.nx + (p.y - f.fy) * f.ny;
+    const back = d < turned ? d - f.r * Math.sin(d / Math.max(f.r, 1e-6)) : 2 * d - turned;
+    const x = p.x - f.nx * back;
+    lo = Math.min(lo, x);
+    hi = Math.max(hi, x);
+  }
+  return [Math.max(lo, -W), Math.min(hi, W)];
+}
+
 /** Critically damped spring, implicit Euler (stable for any dt). */
 export function spring(x: number, v: number, target: number, omega: number, dt: number): [number, number] {
   const f = 1 + 2 * dt * omega;

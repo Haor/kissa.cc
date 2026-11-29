@@ -1464,7 +1464,7 @@
           "properties": {
             "notes": {
               "type": "array",
-              "description": "Tasting notes, shown one at a time for 2.4 s when the cup is tapped.",
+              "description": "Tasting notes, shown one at a time for 2.4 s when the cup is tapped. Two short lines each, broken with \\n, so that no line starts with a middle dot.",
               "items": {
                 "$ref": "#/definitions/text"
               },

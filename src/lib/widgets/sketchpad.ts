@@ -5,18 +5,22 @@
  * and "Clear" under the page take them back.
  *
  * The page is drawn on with the pointer, or with the brass pen from the
- * table: carried over the page, its point writes here too (folio:nib).
+ * table: its point writes here too (folio:nib). Pressed to the paper, the
+ * pen begins as the pointer does, with a little pool of ink; carried in from
+ * the table and coming down in passing, it begins as a hair and swells.
  */
 
 import type { Nib } from "../folio/bus";
 import { sound } from "../sound";
-import { clamp, ink, lerp, type Draw, type Maker, type Point } from "./runtime";
+import { clamp, ink, lerp, smooth, type Draw, type Maker, type Point } from "./runtime";
 
 const GRID = 11; // dot pitch, logical units
 const DOT = "rgba(31, 27, 23, 0.085)";
 const PEN = "rgba(38, 30, 24, 0.9)";
 const BROAD = 2.5;
 const FINE = 0.75;
+/** How far a line that began in passing runs before it has its full width, logical units. */
+const ONSET = 16;
 
 type Dab = { x: number; y: number; w: number };
 type Stroke = Dab[];
@@ -29,6 +33,9 @@ export const sketchpad: Maker = (host) => {
   let size: Draw | null = null;
   let lastAt = 0;
   let width = BROAD;
+  // The stroke being drawn began in passing; how far it has run since.
+  let soft = false;
+  let run = 0;
 
   function layer(d: Draw, into: HTMLCanvasElement | null): [HTMLCanvasElement, CanvasRenderingContext2D] {
     const c = into ?? document.createElement("canvas");
@@ -119,17 +126,20 @@ export const sketchpad: Maker = (host) => {
       const speed = dist / Math.max(1, now - lastAt);
       const want = pressure > 0 ? lerp(FINE, BROAD * 1.15, pressure) : lerp(BROAD, FINE, clamp(speed / 1.1, 0, 1));
       width = lerp(width, want, 0.32);
+      run += dist;
       sound.stroke(speed);
     } else {
-      width = BROAD * 0.86;
+      width = soft ? FINE : BROAD * 0.86;
+      run = 0;
     }
     lastAt = now;
-    current.push({ x: p.x, y: p.y, w: width });
+    current.push({ x: p.x, y: p.y, w: soft ? lerp(FINE * 0.45, width, smooth(0, ONSET, run)) : width });
     const ctx = penOn(size);
     span(ctx, current, current.length - 1);
   }
 
-  function begin(p: Point, now: number, pressure: number): void {
+  function begin(p: Point, now: number, pressure: number, passing = false): void {
+    soft = passing;
     current = [];
     strokes.push(current);
     add(p, now, pressure);
@@ -158,7 +168,7 @@ export const sketchpad: Maker = (host) => {
     const k = size.w / Math.max(1, rect.width);
     const p = { x: (n.x - rect.left) * k, y: (n.y - rect.top) * k };
     if (n.kind === "down" || !current) {
-      begin(p, n.t, 0);
+      begin(p, n.t, 0, !!n.soft);
     } else {
       add(p, n.t, 0);
       host.wake();

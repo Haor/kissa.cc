@@ -85,8 +85,8 @@
   "back": { "mark", "site", "restart" },              // 封底
 
   "desk": {                                           // 桌面上的物件（只在宽屏出现）
-    "cup":  { "notes": [...] },                       // 点击咖啡杯时轮流出现的风味注
-    "pen":  { "hint", "face" },                       // 笔旁的小字；双击笔翻到 face 所在的页
+    "cup":  { "notes": [...] },                       // 点击咖啡杯时轮流出现的风味注；每条两行，用 \n 断行
+    "pen":  { "hint", "face" },                       // 笔旁的小字；双击笔翻到 face 所在的页，在那一页上单击则把笔拿起来写
     "slip": { "tab", "title", "arrived", "items": [...], "lines": [...], "total" }   // 小票；lines 每次访问随机取一句
   }
 }

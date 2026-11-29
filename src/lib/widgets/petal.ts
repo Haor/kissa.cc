@@ -18,9 +18,13 @@ const NOTES = [site.profile.petal, ...site.profile.petalNotes];
 /** Seconds the blossom takes to come to rest again, and the longest a drifting petal lasts. */
 const STIR = 2.4;
 const DRIFT = 3.1;
-/** Where the blossom sits on the vellum, and the foot of its stem. */
-const BLOSSOM = { x: 0, y: -8 };
-const FOOT = { x: -3, y: 36 };
+/**
+ * Where the blossom sits on the vellum, and the foot of its stem. The stem
+ * ends well above the caption (its capitals stand at about y = 35), so the
+ * specimen and its label are two things on the sheet.
+ */
+const BLOSSOM = { x: 0, y: -11 };
+const FOOT = { x: -3, y: 24 };
 
 type Pose = { x: number; y: number; a: number };
 type Drifter = {
@@ -141,13 +145,13 @@ export const petal: Maker = (host) => {
       ctx.lineCap = "round";
       ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(-3, 36);
-      ctx.bezierCurveTo(-7, 20, 3, 8, 0, -6);
+      ctx.moveTo(FOOT.x, FOOT.y);
+      ctx.bezierCurveTo(-6.4, 12, 2.6, 2, BLOSSOM.x, BLOSSOM.y + 2);
       ctx.stroke();
       ctx.lineWidth = 0.6;
       ctx.beginPath();
-      ctx.moveTo(-3.4, 22);
-      ctx.quadraticCurveTo(-11, 17, -15, 9);
+      ctx.moveTo(-3, 12);
+      ctx.quadraticCurveTo(-10.5, 7.5, -14.5, 0);
       ctx.stroke();
 
       // The blossom: five petals pressed flat, each a little see-through.

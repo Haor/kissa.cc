@@ -395,6 +395,7 @@ html.js .face[data-face="cover"] {
 
 /* The paper label pasted on the card. */
 .tag {
+  --tag-title: calc(var(--u) * 28);
   position: absolute;
   top: calc(var(--u) * 46);
   left: 11%;
@@ -411,14 +412,14 @@ html.js .face[data-face="cover"] {
 .tag-main {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   padding: 0 0 calc(var(--u) * 20);
 }
 
 /* The name of the work: the largest line on the label, never broken. */
 .tag-title {
   font-family: var(--type);
-  font-size: calc(var(--u) * 28);
+  font-size: var(--tag-title);
   line-height: 1.1;
   letter-spacing: 0.075em;
   white-space: nowrap;
@@ -433,13 +434,20 @@ html.js .face[data-face="cover"] {
   color: #6b6054;
 }
 
+/*
+ * The name, set upright beside the title and hung from it: the head of its
+ * first character at the height of the title's capitals, the foot of its
+ * last on the line under the title, and as much paper to its right as the
+ * title has to its left. The margins are the differences between the box of
+ * each line and its ink.
+ */
 .tag-vertical {
   writing-mode: vertical-rl;
-  margin-right: calc(var(--u) * 1) !important;
+  margin: calc(var(--tag-title) * 0.25 - var(--u) * 0.5) calc(var(--u) * 2.1) -0.04em 0 !important;
   font-family: var(--mincho);
   font-size: calc(var(--u) * 11);
   line-height: 1;
-  letter-spacing: 0.28em;
+  letter-spacing: 0.04em;
   color: #8a7f72;
 }
 
@@ -998,13 +1006,16 @@ html.js .face[data-face="cover"] {
   color: var(--ink-2);
 }
 
-/* Typewriter leader between the key and its value. */
+/*
+ * Typewriter leader between the key and its value: a row of full stops, so
+ * it stands on the baseline of both (an empty box is aligned by its foot).
+ */
 .leader {
   flex: 1;
+  align-self: baseline;
   min-width: calc(var(--u) * 14);
   margin: 0 calc(var(--u) * 8);
   border-bottom: 1px dotted var(--rule-dot);
-  transform: translateY(calc(var(--u) * -2));
 }
 
 .spec-row dd {
@@ -1157,7 +1168,8 @@ html.js .face[data-face="cover"] {
 }
 
 /* The pen in the hand, over the book: its point is the pointer. */
-.folio[data-desk-cursor="write"] {
+.folio[data-desk-cursor="write"],
+.folio[data-desk-cursor="write"] .viz--sketchpad {
   cursor: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1201,10 +1213,10 @@ html.js .face[data-face="cover"] {
   transition-duration: 0.25s;
 }
 
+/* Two lines, broken where the note itself breaks: no line starts with a middle dot. */
 .desk-note {
-  white-space: normal;
+  white-space: pre-line;
   text-align: center;
-  text-wrap: balance;
 }
 
 .desk-hint {
@@ -1216,16 +1228,18 @@ html.js .face[data-face="cover"] {
 }
 
 /*
- * The receipt. Its port starts at the fore-edge of the book and is clipped
- * there, so the slip seems to lie under the pages; the slip slides inside it.
+ * The receipt. Its port is a box of table that starts at the fore-edge of
+ * the book and cuts off what lies left of it, so the slip seems to lie under
+ * the pages; the slip slides inside it. The box is as wide as the slip drawn
+ * out and its shadow, with room above and below for the shadow and the angle.
  */
 .slip-port {
   position: absolute;
   left: 0;
   top: 0;
-  width: 0;
-  height: 0;
-  clip-path: inset(-100vh -100vw -100vh 0);
+  width: calc(var(--slip-w) * 1.45);
+  height: calc(var(--slip-h) * var(--slip-scale) + var(--slip-pad) * 2);
+  overflow: hidden;
   transition: opacity 0.3s var(--ease);
 }
 
@@ -1234,11 +1248,12 @@ html.js .face[data-face="cover"] {
   pointer-events: none;
 }
 
+/* The slip keeps a layer of its own, moving or not: nothing is made or dropped as it starts and stops. */
 .slip {
   --out: var(--slip-peek);
   position: absolute;
   left: 0;
-  top: 0;
+  top: calc(var(--slip-pad) - var(--slip-h) * (1 - var(--slip-scale)) / 2);
   width: var(--slip-w);
   height: var(--slip-h);
   padding: 0;
@@ -1248,19 +1263,27 @@ html.js .face[data-face="cover"] {
   pointer-events: auto;
   touch-action: none;
   transform-origin: 0 50%;
-  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale));
+  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(0deg);
   filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 1.2) rgba(58, 36, 12, 0.22))
     drop-shadow(calc(var(--u) * 2) calc(var(--u) * 4) calc(var(--u) * 7) rgba(58, 36, 12, 0.16));
   transition: transform 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
-.slip:hover {
+/* Under the cup or the pen, the slip is not what the pointer is on. */
+.folio:not([data-desk-cursor]) .slip:hover {
   --out: calc(var(--slip-peek) + var(--u) * 10);
 }
 
-.slip[data-out="1"] {
-  --out: calc(var(--slip-w) * var(--slip-scale) + var(--u) * 12);
-  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(1.4deg);
+.folio[data-desk-cursor] .slip {
+  cursor: inherit;
+}
+
+.slip[data-out="1"],
+.folio:not([data-desk-cursor]) .slip[data-out="1"]:hover {
+  --out: calc(var(--slip-w) * var(--slip-scale) + var(--slip-clear));
+  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(0.7deg);
 }
 
 .slip-paper {
@@ -1321,18 +1344,36 @@ html.js .face[data-face="cover"] {
   line-height: 1;
   letter-spacing: 0.22em;
   color: #8a7f72;
+  transition: opacity 0.4s var(--ease);
 }
 
-/* The shade of the pages lying on it, along the edge of the book. */
+/* Drawn out, the slip is read: its stub steps back. */
+.slip[data-out="1"] .slip-tab {
+  opacity: 0.25;
+}
+
+/*
+ * The shade of the pages lying on the slip. It belongs to the edge of the
+ * book, not to the slip: it stays there while the slip slides under it, and
+ * only fades, gone before the end of a slip drawn out passes the edge.
+ */
 .slip-shade {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--slip-w) - var(--out) / var(--slip-scale));
+  left: 0;
+  top: var(--slip-pad);
   width: calc(var(--u) * 16);
+  height: calc(var(--slip-h) * var(--slip-scale));
   background: linear-gradient(to right, rgba(58, 36, 12, 0.3), rgba(58, 36, 12, 0.1) 30%, rgba(58, 36, 12, 0));
-  transition: left 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
+  /* It thins out over the torn head and foot of the slip, where paper and table alternate. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6%, #000 98.4%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 1.6%, #000 98.4%, transparent);
   pointer-events: none;
+  transition: opacity 0.3s ease-out 0.1s;
+}
+
+.slip[data-out="1"] + .slip-shade {
+  opacity: 0;
+  transition: opacity 0.16s ease-out;
 }
 
 /* ------------------------------------------------------------ mobile */
@@ -1360,13 +1401,17 @@ html.js .face[data-face="cover"] {
   }
 
   .tag {
+    --tag-title: calc(var(--u) * 22.5);
     top: calc(var(--u) * 40);
     padding-left: calc(var(--u) * 15);
     padding-right: calc(var(--u) * 15);
   }
 
-  .tag-title {
-    font-size: calc(var(--u) * 22.5);
+  /* A smaller title has a shorter block beside it: the name is set a size down, and solid, to hang the same way. */
+  .tag-vertical {
+    font-size: calc(var(--u) * 10);
+    letter-spacing: 0;
+    margin-bottom: 0 !important;
   }
 
   .bio {

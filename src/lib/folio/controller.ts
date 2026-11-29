@@ -24,6 +24,7 @@ import {
   dragRadius,
   easeOut,
   easeTurn,
+  footprint,
   lerp,
   smoothstep,
   solveFold,
@@ -297,7 +298,62 @@ export function mountFolio(root: HTMLElement): () => void {
     // spread on a wide screen, nowhere on a narrow one.
     const show = !!under && L.mode === "desktop" && L.vw - (L.cx + L.W) >= DESK_MIN_MARGIN;
     root.dataset.desk = show ? "1" : "0";
-    desk?.layout({ vw: L.vw, vh: L.vh, u: L.u, cx: L.cx, top: L.top, W: L.W, H: L.H, show });
+    if (desk) {
+      // The table is laid around the book as it lies now, in the new window.
+      const spine = spineAt();
+      const { left, right, slipRight } = bookEdges(spine, buildScene(spine).under, performance.now());
+      desk.layout({ vw: L.vw, vh: L.vh, u: L.u, cx: L.cx, top: L.top, W: L.W, H: L.H, show, book: { left, right, slipRight } });
+    }
+  }
+
+  /** Outer edges of the book at rest in a state, with the whole spread in view (CSS px). */
+  function restEdges(state: number): [number, number] {
+    const spine = L.cx + L.W * spreadShift(state);
+    const pages = (leaves: number) => (leaves > 0 ? (L.Wl + stackWidth(leaves)) * L.u : 0);
+    return [spine - pages(state), spine + pages(MAX_STATE - state)];
+  }
+
+  /**
+   * Where the book lies, for the table: its outer edges, and the edge the
+   * receipt is tucked under. A closed folio is one page wide, an open one
+   * two. While a leaf turns, each edge is where the paper of that side ends,
+   * the turning leaf with it: the part of it that has come over the spine on
+   * one side, what still lies or stands on the other. An edge on its way out
+   * also runs ahead of the leaf: from early in the turn, and, once the leaf
+   * is on its own way over, evenly over the time that takes (a leaf lifts
+   * slowly and crosses fast). So what lies beside the book is moved off
+   * gently and in good time, not swept away as the leaf lands. The folio
+   * slides as it opens and shuts, and trails a little behind; that is not
+   * counted, so the edges never pass where they rest before or after the turn.
+   */
+  function bookEdges(spine: number, scene: UnderScene, now: number): { left: number; right: number; slipRight: number | null; turning: boolean } {
+    let reachL = scene.left.present ? L.Wl : 0;
+    let reachR = scene.right.present ? L.Wl : 0;
+    const turning = !!turn && turn.kind !== "peek";
+    if (turn && turning && turn.fold) {
+      const [lo, hi] = footprint(L.Wl, L.Hl, turn.fold);
+      reachL = Math.max(reachL, turn.dir > 0 ? -lo : hi);
+      reachR = Math.max(reachR, turn.dir > 0 ? hi : -lo);
+    }
+    // The rim of card beside a stack grows with the page that covers it.
+    const out = (reach: number, side: SideInfo) => (reach + (stackWidth(side.layers) * reach) / L.Wl) * L.u;
+    const a = restEdges(turn && turning ? turn.from : s);
+    const b = restEdges(turn && turning ? turn.to : s);
+    let ahead = 1;
+    if (turn && turning) {
+      ahead = smoothstep(0.08, 0.78, turn.t);
+      if (turn.kind === "settle" && turn.commit) ahead = Math.max(ahead, smoothstep(0.02, 0.7, (now - turn.start) / 1000 / turn.dur));
+    }
+    let left = spine - out(reachL, scene.left);
+    let right = spine + out(reachR, scene.right);
+    if (b[0] < a[0]) left = Math.min(left, lerp(a[0], b[0], ahead));
+    if (b[1] > a[1]) right = Math.max(right, lerp(a[1], b[1], ahead));
+    return {
+      left: Math.max(left, Math.min(a[0], b[0])),
+      right: Math.min(right, Math.max(a[1], b[1])),
+      slipRight: scene.right.present ? spine + out(L.Wl, scene.right) : null,
+      turning,
+    };
   }
 
   const curls = () => !!over && !reduced && inksReady;
@@ -914,11 +970,10 @@ export function mountFolio(root: HTMLElement): () => void {
     if (!active) spine = Math.round(spine * L.dpr) / L.dpr;
     const scene = buildScene(spine);
     applyDom(scene.plan);
-    // The slip is tucked under the right-hand stack, while there is one.
-    desk?.book(
-      scene.under.right.present ? spine + (L.Wl + stackWidth(scene.under.right.layers)) * L.u : null,
-      !!turn && turn.kind !== "peek",
-    );
+    if (desk) {
+      const at = bookEdges(spine, scene.under, now);
+      desk.book(at.left, at.right, at.slipRight, at.turning);
+    }
 
     const fr: Frame = {
       view: [underCanvas!.width, underCanvas!.height],

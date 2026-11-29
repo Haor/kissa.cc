@@ -324,23 +324,34 @@ export const contactSheet: Maker = (host) => {
     host.wake();
   }
 
-  /** A keeper, ringed in wax pencil by an unsteady hand. */
+  /**
+   * A keeper, ringed in wax pencil by an unsteady hand. The ring goes round
+   * the picture between the two rows of perforations: sideways the hand
+   * wanders in the gaps between frames, but up and down it has under a
+   * millimetre of film, and what unsteadiness it has there leans in over the
+   * picture, never out over the holes.
+   */
   function ring(ctx: CanvasRenderingContext2D, x: number, y: number, seed: number): void {
     ctx.strokeStyle = WAX;
     ctx.lineWidth = 1.5;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    const j = (k: number) => (wobble[(seed * 5 + k) % wobble.length] - 0.5) * 5;
+    const w = (k: number) => wobble[(seed * 5 + k) % wobble.length];
+    const j = (k: number) => (w(k) - 0.5) * 5;
+    const v = (k: number) => 0.35 + w(k) * 1.25;
     const l = x - 4;
-    const t = y - 5;
+    const t = y - 2.0;
     const r = x + FRAME_W + 4;
-    const b = y + FRAME_H + 5;
+    const b = y + FRAME_H + 2.0;
+    const third = (r - l) / 3;
     ctx.beginPath();
-    ctx.moveTo(l + 8 + j(0), t + j(1));
-    ctx.quadraticCurveTo((l + r) / 2, t - 3 + j(2), r - 6, t + 2 + j(3));
-    ctx.quadraticCurveTo(r + 3 + j(4), (t + b) / 2, r - 2 + j(5), b - 5);
-    ctx.quadraticCurveTo((l + r) / 2, b + 3 + j(6), l + 6, b + j(7));
-    ctx.quadraticCurveTo(l - 4 + j(8), (t + b) / 2, l + 3 + j(9), t - 4 + j(10));
+    ctx.moveTo(l + 8 + j(0), t + v(1));
+    ctx.bezierCurveTo(l + third, t + v(2) * 0.5, r - third, t + v(11) * 0.5, r - 6, t + v(3));
+    ctx.quadraticCurveTo(r + 3 + j(4), (t + b) / 2, r - 3 + j(5), b - v(12));
+    ctx.bezierCurveTo(r - third, b - v(6) * 0.5, l + third, b - v(13) * 0.5, l + 6, b - v(7));
+    ctx.quadraticCurveTo(l - 4 + j(8), (t + b) / 2, l + 3 + j(9), t + v(10));
+    // The hand closes the ring a little past where it began.
+    ctx.quadraticCurveTo(l + 8, t + 0.35, l + 19 + j(14), t + v(15));
     ctx.stroke();
   }
 
