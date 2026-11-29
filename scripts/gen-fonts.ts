@@ -1,28 +1,29 @@
 /**
- * 把站点用到的字体 subset 成极小的 woff2 自托管，保证 Mac / Windows 渲染一致，
- * 同时把首屏字体体积从 ~3MB（Iosevka 全量 × 3 字重）压到几十 KB。
+ * Subset the three site typefaces into small self-hosted woff2 files.
  *
- * 三组字体：
- *   - CJK Mono   ← Sarasa Mono J（scripts/font-sources/Sarasa-Regular.ttc，gitignore）
- *   - Iosevka    ← @fontsource/iosevka（node_modules）  机器之声：HUD / 标签 / 字符场 atlas
- *   - Cormorant  ← @fontsource/cormorant（node_modules）梦之声：italic 展示标题
+ *   Kissa Sans   ← Inter 4 (static Regular / Medium)          body, titles, values
+ *   Kissa Mono   ← IBM Plex Mono (Regular / Medium)            labels, numbers, actions
+ *   Kissa Mincho ← Zen Old Mincho (Regular / Medium)           "Kissa", 喫茶, 椎名晴樹
  *
- * 字符集 = 可打印 ASCII + 扫 src/**\/*.{ts,tsx,json} 抽出的所有非 ASCII 字符
- * （注释先剥掉；字体里没有的字 pyftsubset 会自动忽略）。
+ * Sources live in scripts/font-sources/ (gitignored, see README). The character
+ * set is printable ASCII plus every non-ASCII character found in src/ (code
+ * comments are stripped first). Glyphs a font does not have are skipped by
+ * pyftsubset, so one character set serves all three families.
  *
- * CI 上没有 pyftsubset（也可能没有 Sarasa 源），脚本会静默 skip 对应项，
- * 构建用 commit 进 git 的 woff2 产物。
+ * Without pyftsubset (CI, Cloudflare Pages) the script exits early and the
+ * build uses the committed woff2 files in public/fonts/.
  *
- * 本地依赖：python venv + fontTools + brotli
+ * Local toolchain:
  *   python3 -m venv /tmp/fontvenv
  *   /tmp/fontvenv/bin/pip install fonttools brotli
- * （或自行安装到别处，用 PYFTSUBSET 环境变量指向 pyftsubset 可执行文件）
+ * or point the PYFTSUBSET env var at another pyftsubset executable.
  */
 
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   statSync,
@@ -32,49 +33,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = process.cwd();
+const SOURCES = join(ROOT, "scripts/font-sources");
 const OUT_DIR = join(ROOT, "public/fonts");
 const PYFTSUBSET = process.env.PYFTSUBSET ?? "/tmp/fontvenv/bin/pyftsubset";
-// Sarasa-Regular.ttc 中 Sarasa Mono J Regular 的 font index
-// （Sarasa Gothic / UI / Mono CL/SC/TC/HC/J/K 顺序，Mono J 落在 16）
-const SARASA_MONO_J_INDEX = 16;
 
 type Job = {
-  /** 源字体路径 */
   source: string;
-  /** 输出文件名（public/fonts/ 下） */
   output: string;
-  /** TTC 内的 font index */
-  fontNumber?: number;
-  /** 只保留非 ASCII（CJK subset 不需要拉丁字符，那部分走 Iosevka） */
-  nonAsciiOnly?: boolean;
+  /** Extra OpenType features to keep on top of pyftsubset's defaults. */
+  features?: string[];
 };
 
-const IOSEVKA = join(ROOT, "node_modules/@fontsource/iosevka/files");
-const CORMORANT = join(ROOT, "node_modules/@fontsource/cormorant/files");
-
 const JOBS: Job[] = [
-  {
-    source: join(ROOT, "scripts/font-sources/Sarasa-Regular.ttc"),
-    output: "cjk-mono.woff2",
-    fontNumber: SARASA_MONO_J_INDEX,
-    nonAsciiOnly: true,
-  },
-  { source: join(IOSEVKA, "iosevka-latin-400-normal.woff2"), output: "iosevka-400.woff2" },
-  { source: join(IOSEVKA, "iosevka-latin-500-normal.woff2"), output: "iosevka-500.woff2" },
-  { source: join(IOSEVKA, "iosevka-latin-700-normal.woff2"), output: "iosevka-700.woff2" },
-  { source: join(CORMORANT, "cormorant-latin-400-italic.woff2"), output: "cormorant-400-italic.woff2" },
-  { source: join(CORMORANT, "cormorant-latin-500-italic.woff2"), output: "cormorant-500-italic.woff2" },
+  { source: "Inter-Regular.ttf", output: "kissa-sans-400.woff2", features: ["tnum", "case"] },
+  { source: "Inter-Medium.ttf", output: "kissa-sans-500.woff2", features: ["tnum", "case"] },
+  { source: "IBMPlexMono-Regular.ttf", output: "kissa-mono-400.woff2" },
+  { source: "IBMPlexMono-Medium.ttf", output: "kissa-mono-500.woff2" },
+  { source: "ZenOldMincho-Regular.ttf", output: "kissa-mincho-400.woff2", features: ["vert", "vrt2"] },
+  { source: "ZenOldMincho-Medium.ttf", output: "kissa-mincho-500.woff2", features: ["vert", "vrt2"] },
 ];
 
 function listFiles(dir: string, exts: readonly string[]): string[] {
   const out: string[] = [];
-  function walk(d: string): void {
+  const walk = (d: string): void => {
     for (const entry of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, entry.name);
       if (entry.isDirectory()) walk(p);
       else if (exts.some((e) => p.endsWith(e))) out.push(p);
     }
-  }
+  };
   walk(dir);
   return out;
 }
@@ -86,7 +73,6 @@ function collectNonAscii(): string {
   const chars = new Set<string>();
   for (const f of files) {
     let text = readFileSync(f, "utf-8");
-    // 源码里的中文注释不会显示在页面上，剥掉再收集（否则 CJK subset 白白多出几十 KB）
     if (!f.endsWith(".json")) {
       text = text
         .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -102,39 +88,36 @@ function collectNonAscii(): string {
 }
 
 if (!existsSync(PYFTSUBSET)) {
-  console.log(
-    `[gen-fonts] pyftsubset not found (${PYFTSUBSET}); skipping. ` +
-      `set PYFTSUBSET env var to override.`,
-  );
+  console.log(`[gen-fonts] pyftsubset not found (${PYFTSUBSET}); using committed woff2 files.`);
   process.exit(0);
 }
 
-const nonAscii = collectNonAscii();
 let ascii = "";
 for (let cp = 0x20; cp < 0x7f; cp++) ascii += String.fromCharCode(cp);
-
+const text = ascii + collectNonAscii();
+const workDir = mkdtempSync(join(tmpdir(), "kissa-fonts-"));
+const charsFile = join(workDir, "chars.txt");
+writeFileSync(charsFile, text, "utf-8");
 mkdirSync(OUT_DIR, { recursive: true });
 
 for (const job of JOBS) {
-  if (!existsSync(job.source)) {
-    console.log(`[gen-fonts] source not found (${job.source}); skipping ${job.output}`);
+  const source = join(SOURCES, job.source);
+  if (!existsSync(source)) {
+    console.log(`[gen-fonts] source not found (${source}); keeping committed ${job.output}`);
     continue;
   }
-  const text = job.nonAsciiOnly ? nonAscii : ascii + nonAscii;
-  const charsFile = join(tmpdir(), `kissa-chars-${job.output}.txt`);
-  writeFileSync(charsFile, text, "utf-8");
   const output = join(OUT_DIR, job.output);
   const result = spawnSync(
     PYFTSUBSET,
     [
-      job.source,
-      ...(job.fontNumber !== undefined ? [`--font-number=${job.fontNumber}`] : []),
+      source,
       `--output-file=${output}`,
       "--flavor=woff2",
       `--text-file=${charsFile}`,
-      "--layout-features=*",
+      ...(job.features ? [`--layout-features+=${job.features.join(",")}`] : []),
       "--no-hinting",
       "--desubroutinize",
+      "--name-IDs=0,1,2,3,4,5,6",
     ],
     { stdio: "inherit" },
   );
@@ -143,5 +126,5 @@ for (const job of JOBS) {
     process.exit(1);
   }
   const kb = (statSync(output).size / 1024).toFixed(1);
-  console.log(`[gen-fonts] ${job.output.padEnd(28)} ${kb} KB`);
+  console.log(`[gen-fonts] ${job.output.padEnd(24)} ${kb} KB`);
 }

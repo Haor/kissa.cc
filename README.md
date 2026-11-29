@@ -1,108 +1,86 @@
-# kissa.cc · An Index of Selves
+# kissa.cc · Personal Folio
 
-横向全屏的个人主页 —— 10 屏，每屏一个「自我」：首屏 / 自述 / 5 个社交账号 / 硬件 / 外链 / 联络。
-整页是一个 WebGL2 字符场：每一屏的 figure（品牌 logo 或一个汉字）由字符凝聚而成，翻页时旧
-figure 沿方向性 wipe 解体成乱码、新 figure 从另一侧重新凝聚。
+个人主页 v3：桌面上一本两张特种纸对折、骑马线装的轻薄手帖。
 
-**Engineer × Daydreamer** —— 两种排版声音贯穿全站：
-等宽 Iosevka 是「工程师」（HUD / 标签 / 数据），Cormorant Italic 是「做梦的人」（诗性的展示标题）。
+- 外页是燕麦色棉卡（`#EFEAE0`）：封面、Page 01、Page 04、封底。
+- 内页是雪花纸（`#FAF8F4`）：Page 02、Page 03。
+- 桌面端共 4 个状态：封面 → Spread I（01 Profile & Contact | 02 Works & Friends）→
+  Spread II（03 Machinery | 04 Elsewhere）→ 封底。
+- 窄屏（`< 768px`）切换为单叶翻页：封面 → 01 → 02 → 03 → 04 → 封底。
 
 ## 技术栈
 
-- **Next.js 15** + **React 19** + **TypeScript** · `output: "export"` 纯静态
-- **Tailwind CSS v4**（PostCSS 插件模式）
-- 自写 **WebGL2 多 pass 渲染管线**（cell 分辨率 effect / MRT / 高斯光晕 / 全分辨率字形合成）
-- **zustand**（carousel 状态）
-- 字体全部 subset 自托管：Iosevka / Cormorant Italic / Sarasa Mono J，合计 ~250 KB
+- Next.js 15 + React 19 + TypeScript，`output: "export"` 输出纯静态 `out/`（Cloudflare Pages）。
+- 手写 WebGL2（GLSL ES 3.00），无第三方 3D 或翻页库，无 CSS 框架。
+- 字体全部子集化自托管（约 60 KB）：Inter（Kissa Sans）、IBM Plex Mono（Kissa Mono）、
+  Zen Old Mincho（Kissa Mincho）。
 
 ## 本地开发
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000
-npm run build    # prebuild(gen-masks + gen-fonts) → next build → out/
-npx tsc --noEmit # 类型检查（无 lint / 无测试套件）
+npm run dev        # http://localhost:3000
+npm run build      # prebuild（gen-fonts）→ next build → out/
+npx tsc --noEmit   # 类型检查
 ```
 
-`gen-fonts` 需要本地 `pyftsubset`（见 `scripts/gen-fonts.ts` 顶部注释），没有时自动 skip，
-用 commit 进 git 的 woff2。
+`npm run gen-fonts` 需要本地 `pyftsubset` 和 `scripts/font-sources/` 下的源字体（已 gitignore）：
 
-## 自定义内容
+```bash
+python3 -m venv /tmp/fontvenv
+/tmp/fontvenv/bin/pip install fonttools brotli
+# scripts/font-sources/: Inter-Regular.ttf, Inter-Medium.ttf（rsms/inter v4 extras/ttf）,
+#   IBMPlexMono-Regular.ttf, IBMPlexMono-Medium.ttf, ZenOldMincho-Regular.ttf, ZenOldMincho-Medium.ttf
+```
 
-**所有文字、链接、handle、硬件清单、外链分组、figure 注释都集中在一个 JSON：**
+没有 `pyftsubset` 时脚本直接跳过，构建使用已提交的 `public/fonts/*.woff2`。
+在 `site.json` 里加入新的非 ASCII 字符后，需要在本地重新运行一次 `gen-fonts` 并提交生成的字体。
 
-→ [`src/content/site.json`](src/content/site.json)
+## 修改内容
 
-字段说明见 [`src/content/README.md`](src/content/README.md)，编辑器会用 `site.schema.json` 自动校验。
+全部文案和链接都在 [`src/content/site.json`](src/content/site.json)，字段说明见
+[`src/content/README.md`](src/content/README.md)。
 
-视觉相关：
+## 渲染结构
+
+```
+page → Folio
+        ├─ canvas[data-under]  WebGL2，DOM 之下：台面、晨光百叶光斑、纸张肌理、投影、中缝与装订线
+        ├─ .stage              六个原生 DOM 页面（背景透明），文字、链接、选择、焦点全部是原生的
+        └─ canvas[data-over]   WebGL2，DOM 之上：只在纸页被掀起时绘制卷曲部分和它的投影
+```
+
+- 静止时，可见页面全部是原生 DOM，纸张由下层 canvas 绘制。
+- 掀角或翻页时，正在翻动的纸叶仍贴平的部分保持原生 DOM（用 `clip-path` 沿折线裁切），
+  下方露出的页面同样是 DOM；只有卷起的部分由上层 canvas 的圆柱卷曲网格绘制。
+  它的纹理在 `document.fonts.ready` 之后按 DOM 的真实字形位置（`Range.getClientRects()`）用 Canvas2D 逐字绘制。
+- `prefers-reduced-motion: reduce` 或没有 WebGL2 时，翻页改为淡入淡出；没有 WebGL2 时纸张由 CSS 绘制。
+- 没有 JavaScript 时，六个页面按纸本顺序静态排列，所有链接可用。
 
 | 路径 | 作用 |
 |---|---|
-| [`src/lib/slides.ts`](src/lib/slides.ts) | 10 屏的视觉配置（effect / theme / speed / figure / 文案在哪一侧） |
-| [`src/lib/theme.ts`](src/lib/theme.ts) | 每屏的墨色 / 字符色 / 光晕色 |
-| [`src/assets/masks.ts`](src/assets/masks.ts) | figure 源：品牌 SVG + 汉字轮廓（Noto Serif JP 900，`scripts/extract-glyph-paths.py` 抽取） |
-| [`scripts/gen-masks.ts`](scripts/gen-masks.ts) | 构建时把 figure 源光栅化成 512² 灰度密度 mask → `public/masks/` |
-
-## 关键文件
-
-| 路径 | 作用 |
-|---|---|
-| [`src/lib/glyph/engine.ts`](src/lib/glyph/engine.ts) | 字符场引擎：GL 资源、morph 状态机、帧循环 |
-| [`src/lib/glyph/shaders.ts`](src/lib/glyph/shaders.ts) | 全部 GLSL（ENERGY / FIELD / BLUR / COMPOSE 四个 pass + 10 个 effect） |
-| [`src/lib/glyph/atlas.ts`](src/lib/glyph/atlas.ts) | 合并字符 atlas（每个 effect 一行 + 转场乱码行） |
-| [`src/lib/glyph/invaders.ts`](src/lib/glyph/invaders.ts) | Steam 屏小游戏的 CPU 端状态（编队 / 击落 / 子弹 / 飞船） |
-| [`src/components/Carousel.tsx`](src/components/Carousel.tsx) | 顶层编排 + 输入聚合（wheel / drag / keyboard / hash），手势预览 |
-| [`src/components/SlideShell.tsx`](src/components/SlideShell.tsx) | 每屏的文案模板 + figure 展签 |
-| [`src/components/Kinetic.tsx`](src/components/Kinetic.tsx) | 动态排版：逐词升起 / 等宽 decode / 磁吸 |
-| [`src/components/Hud.tsx`](src/components/Hud.tsx) · [`IndexNav.tsx`](src/components/IndexNav.tsx) · [`IndexMenu.tsx`](src/components/IndexMenu.tsx) | 取景框 HUD / 刻度尺导航 / 全屏目录 |
-| [`src/components/Intro.tsx`](src/components/Intro.tsx) · [`Cursor.tsx`](src/components/Cursor.tsx) | 开场 loader / 自定义光标 |
-
-## 10 屏
-
-每屏的背景动效都取自这个主题「自己的东西」—— 就像 GitHub 屏画的就是贡献图：
-
-```
-00 cover         drift      v1 云雾 + 左上方漂过的泡泡云团  夢 yume — dream
-01 about         circuit    走线汇向「私」，外侧散成飘点    私 watashi — i, myself
-02 x             timeline   几列时间线往下刷，新帖在打字    X mark
-03 instagram     film       胶片穿过镜头：快门、推进、显影  camera mark
-04 github        grid       贡献图方块                    octocat mark
-05 huggingface   neural     满屏曲线收拢穿过 🤗（透镜）     🤗 mark
-06 steam         invaders   太空侵略者；竖屏由图标当炮台    steam mark
-07 hardware      meters     16 核负载柱 + 峰值保持          機 ki — machine
-08 links         web        蛛网：放射丝 + 螺旋丝 + 露珠      網 ami — net, web
-09 contact       thread     赤い糸：两段红线差一点接上      縁 en — a bond, fated
-```
+| [`src/components/Faces.tsx`](src/components/Faces.tsx) | 六个页面的版式 |
+| [`src/app/globals.css`](src/app/globals.css) | 字体、色彩、页面排版（全部以 `--u` 为单位） |
+| [`src/lib/folio/controller.ts`](src/lib/folio/controller.ts) | 状态、输入（拖拽 / 点击 / 滚轮 / 键盘 / 触摸）、弹簧、DOM 与 WebGL 的交接 |
+| [`src/lib/folio/curl.ts`](src/lib/folio/curl.ts) | 圆柱卷页几何、自动翻页路径、裁切多边形 |
+| [`src/lib/folio/shaders.ts`](src/lib/folio/shaders.ts) | 全部 GLSL |
+| [`src/lib/folio/under.ts`](src/lib/folio/under.ts) · [`over.ts`](src/lib/folio/over.ts) | 两个 WebGL2 渲染器 |
+| [`src/lib/folio/painter.ts`](src/lib/folio/painter.ts) | DOM 页面 → Canvas2D 纹理 |
+| [`src/lib/folio/model.ts`](src/lib/folio/model.ts) | 纸叶与页面的对应关系 |
 
 ## 交互
 
 | 输入 | 行为 |
 |---|---|
-| 触控板横扫 / 滚轮 / 拖拽 | 翻页；**提交前**字符场就会跟手预览 wipe，没过阈值松手回弹 |
-| `← →` · `PageUp/Down` · `Home/End` · `0–9` | 翻页 / 直跳 |
-| `I` / 右上角 INDEX | 全屏目录；悬停某一行，背后字符场直接 morph 成那一屏 |
-| 移动光标 | 字符场里留下会衰减的乱码尾迹；Steam 屏飞船跟着走，Links 屏蛛丝会颤，Contact 屏线头朝光标伸 |
-| 点击空白处 | 字符场涟漪 |
-| URL `/#github` 等 | hash 直链 |
+| 鼠标靠近页角 / 悬停翻页按钮 | 纸角微微掀起 |
+| 拖动页角或外缘 | 纸页跟手卷起；过半或快速甩动松手即翻过，否则落回 |
+| 点击页面外缘、`OPEN →`、`Next →`、`← Prev`、`← Cover`、`Close ↺` | 翻一页 |
+| `↺ Open from start` | 连续翻回封面 |
+| 滚轮 / 触控板 | 一次手势翻一页 |
+| `→` `←` `Space` `PageUp/PageDown` `Home` `End` | 翻页 / 跳到首尾 |
+| 触屏左右滑动、轻点左右边缘 | 翻页 |
 
-`prefers-reduced-motion` 下转场缩短到 ~300ms，关掉尾迹 / 涟漪 / 文案位移。
+## 部署
 
-## 架构要点（v2）
-
-```
-page → Carousel
-        ├─ SceneStage      单 WebGL2 context，GlyphEngine 常驻
-        ├─ SlideShell × 10 data-pos = before / active / after → CSS 进出场
-        ├─ Hud / IndexNav / IndexMenu / Cursor
-        └─ Intro           计数器 loader → 径向凝聚开场
-```
-
-- **两段式渲染**：effect / mask / 转场全部在「字符格分辨率」算（1440×900 ≈ 1.3 万个 cell），
-  再用全分辨率 pass 从 atlas `texelFetch` 出字形。逐像素开销极低，所以可以吃满 Retina（2x），
-  字形 1:1 像素对齐。
-- **morph 状态机**：屏幕上永远是「scene A → scene B，进度 p」。翻页、目录悬停预览、拖拽预览、
-  开场都复用同一套；半路折返时交换 A/B、p 取补，wipe 直接倒放。
-- **mask 是密度增强场，不是裁剪**：满屏始终跑 effect，figure 区域托底 + boost。
-- **store 只管「现在是哪一屏」**：字符场的动画由引擎自己计时，DOM 进出场由 CSS transition 驱动，
-  每次翻页只触发一次 React 渲染；高频信号（手势、涟漪、scrim）走 `glyphBus` 直连引擎。
+推送 `master` 后由 Cloudflare Pages 构建并发布到 kissa.cc。v2 存档在 `redesign/v2` 分支，
+更早的版本在 `legacy/v0/`。

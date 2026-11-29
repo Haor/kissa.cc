@@ -1,187 +1,235 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Site content schema",
+  "title": "kissa.cc folio content",
+  "description": "All copy and links shown on the six faces of the folio (cover, pages 01-04, back cover).",
   "type": "object",
+  "required": ["meta", "identity", "cover", "profile", "works", "machinery", "elsewhere", "back"],
   "additionalProperties": false,
-  "required": ["profile", "slides"],
-  "properties": {
-    "$schema": { "type": "string" },
-    "profile": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "handle",
-        "name",
-        "aka",
-        "title",
-        "tagline",
-        "bio",
-        "location"
-      ],
-      "properties": {
-        "handle": { "type": "string" },
-        "name": { "type": "string" },
-        "aka": { "type": "string" },
-        "title": { "type": "string" },
-        "tagline": { "type": "string" },
-        "bio": { "type": "string" },
-        "location": { "type": "string" }
-      }
+  "definitions": {
+    "text": { "type": "string", "minLength": 1 },
+    "url": { "type": "string", "pattern": "^(https?://|mailto:)" },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Small uppercase label set in Kissa Mono. Write it in capitals; the site does not transform case."
     },
-    "slides": {
+    "keyValue": {
       "type": "object",
+      "required": ["key", "value"],
       "additionalProperties": false,
-      "required": [
-        "cover",
-        "about",
-        "x",
-        "instagram",
-        "github",
-        "huggingface",
-        "steam",
-        "hardware",
-        "links",
-        "contact"
-      ],
       "properties": {
-        "cover": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kicker": { "type": "string" },
-            "sentence": { "type": "string" },
-            "figure": { "$ref": "#/definitions/figure" }
-          }
-        },
-        "about": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "eyebrow": { "type": "string" },
-            "sentence": { "type": "string" },
-            "intent": { "type": "string" },
-            "cta": { "$ref": "#/definitions/link" },
-            "figure": { "$ref": "#/definitions/figure" }
-          }
-        },
-        "x": { "$ref": "#/definitions/brandSlide" },
-        "instagram": { "$ref": "#/definitions/brandSlide" },
-        "github": { "$ref": "#/definitions/brandSlide" },
-        "huggingface": { "$ref": "#/definitions/brandSlide" },
-        "steam": { "$ref": "#/definitions/brandSlide" },
-        "hardware": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "eyebrow": { "type": "string" },
-            "sentence": { "type": "string" },
-            "figure": { "$ref": "#/definitions/figure" },
-            "hardware": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["group", "value"],
-                "properties": {
-                  "group": { "type": "string" },
-                  "value": { "type": "string" }
-                }
-              }
-            }
-          }
-        },
-        "links": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "eyebrow": { "type": "string" },
-            "sentence": { "type": "string" },
-            "figure": { "$ref": "#/definitions/figure" },
-            "links": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["projects", "tools", "friends"],
-              "properties": {
-                "projects": { "$ref": "#/definitions/linkList" },
-                "tools": { "$ref": "#/definitions/linkList" },
-                "friends": { "$ref": "#/definitions/linkList" }
-              }
-            }
-          }
-        },
-        "contact": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "eyebrow": { "type": "string" },
-            "sentence": { "type": "string" },
-            "figure": { "$ref": "#/definitions/figure" },
-            "contacts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["label", "value", "href"],
-                "properties": {
-                  "label": {
-                    "type": "string",
-                    "enum": ["email", "discord", "telegram", "vrchat", "back"]
-                  },
-                  "value": { "type": "string" },
-                  "href": { "type": "string" },
-                  "action": { "type": "string", "enum": ["copy"] }
-                }
-              }
-            }
-          }
-        }
+        "key": { "$ref": "#/definitions/label" },
+        "value": { "$ref": "#/definitions/text" }
       }
     }
   },
-  "definitions": {
-    "link": {
+  "properties": {
+    "$schema": { "type": "string" },
+    "meta": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["label", "href"],
-      "properties": {
-        "label": { "type": "string" },
-        "href": { "type": "string" }
-      }
-    },
-    "brandSlide": {
-      "type": "object",
+      "description": "Document title, description and the site mark used in running heads.",
+      "required": ["title", "description", "site"],
       "additionalProperties": false,
       "properties": {
-        "eyebrow": { "type": "string" },
-        "handle": { "type": "string" },
-        "intent": { "type": "string" },
-        "cta": { "$ref": "#/definitions/link" },
-        "figure": { "$ref": "#/definitions/figure" }
+        "title": { "$ref": "#/definitions/text" },
+        "description": { "$ref": "#/definitions/text" },
+        "site": { "$ref": "#/definitions/label" }
       }
     },
-    "figure": {
+    "identity": {
       "type": "object",
-      "description": "右下角的图注：fig = 背景画的是什么；mark / reading / gloss = 汉字、读音、释义（品牌屏只写 gloss）",
+      "required": ["name", "nameJa", "role"],
       "additionalProperties": false,
-      "required": ["gloss"],
       "properties": {
-        "fig": { "type": "string", "description": "背景画的是什么（FIG. 后面那个词）" },
-        "mark": { "type": "string" },
-        "reading": { "type": "string" },
-        "gloss": { "type": "string" }
+        "name": { "$ref": "#/definitions/text", "description": "Set in Kissa Mincho on the cover and page 01." },
+        "nameJa": { "$ref": "#/definitions/text", "description": "Japanese name next to the name on page 01." },
+        "role": { "$ref": "#/definitions/label" }
       }
     },
-    "linkList": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["label", "href"],
-        "properties": {
-          "label": { "type": "string" },
-          "href": { "type": "string" },
-          "note": { "type": "string" }
-        }
+    "cover": {
+      "type": "object",
+      "description": "Face 0, outer card.",
+      "required": ["label", "specimen", "vertical", "title", "subtitle", "foot", "open"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/definitions/label", "description": "Right side of the top rule." },
+        "specimen": {
+          "type": "array",
+          "description": "Three-line label block in the upper left.",
+          "maxItems": 4,
+          "items": { "$ref": "#/definitions/keyValue" }
+        },
+        "vertical": {
+          "$ref": "#/definitions/text",
+          "description": "Vertical Japanese line in the upper right. Use U+3000 for the full-width space."
+        },
+        "title": { "$ref": "#/definitions/text" },
+        "subtitle": { "$ref": "#/definitions/text" },
+        "foot": { "$ref": "#/definitions/label" },
+        "open": { "$ref": "#/definitions/label", "description": "Button that opens the folio." }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "description": "Page 01, left page of the first spread.",
+      "required": ["folio", "mark", "bio", "location", "contactLabel", "contacts", "copyLabel", "copiedLabel", "back", "page"],
+      "additionalProperties": false,
+      "properties": {
+        "folio": { "$ref": "#/definitions/label" },
+        "mark": { "$ref": "#/definitions/label" },
+        "bio": { "$ref": "#/definitions/text" },
+        "location": { "$ref": "#/definitions/text" },
+        "contactLabel": { "$ref": "#/definitions/label" },
+        "contacts": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "description": "Give either href (row opens a link) or copy (row shows a Copy button that copies this text).",
+            "required": ["key", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "key": { "$ref": "#/definitions/label" },
+              "value": { "$ref": "#/definitions/text" },
+              "href": { "$ref": "#/definitions/url" },
+              "copy": { "$ref": "#/definitions/text" }
+            },
+            "oneOf": [{ "required": ["href"] }, { "required": ["copy"] }]
+          }
+        },
+        "copyLabel": { "$ref": "#/definitions/text" },
+        "copiedLabel": { "$ref": "#/definitions/text" },
+        "back": { "$ref": "#/definitions/text" },
+        "page": { "$ref": "#/definitions/label" }
+      }
+    },
+    "works": {
+      "type": "object",
+      "description": "Page 02, right page of the first spread. Keep it to four projects and two extra rows.",
+      "required": ["folio", "mark", "intro", "projects", "moreLabel", "more", "page", "next"],
+      "additionalProperties": false,
+      "properties": {
+        "folio": { "$ref": "#/definitions/label" },
+        "mark": { "$ref": "#/definitions/label" },
+        "intro": { "$ref": "#/definitions/text" },
+        "projects": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["title", "note", "links"],
+            "additionalProperties": false,
+            "properties": {
+              "title": { "$ref": "#/definitions/text" },
+              "note": { "$ref": "#/definitions/text" },
+              "links": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 2,
+                "items": {
+                  "type": "object",
+                  "required": ["label", "href"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
+                    "href": { "$ref": "#/definitions/url" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "moreLabel": { "$ref": "#/definitions/label" },
+        "more": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["title", "by", "action", "href"],
+            "additionalProperties": false,
+            "properties": {
+              "title": { "$ref": "#/definitions/text" },
+              "by": { "$ref": "#/definitions/text" },
+              "byIsHandle": { "type": "boolean", "description": "Set the by-line in Kissa Mono." },
+              "strong": { "type": "boolean", "description": "Set the title in the medium weight." },
+              "action": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
+              "href": { "$ref": "#/definitions/url" }
+            }
+          }
+        },
+        "page": { "$ref": "#/definitions/label" },
+        "next": { "$ref": "#/definitions/text" }
+      }
+    },
+    "machinery": {
+      "type": "object",
+      "description": "Page 03, left page of the second spread.",
+      "required": ["folio", "mark", "intro", "groups", "prev", "page"],
+      "additionalProperties": false,
+      "properties": {
+        "folio": { "$ref": "#/definitions/label" },
+        "mark": { "$ref": "#/definitions/label" },
+        "intro": { "$ref": "#/definitions/text" },
+        "groups": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["label", "rows"],
+            "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/definitions/label" },
+              "rows": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/keyValue" } }
+            }
+          }
+        },
+        "prev": { "$ref": "#/definitions/text" },
+        "page": { "$ref": "#/definitions/label" }
+      }
+    },
+    "elsewhere": {
+      "type": "object",
+      "description": "Page 04, right page of the second spread.",
+      "required": ["folio", "mark", "intro", "links", "signoff", "page", "close"],
+      "additionalProperties": false,
+      "properties": {
+        "folio": { "$ref": "#/definitions/label" },
+        "mark": { "$ref": "#/definitions/label" },
+        "intro": { "$ref": "#/definitions/text" },
+        "links": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": ["platform", "note", "handle", "href"],
+            "additionalProperties": false,
+            "properties": {
+              "platform": { "$ref": "#/definitions/text" },
+              "note": { "$ref": "#/definitions/text" },
+              "handle": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
+              "href": { "$ref": "#/definitions/url" }
+            }
+          }
+        },
+        "signoff": {
+          "type": "array",
+          "description": "Two small lines at the foot of page 04.",
+          "maxItems": 2,
+          "items": { "$ref": "#/definitions/label" }
+        },
+        "page": { "$ref": "#/definitions/label" },
+        "close": { "$ref": "#/definitions/text" }
+      }
+    },
+    "back": {
+      "type": "object",
+      "description": "Face 5, back cover.",
+      "required": ["mark", "site", "restart"],
+      "additionalProperties": false,
+      "properties": {
+        "mark": { "$ref": "#/definitions/text" },
+        "site": { "$ref": "#/definitions/label" },
+        "restart": { "$ref": "#/definitions/text" }
       }
     }
   }

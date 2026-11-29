@@ -1,5 +1,5 @@
-import { Carousel } from "@/components/Carousel";
+import { Folio } from "@/components/Folio";
 
 export default function Page() {
-  return <Carousel />;
+  return <Folio />;
 }
