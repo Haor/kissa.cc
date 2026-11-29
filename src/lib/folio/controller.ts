@@ -26,6 +26,9 @@ import {
   type Fold,
   type Vec,
 } from "./curl";
+import { mountDesk, type Desk } from "../desk/desk";
+import { sound } from "../sound";
+import { stale } from "./bus";
 import { makeFiberMap } from "./fiber";
 import type { Frame } from "./gl";
 import {
@@ -38,6 +41,8 @@ import {
   mapState,
   openness,
   spreadShift,
+  stackWidth,
+  stateOfFace,
   type Book,
   type FaceId,
 } from "./model";
@@ -104,11 +109,19 @@ const SHADE_EASE: readonly number[] = [0.1, 0.4, 0.44];
 
 const DIAG = { x: -0.6, y: -0.8 };
 
+/** Most leaves a stack shows at its fore-edge. */
+const MAX_LAYERS = 6;
+/** Largest print of one face, in texture pixels: twelve of them live on the GPU. */
+const MAX_INK_PIXELS = 1.7e6;
+/** Table beside the open spread, CSS px, below which the objects on it are put away. */
+const DESK_MIN_MARGIN = 150;
+
 export function mountFolio(root: HTMLElement): () => void {
   const stage = root.querySelector<HTMLElement>("[data-stage]");
   const underCanvas = root.querySelector<HTMLCanvasElement>("[data-under]");
   const overCanvas = root.querySelector<HTMLCanvasElement>("[data-over]");
   const live = root.querySelector<HTMLElement>("[data-live]");
+  const deskHost = root.querySelector<HTMLElement>("[data-desk]");
   if (!stage || !underCanvas || !overCanvas || !live) return () => {};
   const faces = {} as Record<FaceId, HTMLElement>;
   for (const id of FACE_IDS) {
@@ -148,6 +161,8 @@ export function mountFolio(root: HTMLElement): () => void {
   let turn: Turn | null = null;
   const queue: Array<1 | -1> = [];
   let quick = false;
+  // A jump across several leaves (the index, the pen) riffles through them.
+  let rush = false;
   // Cross-fade of the print for turns shown without a curl.
   let fade: { to: number; start: number; phase: "out" | "in" } | null = null;
   let textAlpha = 1;
@@ -179,10 +194,17 @@ export function mountFolio(root: HTMLElement): () => void {
     null;
   let suppressClick = false;
 
+  // Every face starts untouchable; the first frame wakes the ones in view,
+  // and the drawings on them with it (folio:live).
   const domCache = {} as Record<FaceId, { transform: string; clip: string; visible: boolean; live: boolean }>;
-  for (const id of FACE_IDS) domCache[id] = { transform: "", clip: "", visible: true, live: true };
+  for (const id of FACE_IDS) {
+    domCache[id] = { transform: "", clip: "", visible: true, live: false };
+    faces[id].inert = true;
+  }
 
-  const inkCanvas = new Map<FaceId, HTMLCanvasElement>();
+  // One canvas prints every face in turn; the prints themselves live on the GPU.
+  const scratch = document.createElement("canvas");
+  let desk: Desk | null = null;
 
   /* ---------------------------------------------------------------- layout */
 
@@ -191,14 +213,29 @@ export function mountFolio(root: HTMLElement): () => void {
     const vh = window.innerHeight;
     const dpr = window.devicePixelRatio || 1;
     const glDpr = Math.min(dpr, 2);
-    const texScale = Math.min(dpr, 2.5);
+    const inkScale = (W: number, H: number) => Math.min(dpr, 2.5, Math.sqrt(MAX_INK_PIXELS / (W * H)));
     const snap = (v: number) => Math.round(v * dpr) / dpr;
     if (vw >= 768) {
       const u0 = Math.min((0.8 * vh) / 588, (0.9 * vw) / 840);
       const W = Math.round(420 * u0 * dpr) / dpr;
       const u = W / 420;
       const H = Math.round(588 * u * dpr) / dpr;
-      return { mode: "desktop", vw, vh, dpr, glDpr, texScale, u, W, H, Wl: 420, Hl: H / u, top: snap((vh - H) / 2), cx: vw / 2, margin: 0 };
+      return {
+        mode: "desktop",
+        vw,
+        vh,
+        dpr,
+        glDpr,
+        texScale: inkScale(W, H),
+        u,
+        W,
+        H,
+        Wl: 420,
+        Hl: H / u,
+        top: snap((vh - H) / 2),
+        cx: vw / 2,
+        margin: 0,
+      };
     }
     const margin = vw < 360 ? 14 : 18;
     const W = Math.round((vw - 2 * margin) * dpr) / dpr;
@@ -210,7 +247,7 @@ export function mountFolio(root: HTMLElement): () => void {
       vh,
       dpr,
       glDpr,
-      texScale,
+      texScale: inkScale(W, H),
       u,
       W,
       H,
@@ -230,6 +267,11 @@ export function mountFolio(root: HTMLElement): () => void {
     under?.resize(L.vw, L.vh, L.glDpr);
     over?.resize(L.vw, L.vh, L.glDpr);
     underDirty = true;
+    // The cup, the pen and the petals need table to lie on: beside the open
+    // spread on a wide screen, nowhere on a narrow one.
+    const show = !!under && L.mode === "desktop" && L.vw - (L.cx + L.W) >= DESK_MIN_MARGIN;
+    root.dataset.desk = show ? "1" : "0";
+    desk?.layout({ vw: L.vw, vh: L.vh, u: L.u, cx: L.cx, top: L.top, W: L.W, H: L.H, show });
   }
 
   const curls = () => !!over && !reduced && inksReady;
@@ -350,7 +392,7 @@ export function mountFolio(root: HTMLElement): () => void {
     return p;
   }
 
-  function go(target: number): void {
+  function go(target: number, riffle = false): void {
     interacted = true;
     hint = null;
     if (turn?.kind === "drag") return;
@@ -371,8 +413,13 @@ export function mountFolio(root: HTMLElement): () => void {
     const dir: 1 | -1 = goal > base ? 1 : -1;
     const steps = Math.abs(goal - base);
     quick = quick || steps > 1 || queue.length > 0;
+    rush = rush || (riffle && steps > 1);
     for (let i = 0; i < steps; i++) queue.push(dir);
     requestFrame();
+  }
+
+  function goToFace(face: FaceId): void {
+    go(stateOfFace(book, face), true);
   }
 
   function startQueued(now: number): void {
@@ -393,12 +440,20 @@ export function mountFolio(root: HTMLElement): () => void {
     t.pose0 = pose0;
     t.start = now;
     const full = book.kind === "spread" ? 0.92 : 0.72;
-    t.dur = quick ? (book.kind === "spread" ? 0.5 : 0.4) : full;
+    t.dur = rush ? 0.24 : quick ? (book.kind === "spread" ? 0.5 : 0.4) : full;
     t.e0 = 0;
     t.e1 = 1;
     t.radius = L.Wl * (book.kind === "spread" ? 0.145 : 0.14);
     t.commit = true;
     turn = t;
+    beginTurn(t.leaf);
+  }
+
+  /** A leaf leaves the table: hold the pages still and print them as they are now. */
+  function beginTurn(leaf: number): void {
+    for (const id of FACE_IDS) setLive(id, false);
+    printStale(leaf);
+    sound.play("page");
   }
 
   function release(now: number, commit: boolean): void {
@@ -422,7 +477,10 @@ export function mountFolio(root: HTMLElement): () => void {
       s = done.to;
       announce();
     }
-    if (!queue.length) quick = false;
+    if (!queue.length) {
+      quick = false;
+      rush = false;
+    }
     underDirty = true;
   }
 
@@ -430,6 +488,7 @@ export function mountFolio(root: HTMLElement): () => void {
     const want = turn && turn.kind !== "peek" ? null : desiredPeek(now, spine);
     if (!turn && want) {
       turn = newTurn("peek", want.dir, { x: L.Wl, y: L.Hl });
+      printStale(turn.leaf);
     }
     if (!turn) return false;
     const t = turn;
@@ -483,25 +542,25 @@ export function mountFolio(root: HTMLElement): () => void {
     const n = leaves.length;
     const pad = book.kind === "pad";
     const curling = turn && turn.fold ? turn : null;
-    let leftTop: number | null;
-    let rightTop: number | null;
-    let leftCount: number;
-    let rightCount: number;
+    // Leaves that rest on each side; a turning leaf belongs to neither.
+    const turned = curling ? curling.leaf : s;
+    const waiting = curling ? n - curling.leaf - 1 : n - s;
+    const leftTop: number | null = !pad && turned >= 1 ? turned - 1 : null;
+    const rightTop: number | null = waiting >= 1 ? n - waiting : null;
+    // Leaves in each stack, as its fore-edge shows them. A turning leaf
+    // leaves its stack as it lifts and joins the other as it lands, so
+    // neither edge jumps.
+    let layL = turned;
+    let layR = waiting;
     if (curling) {
-      leftTop = curling.leaf >= 1 ? curling.leaf - 1 : null;
-      rightTop = curling.leaf + 1 < n ? curling.leaf + 1 : null;
-      leftCount = curling.leaf;
-      rightCount = n - curling.leaf - 1;
-    } else {
-      leftTop = s >= 1 ? s - 1 : null;
-      rightTop = s < n ? s : null;
-      leftCount = s;
-      rightCount = n - s;
+      const leaving = 1 - smoothstep(0, 0.5, curling.t);
+      const landing = smoothstep(0.55, 1, curling.t);
+      layL += curling.dir > 0 ? landing : leaving;
+      layR += curling.dir > 0 ? leaving : landing;
     }
-    if (pad) {
-      leftTop = null;
-      leftCount = 0;
-    }
+    layL = Math.min(MAX_LAYERS, layL);
+    layR = Math.min(MAX_LAYERS, layR);
+    if (pad) layL = 0;
     const busy = !!turn && turn.kind !== "peek";
     const plan = new Map<FaceId, FacePlan>();
     const leftX = spine - L.W;
@@ -581,30 +640,26 @@ export function mountFolio(root: HTMLElement): () => void {
       };
     }
 
-    const side = (top: number | null, which: "front" | "back", count: number, curlHere: boolean): SideInfo => {
+    const side = (top: number | null, which: "front" | "back", layers: number): SideInfo => {
       // The last leaf of a stack has only the table under it.
-      if (top === null) return { present: false, paper: 0, seed: 0, below: 0 };
+      if (top === null) return { present: false, paper: 0, seed: 0, layers };
       const leaf = leaves[top];
       const id = which === "front" ? leaf.front : leaf.back;
-      return {
-        present: true,
-        paper: id ? PAPER[id] : leaf.blank,
-        seed: id ? SEED[id] : 0,
-        below: Math.min(4, Math.max(0, count - 1) + (curlHere ? 1 : 0)),
-      };
+      return { present: true, paper: id ? PAPER[id] : leaf.blank, seed: id ? SEED[id] : 0, layers };
     };
     const curlRight = !!underCurl && underCurl.side > 0;
     const curlLeft = !!underCurl && underCurl.side < 0;
-    // With nothing under a lifting leaf, only the part of it that still lies flat rests on the table.
+    // With nothing under a lifting leaf, only the part of it that still lies
+    // flat rests on the table; with no leaf at all, nothing does.
     const flatReach = underCurl ? Math.max(0, ...clipRect(L.Wl, L.Hl, underCurl.fold, -1).map((p) => p.x)) : L.Wl;
-    const reach = (top: number | null, curlHere: boolean) => (top === null && curlHere ? flatReach : L.Wl);
+    const reach = (top: number | null, curlHere: boolean) => (top !== null ? L.Wl : curlHere ? flatReach : 0);
     const underScene: UnderScene = {
       spine,
       top: L.top,
       Wl: L.Wl,
       Hl: L.Hl,
-      right: side(rightTop, "front", rightCount, curlRight),
-      left: side(leftTop, "back", leftCount, curlLeft),
+      right: side(rightTop, "front", layR),
+      left: side(leftTop, "back", layL),
       curl: underCurl,
       open,
       closed,
@@ -625,10 +680,7 @@ export function mountFolio(root: HTMLElement): () => void {
         c.visible = visible;
       }
       if (!p) {
-        if (c.live) {
-          el.inert = true;
-          c.live = false;
-        }
+        setLive(id, false);
         continue;
       }
       const transform = `translate(${p.x.toFixed(3)}px, ${L.top.toFixed(3)}px)`;
@@ -641,10 +693,7 @@ export function mountFolio(root: HTMLElement): () => void {
         el.style.clipPath = clip;
         c.clip = clip;
       }
-      if (c.live !== p.live) {
-        el.inert = !p.live;
-        c.live = p.live;
-      }
+      setLive(id, p.live);
     }
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== document.body && active.closest("[inert]")) {
@@ -652,8 +701,18 @@ export function mountFolio(root: HTMLElement): () => void {
     }
   }
 
+  /** A face that cannot be touched is at rest: the drawings on it pause with it. */
+  function setLive(id: FaceId, on: boolean): void {
+    const c = domCache[id];
+    if (c.live === on) return;
+    c.live = on;
+    faces[id].inert = !on;
+    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on } }));
+  }
+
   function announce(): void {
     live!.textContent = STATE_LABELS[book.kind][s] ?? "";
+    root.dataset.state = String(s);
   }
 
   /* --------------------------------------------------------------- frame */
@@ -730,6 +789,11 @@ export function mountFolio(root: HTMLElement): () => void {
     if (!active) spine = Math.round(spine * L.dpr) / L.dpr;
     const scene = buildScene(spine);
     applyDom(scene.plan);
+    // The slip is tucked under the right-hand stack, while there is one.
+    desk?.book(
+      scene.under.right.present ? spine + (L.Wl + stackWidth(scene.under.right.layers)) * L.u : null,
+      !!turn && turn.kind !== "peek",
+    );
 
     const fr: Frame = {
       view: [underCanvas!.width, underCanvas!.height],
@@ -763,20 +827,9 @@ export function mountFolio(root: HTMLElement): () => void {
     }
   }
 
-  /** Where the light layer finds the paper, and the glass standing out of frame. */
+  /** Where the light layer finds the paper, and the cup that stands on the table. */
   function lightScene(spine: number, scene: UnderScene): LightScene {
-    let glass = { x: 0, y: 0, amount: 0 };
-    if (L.mode === "desktop") {
-      // The glass keeps its place whatever the folio shows: clear of the open
-      // spread, and only when the table beside it is wide enough.
-      const edge = L.cx + L.W;
-      const margin = L.vw - edge;
-      glass = {
-        x: Math.max(0.88 * L.vw, edge + 0.5 * margin + 12),
-        y: 0.14 * L.vh,
-        amount: smoothstep(150, 200, margin),
-      };
-    }
+    const cup = desk?.cup() ?? { x: 0, y: 0, amount: 0 };
     const spare = (side: SideInfo) => (side.present ? SHADE_EASE[side.paper] : 0);
     return {
       spine,
@@ -785,13 +838,15 @@ export function mountFolio(root: HTMLElement): () => void {
       Hl: L.Hl,
       ease: [spare(scene.left), spare(scene.right)],
       curl: scene.curl && { side: scene.curl.side, fold: scene.curl.fold, spare: SHADE_EASE[scene.curl.paper] },
-      glass,
+      cup,
     };
   }
 
   /* --------------------------------------------------------------- input */
 
-  const interactive = (el: Element | null) => !!el?.closest("a, button, [data-go]");
+  const interactive = (el: Element | null) => !!el?.closest("a, button, canvas, [data-go], [data-goto]");
+  /** Drawings that take the pointer for themselves: no corner lifts under them. */
+  const held = (el: EventTarget | null) => el instanceof Element && !!el.closest("[data-hold]");
 
   function inZone(x: number, y: number, side: 1 | -1, spine: number): boolean {
     const edge = Math.max(44, L.W * 0.14);
@@ -826,6 +881,7 @@ export function mountFolio(root: HTMLElement): () => void {
     }
     interacted = true;
     hint = null;
+    beginTurn(leafFor(dir));
     const q0 = toCanon(press.x0, press.y0, dir, spine);
     let G: Vec = { x: L.Wl, y: clamp(q0.y, 0, L.Hl) };
     if (G.y > L.Hl - 70) G = { x: L.Wl, y: L.Hl };
@@ -879,7 +935,7 @@ export function mountFolio(root: HTMLElement): () => void {
 
   function onPointerMove(e: PointerEvent): void {
     if (e.pointerType === "mouse") {
-      hoverPt = { x: e.clientX, y: e.clientY };
+      hoverPt = held(e.target) ? null : { x: e.clientX, y: e.clientY };
       const spine = spineAt();
       const side = pageAt(e.clientX, e.clientY, spine);
       const grab = side && !dragInfo && inZone(e.clientX, e.clientY, side, spine) && curls();
@@ -972,9 +1028,14 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function onClick(e: MouseEvent): void {
-    const el = (e.target as Element | null)?.closest<HTMLElement>("[data-go]");
+    const el = (e.target as Element | null)?.closest<HTMLElement>("[data-go], [data-goto]");
     if (!el || !root.contains(el)) return;
     e.preventDefault();
+    const face = el.dataset.goto as FaceId | undefined;
+    if (face) {
+      if (FACE_IDS.includes(face)) goToFace(face);
+      return;
+    }
     const action = el.dataset.go;
     if (action === "next") go(plannedState() + 1);
     else if (action === "prev") go(plannedState() - 1);
@@ -1044,27 +1105,41 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /* -------------------------------------------------------------- inks */
 
+  /** Print one face from its DOM, as it is at this moment, into its texture. */
+  function printFace(id: FaceId): void {
+    if (!over) return;
+    root.dataset.painting = "1";
+    try {
+      over.setInk(id, paintFace(faces[id], L.texScale, scratch));
+    } finally {
+      delete root.dataset.painting;
+    }
+    stale.delete(id);
+  }
+
+  /**
+   * Bring the two faces of a leaf up to date before it lifts. A face goes
+   * stale when a drawing on it moves or the reader changes it; it is printed
+   * here, once, and not on every frame it changes.
+   */
+  function printStale(leaf: number): void {
+    if (!inksReady) return;
+    const l = book.leaves[leaf];
+    if (!l) return;
+    if (stale.has(l.front)) printFace(l.front);
+    if (l.back && stale.has(l.back)) printFace(l.back);
+  }
+
   let paintToken = 0;
-  async function repaint(only?: FaceId): Promise<void> {
+  async function repaint(): Promise<void> {
     if (!over) return;
     const token = ++paintToken;
     await document.fonts.ready;
     await new Promise<void>((r) => requestAnimationFrame(() => r()));
     if (disposed || token !== paintToken) return;
-    root.dataset.painting = "1";
-    try {
-      for (const id of only ? [only] : FACE_IDS) {
-        const c = paintFace(faces[id], L.texScale, inkCanvas.get(id));
-        inkCanvas.set(id, c);
-        over.setInk(id, c);
-      }
-    } finally {
-      delete root.dataset.painting;
-    }
-    if (!only) {
-      inksReady = true;
-      scheduleHint();
-    }
+    for (const id of FACE_IDS) printFace(id);
+    inksReady = true;
+    scheduleHint();
     requestFrame();
   }
 
@@ -1080,7 +1155,12 @@ export function mountFolio(root: HTMLElement): () => void {
 
   function onInkChange(e: Event): void {
     const id = (e as CustomEvent<{ face?: FaceId }>).detail?.face;
-    if (id && FACE_IDS.includes(id)) void repaint(id);
+    if (id && FACE_IDS.includes(id)) stale.add(id);
+  }
+
+  function onGoto(e: Event): void {
+    const id = (e as CustomEvent<{ face?: FaceId }>).detail?.face;
+    if (id && FACE_IDS.includes(id)) goToFace(id);
   }
 
   /* ------------------------------------------------------------ resize */
@@ -1098,6 +1178,8 @@ export function mountFolio(root: HTMLElement): () => void {
     }
     turn = null;
     queue.length = 0;
+    quick = false;
+    rush = false;
     fade = null;
     textAlpha = 1;
     stage!.style.opacity = "";
@@ -1136,6 +1218,9 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /* ------------------------------------------------------------- start */
 
+  if (deskHost) {
+    desk = mountDesk(deskHost, { goToFace: (face) => goToFace(face as FaceId), requestFrame, reduced: () => reduced });
+  }
   applyLayout();
   announce();
   requestFrame();
@@ -1151,6 +1236,7 @@ export function mountFolio(root: HTMLElement): () => void {
   root.addEventListener("click", onClick);
   root.addEventListener("wheel", onWheel, { passive: false });
   root.addEventListener("folio:ink", onInkChange);
+  root.addEventListener("folio:goto", onGoto);
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
   motionMQ.addEventListener("change", onMotionChange);
@@ -1173,11 +1259,13 @@ export function mountFolio(root: HTMLElement): () => void {
     root.removeEventListener("click", onClick);
     root.removeEventListener("wheel", onWheel);
     root.removeEventListener("folio:ink", onInkChange);
+    root.removeEventListener("folio:goto", onGoto);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
     motionMQ.removeEventListener("change", onMotionChange);
     underCanvas.removeEventListener("webglcontextlost", onContextLost);
     overCanvas.removeEventListener("webglcontextlost", onContextLost);
+    desk?.dispose();
     under?.dispose();
     over?.dispose();
   };

@@ -1,6 +1,6 @@
 /**
  * Opaque canvas below the DOM: the oak table, resting paper with its grain,
- * drop shadows, the gutter crease and the stacked sheet edges, all in full
+ * drop shadows, the gutter crease and the fore-edge of the block, all in full
  * sun (the light itself is laid over everything by `over`). The DOM faces
  * above it have transparent backgrounds, so text stays native.
  */
@@ -10,7 +10,8 @@ import { FIBER_SIZE } from "./fiber";
 import { createProgram, fiberTexture, fullscreenTriangle, setCommon, type Frame } from "./gl";
 import { FULLSCREEN_VS, UNDER_FS } from "./shaders";
 
-export type SideInfo = { present: boolean; paper: number; seed: number; below: number };
+/** layers: leaves in the stack on this side; fractional while a leaf arrives or leaves. */
+export type SideInfo = { present: boolean; paper: number; seed: number; layers: number };
 
 export type UnderScene = {
   spine: number;
@@ -64,7 +65,7 @@ export function createUnder(canvas: HTMLCanvasElement, fiber: Uint8Array): Under
       gl.bindTexture(gl.TEXTURE_2D, fiberTex);
       setCommon(gl, prog, frame, 0);
       gl.uniform4f(prog.u("uGeo"), s.spine, s.top, s.Wl, s.Hl);
-      const side = (i: SideInfo) => [i.present ? 1 : 0, i.paper, i.seed, i.below] as const;
+      const side = (i: SideInfo) => [i.present ? 1 : 0, i.paper, i.seed, i.layers] as const;
       gl.uniform4f(prog.u("uRight"), ...side(s.right));
       gl.uniform4f(prog.u("uLeft"), ...side(s.left));
       if (s.curl) {
@@ -73,6 +74,8 @@ export function createUnder(canvas: HTMLCanvasElement, fiber: Uint8Array): Under
         gl.uniform4f(prog.u("uCurl"), 1, s.curl.side, s.curl.paper, s.curl.seed);
         gl.uniform1f(prog.u("uCurlR"), f.r);
       } else {
+        // The fold is read on both sides of the spine; park it far off the page.
+        gl.uniform4f(prog.u("uFold"), 1e6, 0, 1, 0);
         gl.uniform4f(prog.u("uCurl"), 0, 1, 0, 0);
       }
       gl.uniform1f(prog.u("uOpen"), s.open);

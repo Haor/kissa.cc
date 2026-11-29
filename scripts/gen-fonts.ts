@@ -2,7 +2,7 @@
  * Build the small self-hosted woff2 files in public/fonts/.
  *
  *   Kissa Type    ← Courier Prime (Regular / Bold / Italic)  labels, numbers, handles, notes
- *   Kissa Display ← Cutive (Regular)                         "KISSA", the name, small headings
+ *   Kissa Display ← Cutive (Regular)                         "AS I DREAMED", the name, page titles, small headings
  *   Kissa Book    ← Lora (Regular / Medium, upright)         running text, titles, values
  *   Kissa Mincho  ← Zen Old Mincho (Regular)                 喫茶, 椎名晴樹
  *   Kissa Marks   ← drawn by scripts/gen-marks.py            → ← ↗ ↺ ✓
@@ -148,7 +148,11 @@ for (const job of JOBS) {
 const python = join(dirname(PYFTSUBSET), "python3");
 if (existsSync(python)) {
   const output = join(OUT_DIR, MARKS.output);
-  const result = spawnSync(python, [join(ROOT, MARKS.script), output], { stdio: "inherit" });
+  // A fixed date for the font's own timestamps, so an unchanged font is the same file on every build.
+  const result = spawnSync(python, [join(ROOT, MARKS.script), output], {
+    stdio: "inherit",
+    env: { ...process.env, SOURCE_DATE_EPOCH: "1767225600" },
+  });
   if (result.status !== 0) {
     console.error(`[gen-fonts] ${MARKS.script} failed`);
     process.exit(1);

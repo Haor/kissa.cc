@@ -19,6 +19,7 @@ export function Folio() {
       <div className="stage" data-stage tabIndex={-1}>
         <Faces />
       </div>
+      <div className="desk" data-desk aria-hidden="true" />
       <canvas className="folio-canvas" data-over aria-hidden="true" />
       <p className="sr-only" data-live aria-live="polite" />
     </main>

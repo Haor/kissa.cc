@@ -8,7 +8,7 @@
  *
  * Always, and last, it lays the afternoon light over the whole view: room
  * shade and the shadows of leaves outside the window (drawn small, enlarged),
- * plus the thin shadow and caustics of a glass standing just out of frame.
+ * plus the gold of the light gathered by the cup that stands on the table.
  */
 
 import type { Fold } from "./curl";
@@ -26,8 +26,9 @@ import {
   SHADOW_VS,
 } from "./shaders";
 
-const COLS = 48;
-const ROWS = 64;
+// Fine enough that the crest of a curl is a smooth silhouette, not a row of facets.
+const COLS = 96;
+const ROWS = 128;
 const SHADOW_DIV = 4;
 const SHADE_DIV = 4;
 
@@ -60,8 +61,8 @@ export type LightScene = {
   ease: [number, number];
   /** Flat part of a turning leaf: its side, its fold, and the share its upper face is spared. */
   curl: null | { side: 1 | -1; fold: Fold; spare: number };
-  /** The glass out of frame: where its light falls (CSS px) and how much of it shows. */
-  glass: { x: number; y: number; amount: number };
+  /** The cup on the table: its centre (CSS px) and how much of its light shows. */
+  cup: { x: number; y: number; amount: number };
 };
 
 export type Over = {
@@ -316,9 +317,23 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
         gl.uniform1i(leaf.u("uShade"), 3);
         gl.uniform2f(leaf.u("uSpare"), s.a.spare, s.b.spare);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, ta.tex);
+        gl.uniform1i(leaf.u("uCast"), 4);
+        gl.uniform1f(leaf.u("uCastGain"), s.shadow);
         gl.uniform1f(leaf.u("uAlpha"), s.alpha);
         gl.bindVertexArray(mesh);
+        // Two passes, far side first. The winding makes the front of every
+        // triangle face A, whichever stack the leaf lifts from, so the
+        // fragment shader reads the face straight from gl_FrontFacing.
+        gl.enable(gl.CULL_FACE);
+        gl.frontFace(s.dir > 0 ? gl.CCW : gl.CW);
+        gl.cullFace(gl.FRONT);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.cullFace(gl.BACK);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.disable(gl.CULL_FACE);
+        gl.frontFace(gl.CCW);
         gl.activeTexture(gl.TEXTURE0);
       }
 
@@ -339,7 +354,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       } else {
         gl.uniform3f(lightProg.u("uCurl"), 0, 1, 0);
       }
-      gl.uniform3f(lightProg.u("uGlass"), light.glass.x, light.glass.y, light.glass.amount);
+      gl.uniform3f(lightProg.u("uCup"), light.cup.x, light.cup.y, light.cup.amount);
       gl.bindVertexArray(tri);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);

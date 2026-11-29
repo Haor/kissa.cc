@@ -1,17 +1,24 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "kissa.cc folio content",
-  "description": "All copy and links shown on the six faces of the folio (cover, pages 01-04, back cover). The site prints every string as written and does not change its case.",
+  "description": "All copy and links of the folio: the twelve faces (cover, pages 01-10, back cover) and the objects on the table. The site prints every string as written and does not change its case.",
   "type": "object",
   "required": [
     "meta",
     "identity",
     "cover",
     "profile",
+    "x",
+    "instagram",
+    "github",
+    "huggingface",
+    "steam",
     "works",
     "machinery",
-    "elsewhere",
-    "back"
+    "notes",
+    "contact",
+    "back",
+    "desk"
   ],
   "additionalProperties": false,
   "definitions": {
@@ -22,6 +29,23 @@
     "url": {
       "type": "string",
       "pattern": "^(https?://|mailto:)"
+    },
+    "face": {
+      "type": "string",
+      "enum": [
+        "cover",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5",
+        "p6",
+        "p7",
+        "p8",
+        "p9",
+        "p10",
+        "back"
+      ]
     },
     "keyValue": {
       "type": "object",
@@ -61,13 +85,13 @@
           "$ref": "#/definitions/text"
         },
         "site": {
-          "$ref": "#/definitions/text",
-          "description": "Site mark, kept for metadata."
+          "$ref": "#/definitions/text"
         }
       }
     },
     "identity": {
       "type": "object",
+      "description": "Name and role, printed on page 01.",
       "required": [
         "name",
         "nameJa",
@@ -76,22 +100,19 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "$ref": "#/definitions/text",
-          "description": "Set in Kissa Display on page 01."
+          "$ref": "#/definitions/text"
         },
         "nameJa": {
-          "$ref": "#/definitions/text",
-          "description": "Japanese name next to the name on page 01, set in Kissa Mincho."
+          "$ref": "#/definitions/text"
         },
         "role": {
-          "$ref": "#/definitions/text",
-          "description": "Italic line under the name."
+          "$ref": "#/definitions/text"
         }
       }
     },
     "cover": {
       "type": "object",
-      "description": "Front cover: a latte card with a paper label.",
+      "description": "Front cover.",
       "required": [
         "label",
         "open"
@@ -100,74 +121,91 @@
       "properties": {
         "label": {
           "type": "object",
-          "description": "The paper label pasted on the cover.",
+          "description": "The paper label pasted on the cover card.",
           "required": [
-            "site",
-            "number",
             "title",
             "subtitle",
             "vertical",
             "formula",
-            "foot",
+            "site",
             "mark"
           ],
           "additionalProperties": false,
           "properties": {
-            "site": {
-              "$ref": "#/definitions/text",
-              "description": "Top row, left."
-            },
-            "number": {
-              "$ref": "#/definitions/text",
-              "description": "Top row, right."
-            },
             "title": {
-              "$ref": "#/definitions/text",
-              "description": "Main mark, set in Kissa Display."
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Name of the work: the largest line on the label. It is never broken, so keep it short."
             },
             "subtitle": {
-              "$ref": "#/definitions/text",
-              "description": "Italic line under the mark."
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Italic line under the title; the only place the author's name appears on the label."
             },
             "vertical": {
-              "$ref": "#/definitions/text",
-              "description": "Vertical Japanese line on the right. Use U+3000 for the full-width space."
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Vertical Japanese text at the right of the label."
             },
             "formula": {
               "type": "array",
-              "description": "Key and value rows in the manner of a formula sheet.",
-              "maxItems": 4,
+              "description": "Three rows of the formula; each key carries its own colon.",
               "items": {
                 "$ref": "#/definitions/keyValue"
-              }
+              },
+              "minItems": 3,
+              "maxItems": 3
             },
-            "foot": {
-              "$ref": "#/definitions/text",
-              "description": "Bottom row, left."
+            "site": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Foot of the label, left: the domain."
             },
             "mark": {
-              "$ref": "#/definitions/text",
-              "description": "Bottom row, right."
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Foot of the label, right: number and year."
             }
           }
         },
         "open": {
-          "$ref": "#/definitions/text",
-          "description": "Link that opens the folio."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link at the lower right of the cover."
         }
       }
     },
     "profile": {
       "type": "object",
-      "description": "Page 01, left page of the first spread.",
+      "description": "Page 01: profile, pressed blossom, index.",
       "required": [
         "folio",
         "bio",
         "location",
-        "contactLabel",
-        "contacts",
-        "copyLabel",
-        "copiedLabel",
+        "email",
+        "petal",
+        "petalLabel",
+        "indexLabel",
+        "index",
+        "sound",
         "prev",
         "page",
         "next"
@@ -175,8 +213,7 @@
       "additionalProperties": false,
       "properties": {
         "folio": {
-          "$ref": "#/definitions/text",
-          "description": "Small page head."
+          "$ref": "#/definitions/text"
         },
         "bio": {
           "$ref": "#/definitions/text"
@@ -184,71 +221,850 @@
         "location": {
           "$ref": "#/definitions/text"
         },
-        "contactLabel": {
+        "email": {
+          "type": "object",
+          "description": "Printed after the location, as a link.",
+          "required": [
+            "value",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "$ref": "#/definitions/text"
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "petal": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Small caption on the vellum over the pressed blossom."
+        },
+        "petalLabel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the pressed blossom is (aria-label)."
+        },
+        "indexLabel": {
           "$ref": "#/definitions/text"
         },
-        "contacts": {
+        "index": {
           "type": "array",
-          "maxItems": 5,
+          "description": "Journal index, set in two columns of five rows; a click riffles to the face.",
           "items": {
             "type": "object",
-            "description": "Give either href (row opens a link) or copy (row shows a Copy button that copies this text).",
             "required": [
-              "key",
-              "value"
+              "page",
+              "title",
+              "face"
             ],
             "additionalProperties": false,
             "properties": {
-              "key": {
+              "page": {
                 "$ref": "#/definitions/text"
               },
-              "value": {
+              "title": {
                 "$ref": "#/definitions/text"
               },
-              "href": {
-                "$ref": "#/definitions/url"
-              },
-              "copy": {
-                "$ref": "#/definitions/text"
+              "face": {
+                "$ref": "#/definitions/face"
               }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "sound": {
+          "type": "object",
+          "description": "The two states of the sound switch in the foot. Sound is always off on arrival.",
+          "required": [
+            "off",
+            "on"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "off": {
+              "$ref": "#/definitions/text"
             },
-            "oneOf": [
-              {
-                "required": [
-                  "href"
-                ]
-              },
-              {
-                "required": [
-                  "copy"
-                ]
-              }
-            ]
+            "on": {
+              "$ref": "#/definitions/text"
+            }
           }
         },
-        "copyLabel": {
-          "$ref": "#/definitions/text"
-        },
-        "copiedLabel": {
-          "$ref": "#/definitions/text",
-          "description": "Keep it as long as copyLabel plus four characters at most, so the row does not shift."
-        },
         "prev": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
         },
         "page": {
-          "$ref": "#/definitions/text"
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
         },
         "next": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "x": {
+      "type": "object",
+      "description": "Page 02: X, a strip of telegraph tape.",
+      "required": [
+        "folio",
+        "title",
+        "handle",
+        "note",
+        "link",
+        "label",
+        "wire",
+        "clock",
+        "held",
+        "feed",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Running head, e.g. \"02 · x\"."
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name of the platform, set large."
+        },
+        "handle": {
+          "$ref": "#/definitions/text"
+        },
+        "note": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "One italic line under the title."
+        },
+        "link": {
+          "type": "object",
+          "required": [
+            "label",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Link text; the arrow ↗ is added by the page."
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the drawing shows, for readers who cannot see it (aria-label)."
+        },
+        "wire": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Head of the strip, left."
+        },
+        "clock": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Head of the strip, right."
+        },
+        "held": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown in place of the clock while the pointer holds the strip still."
+        },
+        "feed": {
+          "type": "array",
+          "description": "Thoughts typed onto the strip, in order, then again from the first. Keep each under 30 characters.",
+          "items": {
+            "type": "object",
+            "required": [
+              "time",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "time": {
+                "$ref": "#/definitions/text"
+              },
+              "text": {
+                "$ref": "#/definitions/text"
+              }
+            }
+          },
+          "minItems": 6
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "instagram": {
+      "type": "object",
+      "description": "Page 03: Instagram, a 35mm contact strip.",
+      "required": [
+        "folio",
+        "title",
+        "handle",
+        "note",
+        "link",
+        "label",
+        "action",
+        "head",
+        "stock",
+        "edge",
+        "frames",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Running head, e.g. \"02 · x\"."
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name of the platform, set large."
+        },
+        "handle": {
+          "$ref": "#/definitions/text"
+        },
+        "note": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "One italic line under the title."
+        },
+        "link": {
+          "type": "object",
+          "required": [
+            "label",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Link text; the arrow ↗ is added by the page."
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the drawing shows, for readers who cannot see it (aria-label)."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Button that releases the shutter."
+        },
+        "head": {
+          "$ref": "#/definitions/text"
+        },
+        "stock": {
+          "$ref": "#/definitions/text"
+        },
+        "edge": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Edge print along the foot of the film."
+        },
+        "frames": {
+          "type": "array",
+          "description": "Captions of the five frames. The pictures themselves are drawn in lib/widgets/contact-sheet.ts, in this order.",
+          "items": {
+            "type": "object",
+            "required": [
+              "no",
+              "caption",
+              "keep"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "no": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/text"
+                  }
+                ],
+                "description": "Frame number in the edge print, e.g. \"34A\"."
+              },
+              "caption": {
+                "$ref": "#/definitions/text"
+              },
+              "keep": {
+                "type": "boolean",
+                "description": "Ring the frame in wax pencil."
+              }
+            }
+          },
+          "minItems": 5,
+          "maxItems": 5
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "github": {
+      "type": "object",
+      "description": "Page 04: GitHub, fifty-two weeks of stamped marks.",
+      "required": [
+        "folio",
+        "title",
+        "handle",
+        "note",
+        "link",
+        "label",
+        "head",
+        "hint",
+        "total",
+        "quiet",
+        "stamped",
+        "legend",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Running head, e.g. \"02 · x\"."
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name of the platform, set large."
+        },
+        "handle": {
+          "$ref": "#/definitions/text"
+        },
+        "note": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "One italic line under the title."
+        },
+        "link": {
+          "type": "object",
+          "required": [
+            "label",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Link text; the arrow ↗ is added by the page."
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the drawing shows, for readers who cannot see it (aria-label)."
+        },
+        "head": {
+          "$ref": "#/definitions/text"
+        },
+        "hint": {
+          "$ref": "#/definitions/text"
+        },
+        "total": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Read-out at rest; {n} is replaced by the number of marks."
+        },
+        "quiet": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Read-out of a day without commits."
+        },
+        "stamped": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Read-out of a day the reader has stamped."
+        },
+        "legend": {
+          "type": "array",
+          "description": "The two ends of the density scale.",
+          "items": {
+            "$ref": "#/definitions/text"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "huggingface": {
+      "type": "object",
+      "description": "Page 05: Hugging Face, a forward pass through six layers.",
+      "required": [
+        "folio",
+        "title",
+        "handle",
+        "note",
+        "link",
+        "label",
+        "action",
+        "head",
+        "shape",
+        "guess",
+        "thinking",
+        "pass",
+        "guesses",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Running head, e.g. \"02 · x\"."
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name of the platform, set large."
+        },
+        "handle": {
+          "$ref": "#/definitions/text"
+        },
+        "note": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "One italic line under the title."
+        },
+        "link": {
+          "type": "object",
+          "required": [
+            "label",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Link text; the arrow ↗ is added by the page."
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the drawing shows, for readers who cannot see it (aria-label)."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Button that runs a pass."
+        },
+        "head": {
+          "$ref": "#/definitions/text"
+        },
+        "shape": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Nodes per layer, as printed at the head of the drawing."
+        },
+        "guess": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Word before the arrow in the read-out."
+        },
+        "thinking": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Read-out while a pass is running."
+        },
+        "pass": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Word before the pass counter."
+        },
+        "guesses": {
+          "type": "array",
+          "description": "What the network may end on.",
+          "items": {
+            "$ref": "#/definitions/text"
+          },
+          "minItems": 2
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "steam": {
+      "type": "object",
+      "description": "Page 06: Steam, a small game printed on the page.",
+      "required": [
+        "folio",
+        "title",
+        "handle",
+        "note",
+        "link",
+        "label",
+        "score",
+        "wave",
+        "auto",
+        "playing",
+        "cleared",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Running head, e.g. \"02 · x\"."
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name of the platform, set large."
+        },
+        "handle": {
+          "$ref": "#/definitions/text"
+        },
+        "note": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "One italic line under the title."
+        },
+        "link": {
+          "type": "object",
+          "required": [
+            "label",
+            "href"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Link text; the arrow ↗ is added by the page."
+            },
+            "href": {
+              "$ref": "#/definitions/url"
+            }
+          }
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the drawing shows, for readers who cannot see it (aria-label)."
+        },
+        "score": {
+          "$ref": "#/definitions/text"
+        },
+        "wave": {
+          "$ref": "#/definitions/text"
+        },
+        "auto": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown while the page plays itself."
+        },
+        "playing": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown while the reader plays."
+        },
+        "cleared": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown between two waves."
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
         }
       }
     },
     "works": {
       "type": "object",
-      "description": "Page 02, right page of the first spread. Keep it to four projects and two extra rows.",
+      "description": "Page 07: selected works and friends.",
       "required": [
         "folio",
         "intro",
@@ -269,7 +1085,7 @@
         },
         "projects": {
           "type": "array",
-          "maxItems": 4,
+          "description": "At most four, so the page keeps its air.",
           "items": {
             "type": "object",
             "required": [
@@ -287,8 +1103,6 @@
               },
               "links": {
                 "type": "array",
-                "minItems": 1,
-                "maxItems": 2,
                 "items": {
                   "type": "object",
                   "required": [
@@ -298,29 +1112,37 @@
                   "additionalProperties": false,
                   "properties": {
                     "label": {
-                      "$ref": "#/definitions/text",
-                      "description": "Shown with a trailing ↗."
+                      "allOf": [
+                        {
+                          "$ref": "#/definitions/text"
+                        }
+                      ],
+                      "description": "Link text; the arrow ↗ is added by the page."
                     },
                     "href": {
                       "$ref": "#/definitions/url"
                     }
                   }
-                }
+                },
+                "minItems": 1,
+                "maxItems": 2
               }
             }
-          }
+          },
+          "minItems": 1,
+          "maxItems": 4
         },
         "moreLabel": {
           "$ref": "#/definitions/text"
         },
         "more": {
           "type": "array",
-          "maxItems": 2,
           "items": {
             "type": "object",
             "required": [
               "title",
               "by",
+              "byIsHandle",
               "href"
             ],
             "additionalProperties": false,
@@ -333,30 +1155,45 @@
               },
               "byIsHandle": {
                 "type": "boolean",
-                "description": "Set the by text upright, as a handle, instead of italic."
+                "description": "true sets \"by\" upright (a handle), false in italics (a credit)."
               },
               "href": {
                 "$ref": "#/definitions/url"
               }
             }
-          }
+          },
+          "minItems": 1,
+          "maxItems": 2
         },
         "prev": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
         },
         "page": {
-          "$ref": "#/definitions/text"
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
         },
         "next": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
         }
       }
     },
     "machinery": {
       "type": "object",
-      "description": "Page 03, left page of the second spread.",
+      "description": "Page 08: machinery.",
       "required": [
         "folio",
         "intro",
@@ -375,7 +1212,6 @@
         },
         "groups": {
           "type": "array",
-          "maxItems": 2,
           "items": {
             "type": "object",
             "required": [
@@ -389,34 +1225,113 @@
               },
               "rows": {
                 "type": "array",
-                "maxItems": 5,
                 "items": {
                   "$ref": "#/definitions/keyValue"
-                }
+                },
+                "minItems": 1
               }
             }
-          }
+          },
+          "minItems": 1,
+          "maxItems": 2
         },
         "prev": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
         },
         "page": {
-          "$ref": "#/definitions/text"
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
         },
         "next": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
         }
       }
     },
-    "elsewhere": {
+    "notes": {
       "type": "object",
-      "description": "Page 04, right page of the second spread.",
+      "description": "Page 09: a dot-grid page to draw on.",
       "required": [
         "folio",
         "intro",
-        "links",
+        "label",
+        "undo",
+        "clear",
+        "prev",
+        "page",
+        "next"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "folio": {
+          "$ref": "#/definitions/text"
+        },
+        "intro": {
+          "$ref": "#/definitions/text"
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the page is for (aria-label of the drawing surface)."
+        },
+        "undo": {
+          "$ref": "#/definitions/text"
+        },
+        "clear": {
+          "$ref": "#/definitions/text"
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
+        "next": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
+        }
+      }
+    },
+    "contact": {
+      "type": "object",
+      "description": "Page 10: contact and closing line.",
+      "required": [
+        "folio",
+        "intro",
+        "contactLabel",
+        "contacts",
+        "copyLabel",
+        "copiedLabel",
         "closing",
         "prev",
         "page",
@@ -430,50 +1345,73 @@
         "intro": {
           "$ref": "#/definitions/text"
         },
-        "links": {
+        "contactLabel": {
+          "$ref": "#/definitions/text"
+        },
+        "contacts": {
           "type": "array",
-          "maxItems": 5,
           "items": {
             "type": "object",
             "required": [
-              "platform",
-              "note",
-              "handle",
-              "href"
+              "key",
+              "value",
+              "href",
+              "copy"
             ],
             "additionalProperties": false,
             "properties": {
-              "platform": {
+              "key": {
                 "$ref": "#/definitions/text"
               },
-              "note": {
-                "$ref": "#/definitions/text",
-                "description": "Second line of the entry."
-              },
-              "handle": {
-                "$ref": "#/definitions/text",
-                "description": "Shown with a trailing ↗."
+              "value": {
+                "$ref": "#/definitions/text"
               },
               "href": {
-                "$ref": "#/definitions/url"
+                "type": "string",
+                "pattern": "^((https?://|mailto:).*)?$",
+                "description": "Not empty: the whole row is a link."
+              },
+              "copy": {
+                "type": "string",
+                "description": "Used when href is empty: the row ends in a Copy button that copies this text (or the value, if this is empty too)."
               }
             }
-          }
+          },
+          "minItems": 1,
+          "maxItems": 5
         },
-        "closing": {
-          "$ref": "#/definitions/text",
-          "description": "Italic closing line at the foot of the page."
-        },
-        "prev": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
-        },
-        "page": {
+        "copyLabel": {
           "$ref": "#/definitions/text"
         },
+        "copiedLabel": {
+          "$ref": "#/definitions/text"
+        },
+        "closing": {
+          "$ref": "#/definitions/text"
+        },
+        "prev": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the previous face, e.g. \"← Prev\"."
+        },
+        "page": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Two-digit page number printed in the foot."
+        },
         "next": {
-          "$ref": "#/definitions/text",
-          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Link to the next face, e.g. \"Next →\"."
         }
       }
     },
@@ -494,8 +1432,124 @@
           "$ref": "#/definitions/text"
         },
         "restart": {
-          "$ref": "#/definitions/text",
-          "description": "Link that turns back to the front cover."
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "desk": {
+      "type": "object",
+      "description": "The objects on the table beside the folio (wide screens only).",
+      "required": [
+        "cup",
+        "pen",
+        "slip"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "cup": {
+          "type": "object",
+          "required": [
+            "notes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "array",
+              "description": "Tasting notes, shown one at a time for 2.4 s when the cup is tapped.",
+              "items": {
+                "$ref": "#/definitions/text"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "pen": {
+          "type": "object",
+          "required": [
+            "hint",
+            "face"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "hint": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Small type that appears beside the pen under the pointer."
+            },
+            "face": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/face"
+                }
+              ],
+              "description": "Face the pen leads to on a double tap."
+            }
+          }
+        },
+        "slip": {
+          "type": "object",
+          "required": [
+            "tab",
+            "title",
+            "arrived",
+            "items",
+            "lines",
+            "total"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "tab": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "A few letters set sideways on the stub that shows while the slip is tucked in."
+            },
+            "title": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Head of the receipt; one line, at most 22 characters."
+            },
+            "arrived": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Printed before the time of the visit."
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/text"
+              },
+              "minItems": 1,
+              "maxItems": 4
+            },
+            "lines": {
+              "type": "array",
+              "description": "One is chosen at random for each visit.",
+              "items": {
+                "$ref": "#/definitions/text"
+              },
+              "minItems": 1
+            },
+            "total": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/text"
+                }
+              ],
+              "description": "Foot of the receipt; one line, at most 25 characters."
+            }
+          }
         }
       }
     }

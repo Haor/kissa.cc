@@ -2,7 +2,7 @@
   "$schema": "./site.schema.json",
   "meta": {
     "title": "Kissa · As I dreamed.",
-    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A two-sheet personal folio on a sunlit coffee table: profile, works, machinery and elsewhere.",
+    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A six-leaf personal folio on a sunlit coffee table: ten pages of profile, feeds, works, machinery, notes and contact.",
     "site": "KISSA.CC"
   },
   "identity": {
@@ -12,31 +12,16 @@
   },
   "cover": {
     "label": {
-      "site": "KISSA.CC",
-      "number": "NO. 03",
-      "title": "KISSA",
-      "subtitle": "as i dreamed.",
-      "vertical": "喫茶　椎名晴樹",
+      "title": "AS I DREAMED",
+      "subtitle": "personal folio · Kissa",
+      "vertical": "椎名晴樹",
       "formula": [
-        {
-          "key": "Role:",
-          "value": "Engineer · Daydreamer"
-        },
-        {
-          "key": "In:",
-          "value": "Shenzhen"
-        },
-        {
-          "key": "Between:",
-          "value": "Physical & Virtual"
-        },
-        {
-          "key": "For:",
-          "value": "Anyone passing by"
-        }
+        { "key": "Role:", "value": "Engineer · Daydreamer" },
+        { "key": "Between:", "value": "Physical & Virtual" },
+        { "key": "In:", "value": "Shenzhen" }
       ],
-      "foot": "2026 · PERSONAL FOLIO",
-      "mark": "KISSA"
+      "site": "KISSA.CC",
+      "mark": "NO. 03 · 2026"
     },
     "open": "Open →"
   },
@@ -44,196 +29,253 @@
     "folio": "01 · profile",
     "bio": "Drifting between the physical and the virtual, building quiet tools mostly for myself.",
     "location": "Shenzhen · GMT+8",
-    "contactLabel": "direct contact",
-    "contacts": [
-      {
-        "key": "email",
-        "value": "i@haor.cc",
-        "href": "mailto:i@haor.cc"
-      },
-      {
-        "key": "discord",
-        "value": "@haor233",
-        "copy": "haor233"
-      },
-      {
-        "key": "telegram",
-        "value": "@Haor233",
-        "href": "https://t.me/Haor233"
-      },
-      {
-        "key": "vrchat",
-        "value": "kissa",
-        "href": "https://vrchat.com/home/user/usr_670fcf36-65cb-48b9-86d4-018b837d6fed"
-      }
+    "email": { "value": "i@haor.cc", "href": "mailto:i@haor.cc" },
+    "petal": "pressed · no. 03",
+    "petalLabel": "A pressed blossom under vellum, held by a strip of paper tape",
+    "indexLabel": "index",
+    "index": [
+      { "page": "02", "title": "X", "face": "p2" },
+      { "page": "03", "title": "Instagram", "face": "p3" },
+      { "page": "04", "title": "GitHub", "face": "p4" },
+      { "page": "05", "title": "Hugging Face", "face": "p5" },
+      { "page": "06", "title": "Steam", "face": "p6" },
+      { "page": "07", "title": "Works", "face": "p7" },
+      { "page": "08", "title": "Machinery", "face": "p8" },
+      { "page": "09", "title": "Notes", "face": "p9" },
+      { "page": "10", "title": "Contact", "face": "p10" }
     ],
-    "copyLabel": "Copy",
-    "copiedLabel": "Copied ✓",
+    "sound": { "off": "sound: off", "on": "sound: on" },
     "prev": "← Cover",
     "page": "01",
     "next": "Next →"
   },
+  "x": {
+    "folio": "02 · x",
+    "title": "X",
+    "handle": "@haor233_re",
+    "note": "Thoughts in real time — a feed that never quite ends.",
+    "link": { "label": "Open X", "href": "https://x.com/haor233_re" },
+    "label": "A strip of telegraph tape with short timed thoughts, typed one after another",
+    "wire": "wire · live",
+    "clock": "GMT+8",
+    "held": "held",
+    "feed": [
+      { "time": "00:14", "text": "still awake" },
+      { "time": "01:08", "text": "half a thought" },
+      { "time": "02:31", "text": "tea went cold" },
+      { "time": "03:04", "text": "drifting between windows" },
+      { "time": "03:42", "text": "one more draft" },
+      { "time": "04:19", "text": "quiet before dawn" },
+      { "time": "05:47", "text": "first light on the desk" },
+      { "time": "09:26", "text": "coffee, then courage" },
+      { "time": "13:30", "text": "afternoon, slowly" },
+      { "time": "15:32", "text": "light through the leaves" },
+      { "time": "17:05", "text": "an idea worth keeping" },
+      { "time": "19:48", "text": "headset on, world off" },
+      { "time": "22:10", "text": "small fix, long night" },
+      { "time": "23:59", "text": "almost tomorrow" }
+    ],
+    "prev": "← Prev",
+    "page": "02",
+    "next": "Next →"
+  },
+  "instagram": {
+    "folio": "03 · instagram",
+    "title": "Instagram",
+    "handle": "@haor233",
+    "note": "Frames I keep — one frame every three seconds.",
+    "link": { "label": "Open Instagram", "href": "https://www.instagram.com/haor233/" },
+    "label": "A strip of 35mm film as a contact print, five frames in one ink",
+    "action": "next frame →",
+    "head": "contact sheet · no. 03",
+    "stock": "35mm · iso 400",
+    "edge": "KISSA 400",
+    "frames": [
+      { "no": "34A", "caption": "window light, blinds", "keep": false },
+      { "no": "35A", "caption": "rain on the glass", "keep": true },
+      { "no": "36A", "caption": "hand-drip, steam", "keep": false },
+      { "no": "37A", "caption": "desk, late", "keep": true },
+      { "no": "38A", "caption": "skyline in mist", "keep": false }
+    ],
+    "prev": "← Prev",
+    "page": "03",
+    "next": "Next →"
+  },
+  "github": {
+    "folio": "04 · github",
+    "title": "GitHub",
+    "handle": "@Haor",
+    "note": "Rarely committed — fifty-two weeks, mostly quiet.",
+    "link": { "label": "Open GitHub", "href": "https://github.com/Haor" },
+    "label": "Fifty-two weeks by seven days of stamped ink marks; press a day to stamp it",
+    "head": "52 weeks × 7 days",
+    "hint": "press to stamp",
+    "total": "fifty-two weeks · {n} marks",
+    "quiet": "quiet",
+    "stamped": "stamped by a passerby",
+    "legend": ["quiet", "busy"],
+    "prev": "← Prev",
+    "page": "04",
+    "next": "Next →"
+  },
+  "huggingface": {
+    "folio": "05 · hugging face",
+    "title": "Hugging Face",
+    "handle": "@haor",
+    "note": "Models I tinker with — six layers, one guess.",
+    "link": { "label": "Open HF", "href": "https://huggingface.co/haor" },
+    "label": "A six-layer network drawn in fine lines; ink runs through it and ends on a guess",
+    "action": "run pass →",
+    "head": "forward pass",
+    "shape": "5 · 7 · 8 · 7 · 5 · 3",
+    "guess": "guess",
+    "thinking": "thinking ...",
+    "pass": "pass",
+    "guesses": ["daydream", "pour-over", "late_night_fix", "quiet_tool", "afternoon_light", "half_a_thought", "one_more_draft"],
+    "prev": "← Prev",
+    "page": "05",
+    "next": "Next →"
+  },
+  "steam": {
+    "folio": "06 · steam",
+    "title": "Steam",
+    "handle": "haor233",
+    "note": "What I'm playing — move the cursor to play.",
+    "link": { "label": "Open Steam", "href": "https://steamcommunity.com/id/haor233/" },
+    "label": "A small shooting game printed in ink; move the pointer over it to play",
+    "score": "SCORE",
+    "wave": "WAVE",
+    "auto": "AUTO",
+    "playing": "PLAYING",
+    "cleared": "page cleared",
+    "prev": "← Prev",
+    "page": "06",
+    "next": "Next →"
+  },
   "works": {
-    "folio": "02 · works",
+    "folio": "07 · works",
     "intro": "Small tools built mostly to scratch an itch.",
     "projects": [
       {
         "title": "Echoless",
         "note": "Real-time acoustic echo cancellation tool.",
-        "links": [
-          {
-            "label": "Source",
-            "href": "https://github.com/Haor/Echoless"
-          }
-        ]
+        "links": [{ "label": "Source", "href": "https://github.com/Haor/Echoless" }]
       },
       {
         "title": "Nexus",
         "note": "VRChat friends activity feed.",
         "links": [
-          {
-            "label": "Live",
-            "href": "https://nexus.114514.pro/"
-          },
-          {
-            "label": "Source",
-            "href": "https://github.com/Haor/vrc_nexus"
-          }
+          { "label": "Live", "href": "https://nexus.114514.pro/" },
+          { "label": "Source", "href": "https://github.com/Haor/vrc_nexus" }
         ]
       },
       {
         "title": "AI Proxy",
         "note": "Lightweight reverse proxy for AI APIs.",
         "links": [
-          {
-            "label": "Live",
-            "href": "https://ai-proxy.or-z.org/"
-          },
-          {
-            "label": "Source",
-            "href": "https://github.com/Haor/cf-ai-proxy"
-          }
+          { "label": "Live", "href": "https://ai-proxy.or-z.org/" },
+          { "label": "Source", "href": "https://github.com/Haor/cf-ai-proxy" }
         ]
       },
       {
         "title": "Avatar Publisher",
         "note": "Frontend tooling for publishing VRChat avatars.",
-        "links": [
-          {
-            "label": "Source",
-            "href": "https://github.com/Haor/avatar-publisher-frontend"
-          }
-        ]
+        "links": [{ "label": "Source", "href": "https://github.com/Haor/avatar-publisher-frontend" }]
       }
     ],
     "moreLabel": "Friends & Archive",
     "more": [
-      {
-        "title": "MC Localizer",
-        "by": "by triturbo",
-        "href": "https://mc-localizer.triturbo.dev/"
-      },
-      {
-        "title": "More on GitHub",
-        "by": "@Haor",
-        "byIsHandle": true,
-        "href": "https://github.com/Haor"
-      }
+      { "title": "MC Localizer", "by": "by triturbo", "byIsHandle": false, "href": "https://mc-localizer.triturbo.dev/" },
+      { "title": "More on GitHub", "by": "@Haor", "byIsHandle": true, "href": "https://github.com/Haor" }
     ],
     "prev": "← Prev",
-    "page": "02",
+    "page": "07",
     "next": "Next →"
   },
   "machinery": {
-    "folio": "03 · machinery",
+    "folio": "08 · machinery",
     "intro": "The hardware bridging the desk and the virtual world.",
     "groups": [
       {
         "label": "Workstation",
         "rows": [
-          {
-            "key": "CPU",
-            "value": "AMD Ryzen 9 9950X3D"
-          },
-          {
-            "key": "GPU",
-            "value": "NVIDIA RTX 5080"
-          },
-          {
-            "key": "Board",
-            "value": "ASUS ROG STRIX X870-A Gaming WiFi"
-          }
+          { "key": "CPU", "value": "AMD Ryzen 9 9950X3D" },
+          { "key": "GPU", "value": "NVIDIA RTX 5080" },
+          { "key": "Board", "value": "ASUS ROG STRIX X870-A Gaming WiFi" }
         ]
       },
       {
         "label": "Virtual Reality",
         "rows": [
-          {
-            "key": "HMD",
-            "value": "Meta Quest Pro · Quest 3"
-          },
-          {
-            "key": "Input",
-            "value": "Valve Index Knuckles"
-          },
-          {
-            "key": "Tracking",
-            "value": "HTC Vive Tracker 3.0 × 9"
-          },
-          {
-            "key": "Face",
-            "value": "Paper Tracker"
-          }
+          { "key": "HMD", "value": "Meta Quest Pro · Quest 3" },
+          { "key": "Input", "value": "Valve Index Knuckles" },
+          { "key": "Tracking", "value": "HTC Vive Tracker 3.0 × 9" },
+          { "key": "Face", "value": "Paper Tracker" }
         ]
       }
     ],
     "prev": "← Prev",
-    "page": "03",
+    "page": "08",
     "next": "Next →"
   },
-  "elsewhere": {
-    "folio": "04 · elsewhere",
-    "intro": "Other quiet corners on the web.",
-    "links": [
+  "notes": {
+    "folio": "09 · notes",
+    "intro": "A blank page for the afternoon — sketch something, or just pause.",
+    "label": "A dot-grid page to draw on with the mouse or a finger",
+    "undo": "Undo",
+    "clear": "Clear",
+    "prev": "← Prev",
+    "page": "09",
+    "next": "Next →"
+  },
+  "contact": {
+    "folio": "10 · contact",
+    "intro": "Until next afternoon — always happy to hear from a passerby.",
+    "contactLabel": "direct contact",
+    "contacts": [
+      { "key": "email", "value": "i@haor.cc", "href": "mailto:i@haor.cc", "copy": "" },
+      { "key": "discord", "value": "@haor233", "href": "", "copy": "haor233" },
+      { "key": "telegram", "value": "@Haor233", "href": "https://t.me/Haor233", "copy": "" },
       {
-        "platform": "X",
-        "note": "short notes & thoughts",
-        "handle": "@haor233_re",
-        "href": "https://x.com/haor233_re"
-      },
-      {
-        "platform": "Instagram",
-        "note": "snapshots & daily frames",
-        "handle": "@haor233",
-        "href": "https://www.instagram.com/haor233/"
-      },
-      {
-        "platform": "GitHub",
-        "note": "code & small tools",
-        "handle": "@Haor",
-        "href": "https://github.com/Haor"
-      },
-      {
-        "platform": "Hugging Face",
-        "note": "models & experiments",
-        "handle": "@haor",
-        "href": "https://huggingface.co/haor"
-      },
-      {
-        "platform": "Steam",
-        "note": "games & hours",
-        "handle": "haor233",
-        "href": "https://steamcommunity.com/id/haor233/"
+        "key": "vrchat",
+        "value": "kissa",
+        "href": "https://vrchat.com/home/user/usr_670fcf36-65cb-48b9-86d4-018b837d6fed",
+        "copy": ""
       }
     ],
-    "closing": "Until next afternoon — kissa.cc.",
+    "copyLabel": "Copy",
+    "copiedLabel": "Copied ✓",
+    "closing": "kissa.cc · six leaves, ten pages — thank you for visiting.",
     "prev": "← Prev",
-    "page": "04",
+    "page": "10",
     "next": "Close ↺"
   },
   "back": {
     "mark": "喫茶",
     "site": "KISSA.CC · NO. 03",
     "restart": "↺ Open from start"
+  },
+  "desk": {
+    "cup": {
+      "notes": [
+        "Ethiopia Guji · 92°C · hand-drip",
+        "Kenya AA · washed · afternoon",
+        "Colombia Pink Bourbon · honey"
+      ]
+    },
+    "pen": { "hint": "sketch ↗", "face": "p9" },
+    "slip": {
+      "tab": "REC.",
+      "title": "KISSA · AFTERNOON SLIP",
+      "arrived": "ARRIVED",
+      "items": ["01 × hand-drip coffee", "01 × daydream", "01 × quiet afternoon"],
+      "lines": [
+        "No rush. Stay as long as the light holds.",
+        "The second cup is always quieter.",
+        "Nothing here needs finishing today.",
+        "Leave when the shadows reach the door."
+      ],
+      "total": "TOTAL: 0.00  ·  THANK YOU"
+    }
   }
 }

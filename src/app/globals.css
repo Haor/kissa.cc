@@ -1,5 +1,5 @@
 /*
- * kissa.cc v3 — a two-sheet folio on a sunlit oak coffee table.
+ * kissa.cc v3 — a six-leaf folio on a sunlit oak coffee table.
  *
  * Every size inside a face is a multiple of --u, the CSS size of one unit of
  * the 420 × 588 design grid, so text is laid out natively at its final size.
@@ -7,8 +7,9 @@
  * and no-script defaults.
  *
  * Visible marks are real elements, never pseudo-elements: the painter that
- * prints a face into its WebGL texture (lib/folio/painter.ts) reads elements
- * and text nodes only.
+ * prints a face into its WebGL texture (lib/folio/painter.ts) reads elements,
+ * text nodes and canvases only. For the same reason nothing inside a face is
+ * moved or faded with a transform or with opacity.
  */
 
 @font-face {
@@ -406,10 +407,10 @@ html.js .face[data-face="cover"] {
 /* The paper label pasted on the card. */
 .tag {
   position: absolute;
-  top: calc(var(--u) * 44);
+  top: calc(var(--u) * 46);
   left: 11%;
   right: 11%;
-  padding: calc(var(--u) * 15) calc(var(--u) * 18) calc(var(--u) * 14);
+  padding: calc(var(--u) * 26) calc(var(--u) * 20) calc(var(--u) * 14);
   background-color: var(--tag);
   border: 1px solid rgba(31, 27, 23, 0.09);
   box-shadow:
@@ -418,40 +419,27 @@ html.js .face[data-face="cover"] {
   font-family: var(--type);
 }
 
-.tag-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  line-height: 1.3;
-}
-
-.tag-line--top {
-  padding-bottom: calc(var(--u) * 10);
-  border-bottom: 1px solid var(--rule);
-  font-size: calc(var(--u) * 9.5);
-  letter-spacing: 0.12em;
-  color: #84796d;
-}
-
 .tag-main {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: calc(var(--u) * 15) 0 calc(var(--u) * 15);
+  padding: 0 0 calc(var(--u) * 20);
 }
 
+/* The name of the work: the largest line on the label, never broken. */
 .tag-title {
   font-family: var(--display);
-  font-size: calc(var(--u) * 30);
+  font-size: calc(var(--u) * 25);
   line-height: 1.12;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   color: var(--ink);
 }
 
 .tag-sub {
-  margin-top: calc(var(--u) * 7) !important;
+  margin-top: calc(var(--u) * 8) !important;
   font-style: italic;
-  font-size: calc(var(--u) * 12);
+  font-size: calc(var(--u) * 11.5);
   line-height: 1.3;
   color: #6b6054;
 }
@@ -488,14 +476,18 @@ html.js .face[data-face="cover"] {
   color: #3b342d;
 }
 
-.tag-line--foot {
-  padding-top: calc(var(--u) * 10);
+.tag-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: calc(var(--u) * 11);
   font-size: calc(var(--u) * 9);
+  line-height: 1.3;
   letter-spacing: 0.1em;
   color: #887d70;
 }
 
-.tag-line--foot .trail {
+.tag-line .trail {
   margin-right: -0.1em;
 }
 
@@ -572,12 +564,207 @@ html.js .face[data-face="cover"] {
   color: var(--ink-3);
 }
 
+.place-sep {
+  margin: 0 calc(var(--u) * 6);
+}
+
+.place-mail {
+  padding: calc(var(--u) * 6) 0;
+  color: var(--ink-2);
+  transition: color 0.2s var(--ease);
+}
+
+.folio:not([data-painting]) .place-mail:hover {
+  color: var(--ink);
+}
+
+/* The pressed blossom, in the white of the upper right corner. */
+.face .viz--petal {
+  position: absolute;
+  top: calc(var(--u) * 16);
+  right: calc(var(--u) * 22);
+  width: calc(var(--u) * 98);
+  height: calc(var(--u) * 114);
+  pointer-events: none;
+}
+
+.index {
+  margin-top: auto;
+  padding-bottom: calc(var(--u) * 22);
+}
+
+.index-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(5, auto);
+  grid-auto-flow: column;
+  column-gap: calc(var(--u) * 22);
+}
+
+.idx {
+  display: flex;
+  align-items: baseline;
+  margin: 0 calc(var(--u) * -8);
+  padding: calc(var(--u) * 4.5) calc(var(--u) * 8);
+  border-radius: calc(var(--u) * 3);
+  transition: background-color 0.2s var(--ease);
+}
+
+.idx .n {
+  flex: none;
+  width: calc(var(--u) * 30);
+  font-family: var(--type);
+  font-size: calc(var(--u) * 10);
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.idx .t {
+  font-size: calc(var(--u) * 12.5);
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.folio:not([data-painting]) .idx:hover {
+  background-color: var(--hover);
+}
+
+/* The only sound control: small type in the foot of page 01, off by default. */
+.sound {
+  grid-column: 2;
+  justify-self: center;
+  padding: calc(var(--u) * 8) calc(var(--u) * 6);
+  margin: calc(var(--u) * -8) 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  transition: color 0.2s var(--ease);
+}
+
+.sound[aria-pressed="true"] {
+  color: var(--ink-2);
+}
+
+.folio:not([data-painting]) .sound:hover {
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------- pages 02 to 06 */
+
+/* A drawing: ink on the paper below it, so the canvas has no ground of its own. */
+.viz {
+  display: block;
+  flex: none;
+  width: 100%;
+}
+
+.face--plat .viz {
+  height: calc(var(--u) * 318);
+  margin-top: calc(var(--u) * 16);
+  cursor: pointer;
+}
+
+.face--plat .viz--invaders {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.plat {
+  margin-top: auto;
+  padding-bottom: calc(var(--u) * 22);
+}
+
+.plat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.plat-title {
+  font-family: var(--display);
+  font-size: calc(var(--u) * 24);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.plat-handle {
+  font-family: var(--type);
+  font-size: calc(var(--u) * 10.5);
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+.plat-note {
+  margin-top: calc(var(--u) * 7) !important;
+  font-family: var(--type);
+  font-style: italic;
+  font-size: calc(var(--u) * 11.5);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.plat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: calc(var(--u) * 15);
+  font-family: var(--type);
+  font-size: calc(var(--u) * 10.5);
+  line-height: 1.3;
+}
+
+.plat-link {
+  padding-bottom: calc(var(--u) * 2);
+  border-bottom: 1px solid rgba(31, 27, 23, 0.3);
+  color: #453d35;
+  transition:
+    color 0.2s var(--ease),
+    border-color 0.2s var(--ease);
+}
+
+.folio:not([data-painting]) .plat-link:hover {
+  color: var(--ink);
+  border-bottom-color: rgba(31, 27, 23, 0.55);
+}
+
+.folio:not([data-painting]) .plat-link:hover .arrow {
+  transform: translate(calc(var(--u) * 1.5), calc(var(--u) * -1.5));
+}
+
+/* A small control under a drawing: next frame, run pass, undo, clear. */
+.act {
+  padding: calc(var(--u) * 8) 0;
+  margin: calc(var(--u) * -8) 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: var(--type);
+  font-size: calc(var(--u) * 10);
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  transition: color 0.2s var(--ease);
+}
+
+.folio:not([data-painting]) .act:hover {
+  color: var(--ink);
+}
+
 .contact {
   margin-top: auto;
   padding-bottom: calc(var(--u) * 24);
 }
 
-.contact + .folio-foot,
+.index + .folio-foot,
+.plat + .folio-foot,
+.pad-tools + .folio-foot,
 .more + .folio-foot,
 .closing + .folio-foot {
   margin-top: 0;
@@ -661,7 +848,7 @@ html.js .face[data-face="cover"] {
   color: var(--ink);
 }
 
-/* ----------------------------------------------------------- page 02 */
+/* ----------------------------------------------------------- page 07 */
 
 .works {
   list-style: none;
@@ -781,7 +968,7 @@ html.js .face[data-face="cover"] {
   color: var(--ink);
 }
 
-/* ----------------------------------------------------------- page 03 */
+/* ----------------------------------------------------------- page 08 */
 
 .spec + .spec {
   margin-top: calc(var(--u) * 28);
@@ -827,62 +1014,37 @@ html.js .face[data-face="cover"] {
   color: var(--ink);
 }
 
-/* ----------------------------------------------------------- page 04 */
+/* ----------------------------------------------------------- page 09 */
 
-.rows--links > li + li {
-  margin-top: calc(var(--u) * 7);
+.face--notes .intro {
+  margin-bottom: calc(var(--u) * 14) !important;
 }
 
-.erow {
-  display: block;
-  margin: 0 calc(var(--u) * -8);
-  padding: calc(var(--u) * 7.5) calc(var(--u) * 8);
-  border-radius: calc(var(--u) * 3);
-  transition: background-color 0.2s var(--ease);
+/* The whole page is the drawing: the dot grid and the reader's ink are one canvas. */
+.viz--sketchpad {
+  flex: 1 1 0;
+  min-height: 0;
+  cursor: crosshair;
+  touch-action: none;
 }
 
-.erow-head {
+.pad-tools {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  line-height: 1.35;
+  padding: calc(var(--u) * 12) 0 calc(var(--u) * 20);
 }
 
-.erow .t {
-  font-size: calc(var(--u) * 13.5);
-  font-weight: 500;
-  color: var(--ink);
+/* ----------------------------------------------------------- page 10 */
+
+.intro--lead {
+  max-width: calc(var(--u) * 300);
+  font-size: calc(var(--u) * 13) !important;
+  line-height: 1.6 !important;
+  color: var(--ink-body) !important;
 }
 
-.erow .h {
-  padding-left: calc(var(--u) * 10);
-  font-family: var(--type);
-  font-size: calc(var(--u) * 10.5);
-  white-space: nowrap;
-  color: var(--ink-2);
-  transition: color 0.2s var(--ease);
-}
-
-.erow .note {
-  display: block;
-  margin-top: calc(var(--u) * 1);
-  font-family: var(--type);
-  font-style: italic;
-  font-size: calc(var(--u) * 11);
-  line-height: 1.4;
-  color: #7d7266;
-}
-
-.folio:not([data-painting]) .erow:hover {
-  background-color: var(--hover);
-}
-
-.folio:not([data-painting]) .erow:hover .h {
-  color: var(--ink);
-}
-
-.folio:not([data-painting]) .erow:hover .arrow {
-  transform: translate(calc(var(--u) * 1.5), calc(var(--u) * -1.5));
+.contact + .closing {
+  margin-top: 0 !important;
 }
 
 .closing {
@@ -953,6 +1115,213 @@ html.js .face[data-face="cover"] {
   border-bottom-color: rgba(31, 27, 23, 0.55);
 }
 
+/* -------------------------------------------------------------- desk */
+
+/*
+ * Things on the table (lib/desk/desk.ts): between the table and the light.
+ * The layer takes no pointer events of its own; only the receipt and the
+ * small note by the pen are real controls.
+ */
+.desk {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.6s var(--ease),
+    visibility 0s 0.6s;
+  font-family: var(--type);
+  color: var(--ink-2);
+}
+
+.folio[data-gl="1"][data-desk="1"] .desk {
+  visibility: visible;
+  opacity: 1;
+  transition:
+    opacity 0.6s var(--ease),
+    visibility 0s;
+}
+
+.folio[data-desk-cursor="grab"] {
+  cursor: grab;
+}
+
+.folio[data-desk-cursor="grabbing"] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.desk-obj {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
+/* The line of small type that comes and goes beside the cup, and beside the pen. */
+.desk-note,
+.desk-hint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  padding: calc(var(--u) * 5) calc(var(--u) * 6);
+  border: 0;
+  background: none;
+  white-space: nowrap;
+  font-family: var(--type);
+  font-size: calc(var(--u) * 9.5);
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  color: #5a4f44;
+  opacity: 0;
+  transition: opacity 0.5s var(--ease);
+}
+
+.desk-note[data-on],
+.desk-hint[data-on] {
+  opacity: 1;
+  transition-duration: 0.25s;
+}
+
+.desk-note {
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.desk-hint {
+  cursor: pointer;
+}
+
+.desk-hint[data-on] {
+  pointer-events: auto;
+}
+
+/*
+ * The receipt. Its port starts at the fore-edge of the book and is clipped
+ * there, so the slip seems to lie under the pages; the slip slides inside it.
+ */
+.slip-port {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  clip-path: inset(-100vh -100vw -100vh 0);
+  transition: opacity 0.3s var(--ease);
+}
+
+.slip-port[data-tucked="1"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.slip {
+  --out: var(--slip-peek);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--slip-w);
+  height: var(--slip-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  transform-origin: 0 50%;
+  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale));
+  filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 1.2) rgba(58, 36, 12, 0.22))
+    drop-shadow(calc(var(--u) * 2) calc(var(--u) * 4) calc(var(--u) * 7) rgba(58, 36, 12, 0.16));
+  transition: transform 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
+}
+
+.slip:hover {
+  --out: calc(var(--slip-peek) + var(--u) * 10);
+}
+
+.slip[data-out="1"] {
+  --out: calc(var(--slip-w) * var(--slip-scale) + var(--u) * 12);
+  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(1.4deg);
+}
+
+.slip-paper {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--u) * 17) calc(var(--u) * 24) calc(var(--u) * 15) calc(var(--u) * 13);
+  background-color: #f7f3eb;
+  text-align: left;
+  font-family: var(--type);
+  font-size: calc(var(--u) * 8.6);
+  line-height: 1.5;
+  color: #3b342d;
+}
+
+.slip-title {
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: calc(var(--u) * 7.9);
+  letter-spacing: 0.03em;
+  color: var(--ink);
+}
+
+.slip-rule {
+  margin: calc(var(--u) * 7) 0;
+  border-top: 1px dotted rgba(31, 27, 23, 0.34);
+}
+
+.slip-row {
+  white-space: pre;
+  letter-spacing: 0.02em;
+}
+
+.slip-quote {
+  font-style: italic;
+  color: #6b6054;
+}
+
+.slip-total {
+  margin-top: auto;
+  padding-top: calc(var(--u) * 7);
+  border-top: 1px solid rgba(31, 27, 23, 0.2);
+  white-space: pre;
+  font-weight: 700;
+  font-size: calc(var(--u) * 7.3);
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+/* The stub that shows while the slip is tucked in: a few small letters, set sideways. */
+.slip-tab {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--u) * 5.5);
+  writing-mode: vertical-rl;
+  transform: translateY(-50%);
+  font-size: calc(var(--u) * 6.4);
+  line-height: 1;
+  letter-spacing: 0.22em;
+  color: #8a7f72;
+}
+
+/* The shade of the pages lying on it, along the edge of the book. */
+.slip-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--slip-w) - var(--out) / var(--slip-scale));
+  width: calc(var(--u) * 16);
+  background: linear-gradient(to right, rgba(58, 36, 12, 0.3), rgba(58, 36, 12, 0.1) 30%, rgba(58, 36, 12, 0));
+  transition: left 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
+  pointer-events: none;
+}
+
 /* ------------------------------------------------------------ mobile */
 
 @media (max-width: 767.98px) {
@@ -978,8 +1347,27 @@ html.js .face[data-face="cover"] {
     padding-right: calc(var(--u) * 15);
   }
 
+  .tag-title {
+    font-size: calc(var(--u) * 20);
+  }
+
   .bio {
-    max-width: none;
+    max-width: calc(var(--u) * 210);
+  }
+
+  .face .viz--petal {
+    right: calc(var(--u) * 10);
+  }
+
+  /* One leaf at a time: both links take the foot, the sound switch a line of its own above it. */
+  .face--profile .folio-foot > * {
+    grid-row: 2;
+  }
+
+  .face--profile .folio-foot > .sound {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    margin-bottom: calc(var(--u) * 4);
   }
 }
 
@@ -999,6 +1387,13 @@ html:not(.js) .stage {
 html:not(.js) .face {
   height: auto;
   min-height: var(--ph);
+}
+
+html:not(.js) canvas,
+html:not(.js) .act,
+html:not(.js) .sound,
+html:not(.js) .desk {
+  display: none;
 }
 
 html:not(.js) .face[data-face="cover"],

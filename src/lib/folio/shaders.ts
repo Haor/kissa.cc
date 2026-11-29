@@ -26,8 +26,8 @@ const float PI = 3.14159265359;
 // Afternoon sun from the window at the upper left, above the table.
 const vec3 LIGHT = vec3(-0.30406, -0.39093, 0.86876);
 const vec3 LATTE = vec3(0.85098, 0.80000, 0.72549);  // #D9CCB9 cover card
-const vec3 OAT = vec3(0.95686, 0.92941, 0.88627);    // #F4EDE2 pages 01, 04
-const vec3 IVORY = vec3(0.98039, 0.96471, 0.93333);  // #FAF6EE pages 02, 03
+const vec3 OAT = vec3(0.95686, 0.92941, 0.88627);    // #F4EDE2 pages 01, 10
+const vec3 IVORY = vec3(0.98039, 0.96471, 0.93333);  // #FAF6EE pages 02 to 09
 
 uniform vec2 uView;      // target size, device px
 uniform float uDpr;      // device px per CSS px
@@ -100,11 +100,16 @@ vec3 paperSheet(float kind, vec2 p, float seed) {
   return toLinear(paperTint(kind)) * albedo * lit;
 }
 
-// Gutter of an open spread: a soft crease shadow and the faint lift beside it.
-float gutterShade(float dist, float open) {
-  float ao = 0.07 * exp(-dist / 10.0) + 0.034 * exp(-dist / 2.8);
-  float lift = 0.012 * exp(-pow((dist - 17.0) / 9.0, 2.0));
-  return 1.0 - open * (ao - lift);
+// Gutter of an open spread. The pages rise out of the binding in a shallow
+// arch: a soft trough at the fold and, beside it, the swell of the paper,
+// which turns to the window on the right page and away from it on the left.
+// dist: logical units from the spine; side: +1 right page, -1 left page.
+float gutterShade(float dist, float side, float open) {
+  float trough = 0.075 * exp(-dist / 9.0) + 0.045 * exp(-dist / 2.4);
+  float swell = exp(-pow((dist - 13.0) / 9.0, 2.0));
+  float lean = side > 0.0 ? 0.86 : 1.12;
+  float tilt = side > 0.0 ? 0.02 : -0.012;
+  return 1.0 - open * (trough * lean - (0.012 + tilt) * swell);
 }
 
 // Spine of the closed folio: the rounded fold and the scored hinge of the card.
@@ -134,8 +139,8 @@ void main() {
 
 export const UNDER_FS = HEADER + COMMON + /* glsl */ `
 uniform vec4 uGeo;     // spine x, top y (CSS px), page W, H (logical)
-uniform vec4 uRight;   // present, paper, seed, sheets below
-uniform vec4 uLeft;    // present, paper, seed, sheets below
+uniform vec4 uRight;   // present, paper, seed, leaves in the stack
+uniform vec4 uLeft;    // present, paper, seed, leaves in the stack
 uniform vec4 uFold;    // fold point (logical, canonical), normal
 uniform vec4 uCurl;    // active, side (+1 right / -1 left), paper, seed of its upper face
 uniform float uCurlR;  // curl radius (logical)
@@ -157,10 +162,14 @@ float boxShadow(vec2 p, vec4 r, float sigma) {
   vec4 e = erf4(q);
   return 0.25 * (e.x - e.z) * (e.y - e.w);
 }
-// Shadow of the folio on the table, thrown away from the window.
-float dropShadow(vec2 p, vec4 r, float u) {
-  float a = 0.17 * boxShadow(p, r + vec4(10.0, 13.0, 10.0, 13.0) * u, 20.0 * u);
-  float b = 0.2 * boxShadow(p, r + vec4(3.0, 4.0, 3.0, 4.0) * u, 4.6 * u);
+// Shadow of the folio on the table, thrown away from the window: a tight
+// contact shadow, a near one and a wide soft one. lift: 0 a single leaf ..
+// 1 the whole block; a thicker stack stands higher and throws them farther.
+float dropShadow(vec2 p, vec4 r, float u, float lift) {
+  float far = 0.6 + 0.6 * lift;
+  float near = 0.5 + 0.9 * lift;
+  float a = (0.13 + 0.07 * lift) * boxShadow(p, r + vec4(10.0, 13.0, 10.0, 13.0) * far * u, (14.0 + 10.0 * lift) * u);
+  float b = (0.16 + 0.1 * lift) * boxShadow(p, r + vec4(3.0, 4.0, 3.0, 4.0) * near * u, (3.2 + 3.0 * lift) * u);
   float c = 0.34 * boxShadow(p, r + vec4(0.9, 1.2, 0.9, 1.2) * u, 1.0 * u);
   return a + b + c;
 }
@@ -217,21 +226,45 @@ vec3 oakTable(vec2 css) {
   return col;
 }
 
-// Sheets lying under the top page show as hairline edges at the foot and outer side.
-vec3 stackEdges(vec3 col, vec2 p, vec4 r, float side, float below, float u) {
-  vec3 edge = toLinear(mix(OAT, IVORY, 0.5)) * 0.93;
-  for (int k = 4; k >= 1; k--) {
-    float fk = float(k);
-    if (fk > below) continue;
-    vec2 off = vec2(side * 0.42 * fk, 0.62 * fk) * u;
-    vec4 rk = r + vec4(off, off);
-    float cv = coverage(p, rk);
-    if (cv > 0.0) {
-      float line = 1.0 - 0.08 * (1.0 - clamp(min(rk.w - p.y, side > 0.0 ? rk.z - p.x : p.x - rk.x) * uDpr, 0.0, 1.0));
-      col = mix(col, edge * line * (1.0 - 0.02 * fk), cv);
-    }
+// The block of leaves under the top page shows at the fore-edge only: each
+// sheet stands a little past the one above it, and the cover card past them
+// all. Nothing is offset along the page, so head and foot stay flush with
+// the top page and with the page across the spine.
+const float SHEET = 1.45;  // step between the cut edges of two sheets, logical units
+const float CARD = 1.0;    // how far the cover card stands out past the block
+
+// layers: leaves in the stack (it may be fractional while a leaf arrives or leaves).
+float stackWidth(float layers) {
+  return SHEET * clamp(layers - 1.0, 0.0, 5.0) + CARD * clamp(layers, 0.0, 1.0);
+}
+
+vec3 stackEdges(vec3 col, vec2 p, vec4 r, float side, float layers, float u, float mask) {
+  float sheets = SHEET * clamp(layers - 1.0, 0.0, 5.0);
+  float total = sheets + CARD * clamp(layers, 0.0, 1.0);
+  float e = side > 0.0 ? p.x - r.z : r.x - p.x;  // CSS px past the outer edge of the top page
+  float cov = clamp(e * uDpr + 0.5, 0.0, 1.0) * clamp((total * u - e) * uDpr + 0.5, 0.0, 1.0)
+            * clamp(min(p.y - r.y, r.w - p.y) * uDpr + 0.5, 0.0, 1.0) * mask;
+  if (cov <= 0.0) return col;
+  float el = max(e, 0.0) / u;
+  float px = u * uDpr;
+  vec3 c;
+  float f;
+  if (el < sheets) {
+    float k = floor(el / SHEET);
+    f = el - k * SHEET;
+    // Each sheet lies a little deeper in the shade of the ones above it.
+    c = toLinear(mix(OAT, IVORY, 0.45)) * (0.95 - 0.018 * k);
+    c *= 1.0 + 0.035 * smoothstep(0.55 * SHEET, SHEET, f);
+    c *= 1.0 + 0.03 * (hash12(vec2(floor(p.y * uDpr / 2.0), k + 3.0)) - 0.5);
+  } else {
+    f = el - sheets;
+    c = toLinear(LATTE) * 0.9;
   }
-  return col;
+  // The seam under the sheet above, about one device pixel.
+  c *= 1.0 - 0.2 * exp(-f * px / 1.1);
+  // The left fore-edge faces the window, the right one falls away from it.
+  c *= side < 0.0 ? 1.03 : 0.955;
+  return mix(col, c, cov);
 }
 
 void main() {
@@ -250,24 +283,34 @@ void main() {
   bool curlR = uCurl.x > 0.5 && uCurl.y > 0.0;
   bool curlL = uCurl.x > 0.5 && uCurl.y < 0.0;
 
-  // The folio's shadow follows the paper that still rests: when the last
-  // leaf of a stack lifts, its shadow shrinks with it and the table it
-  // uncovers is bare.
-  float shR = uDrop.y * dropShadow(css, vec4(spine, top, spine + uExtent.y * u, top + H), u);
-  float shL = uDrop.x * dropShadow(css, vec4(spine - uExtent.x * u, top, spine, top + H), u);
-  if ((curlR && uRight.x < 0.5 && covR > 0.0) || (curlL && uLeft.x < 0.5 && covL > 0.0)) {
-    float cs = curlR ? 1.0 : -1.0;
-    float d = dot(vec2((css.x - spine) * cs, css.y - top) / u - uFold.xy, uFold.zw);
-    if (d > 0.0) {
-      if (curlR) shR *= 1.0 - covR;
-      else shL *= 1.0 - covL;
-    }
-  }
-  // A shadow on oak stays warm: it takes more blue than red.
-  col *= 1.0 - max(shR, shL) * vec3(0.9, 1.0, 1.12);
+  bool bareR = uRight.x < 0.5;
+  bool bareL = uLeft.x < 0.5;
+  // Signed distance past the fold of a lifting leaf, in its own frame.
+  vec2 pcTurn = vec2((css.x - spine) * (curlL ? -1.0 : 1.0), css.y - top) / u;
+  float foldD = dot(pcTurn - uFold.xy, uFold.zw);
 
-  if (uRight.x > 0.5 || curlR) col = stackEdges(col, css, rr, 1.0, uRight.w, u);
-  if (uLeft.x > 0.5 || curlL) col = stackEdges(col, css, rl, -1.0, uLeft.w, u);
+  // The folio's shadow follows the paper that still rests. A side with no
+  // paper casts none. When the last leaf of a stack lifts, its shadow keeps
+  // to the part that lies flat, inside the page and past its edges alike.
+  float wR = stackWidth(uRight.w) * step(uGeo.z - 0.5, uExtent.y);
+  float wL = stackWidth(uLeft.w) * step(uGeo.z - 0.5, uExtent.x);
+  float shR = uDrop.y * dropShadow(css, vec4(spine, top, spine + (uExtent.y + wR) * u, top + H), u, uRight.w / 6.0);
+  float shL = uDrop.x * dropShadow(css, vec4(spine - (uExtent.x + wL) * u, top, spine, top + H), u, uLeft.w / 6.0);
+  if (bareR) shR *= curlR ? smoothstep(2.0, -10.0, foldD) : 0.0;
+  if (bareL) shL *= curlL ? smoothstep(2.0, -10.0, foldD) : 0.0;
+  // The two halves of an open folio are one object: their shadows add up to
+  // one shadow, with no gap under the spine where each of them ends.
+  // A shadow on oak stays warm: it takes more blue than red.
+  col *= 1.0 - min(shR + shL, 0.8) * vec3(0.9, 1.0, 1.12);
+
+  // The fore-edge comes and goes with the shadow of its stack, and the edge
+  // of a last leaf that is lifting stays with the part of it that lies flat.
+  if (uRight.w > 0.0 && (!bareR || curlR)) {
+    col = stackEdges(col, css, rr, 1.0, uRight.w, u, uDrop.y * (bareR ? smoothstep(1.0, -1.0, foldD) : 1.0));
+  }
+  if (uLeft.w > 0.0 && (!bareL || curlL)) {
+    col = stackEdges(col, css, rl, -1.0, uLeft.w, u, uDrop.x * (bareL ? smoothstep(1.0, -1.0, foldD) : 1.0));
+  }
 
   if (covR > 0.0 || covL > 0.0) {
     float side = covR > 0.0 ? 1.0 : -1.0;
@@ -285,14 +328,17 @@ void main() {
         kind = uCurl.z;
         seed = uCurl.w;
       } else {
-        // What a lifted leaf uncovers lies in its shade, deepest by the fold.
-        under = 0.2 * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
+        // The page a lifted leaf uncovers lies in its shade, deepest by the
+        // fold. Bare table gets none of this: it would end on the outline of
+        // a page that is no longer there, as a hard line across the oak. The
+        // soft shadow the leaf casts (over.ts) is all the table needs.
+        under = info.x * 0.2 * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
       }
     }
     if (present > 0.5) {
       vec2 fp = vec2(side > 0.0 ? pc.x : uGeo.z - pc.x, pc.y);
       vec3 pcol = paperSheet(kind, fp, seed);
-      pcol *= gutterShade(pc.x, uOpen) * foldShade(pc.x, uClosed * step(kind, 0.5));
+      pcol *= gutterShade(pc.x, side, uOpen) * foldShade(pc.x, uClosed * step(kind, 0.5));
       // Cut edges, about one device pixel: those turned to the window catch
       // the sun, the others fall away from it.
       float ek = uUnit * uDpr / 0.9;
@@ -349,7 +395,6 @@ vec2 toNdc(vec2 css) {
 export const LEAF_VS = HEADER + COMMON + CURL_VS_BODY + /* glsl */ `
 out vec2 vUV;
 out float vD;
-out vec3 vN;
 out float vZ;
 out vec2 vCss;
 void main() {
@@ -361,7 +406,6 @@ void main() {
   vec2 proj = centre + (css - centre) * k;
   vUV = aUV;
   vD = d;
-  vN = n;
   vZ = pos.z;
   vCss = proj;
   gl_Position = vec4(toNdc(proj), -pos.z / 4096.0, 1.0);
@@ -371,10 +415,11 @@ void main() {
 export const LEAF_FS = HEADER + COMMON + /* glsl */ `
 in vec2 vUV;
 in float vD;
-in vec3 vN;
 in float vZ;
 in vec2 vCss;
 uniform vec4 uGeo;
+uniform vec4 uFold;
+uniform float uR;
 uniform float uDir;
 uniform sampler2D uInkA;  // face up when the leaf rests on its own side
 uniform sampler2D uInkB;  // face down
@@ -385,25 +430,44 @@ uniform float uOpen;
 uniform float uBleed;     // show-through of the print on the far side
 uniform sampler2D uShade; // room and leaf shade, as drawn by SHADE_FS
 uniform vec2 uSpare;      // how much of the shade face A, face B is spared
+uniform sampler2D uCast;  // the blurred shadow the leaf casts, as laid on the page by COMPOSITE_FS
+uniform float uCastGain;
 uniform float uAlpha;
 out vec4 outColor;
 
 void main() {
   if (vD < -uSkirt) discard;
-  vec3 n = normalize(vN);
-  bool up = n.z >= 0.0;
+  // The seam with the flat part of the leaf (native DOM) is softened over one pixel.
+  float seam = clamp((vD + uSkirt) / max(fwidth(vD), 1e-4), 0.0, 1.0);
+  // The normal of the cylinder at this fragment, from its distance past the
+  // fold: exact at every pixel, where one interpolated between the vertices
+  // of a triangle that straddles the crest is not.
+  vec3 n = vec3(0.0, 0.0, 1.0);
+  if (vD > 0.0) {
+    if (vD < PI * uR) {
+      float th = vD / uR;
+      n = vec3(-uFold.zw * sin(th), cos(th));
+    } else {
+      n = vec3(0.0, 0.0, -1.0);
+    }
+  }
+  n.x *= uDir;
+  // Which face shows is a property of the triangle, not of a shaded normal:
+  // over.ts sets the winding so that the front of a triangle is face A.
+  bool up = gl_FrontFacing;
   vec2 uvA = uDir > 0.0 ? vUV : vec2(1.0 - vUV.x, vUV.y);
   vec2 uvB = uDir > 0.0 ? vec2(1.0 - vUV.x, vUV.y) : vUV;
   vec4 face = up ? uFaceA : uFaceB;
   vec2 uv = up ? uvA : uvB;
   vec3 nv = up ? n : -n;
+  nv.z = abs(nv.z);
 
   float lifted = smoothstep(0.0, 4.0, vZ);
   float flatness = 1.0 - smoothstep(0.5, 6.0, vZ);
   vec2 fp = uv * uGeo.zw;
   vec3 c = paperSheet(face.x, fp, face.y);
   float dist = abs(vCss.x - uGeo.x) / uUnit;
-  c *= mix(1.0, gutterShade(dist, uOpen), flatness);
+  c *= mix(1.0, gutterShade(dist, sign(vCss.x - uGeo.x), uOpen), flatness);
   float edge = min(min(fp.x, uGeo.z - fp.x), min(fp.y, uGeo.w - fp.y));
   c *= edgeShade(edge);
 
@@ -427,7 +491,15 @@ void main() {
   vec3 lin = toLinear(s) * (lam / lam0) + vec3(1.0, 0.95, 0.84) * (sheen + glow);
   // The leaf takes its own share of the shade; LIGHT_FS leaves it alone.
   float veil = VEIL * texture(uShade, gl_FragCoord.xy / uView).r * (1.0 - (up ? uSpare.x : uSpare.y));
-  outColor = vec4(toSrgb(lin) * (1.0 - veil) + UMBER * veil, 1.0) * uAlpha;
+  vec3 rgb = toSrgb(lin) * (1.0 - veil) + UMBER * veil;
+  // Just past the fold the paper still lies under the part that has curled
+  // over it, in the same shadow as the flat part beside it; it comes out of
+  // that shadow as it rises to the crest. Without this the fold shows as a
+  // step from shaded to sunlit paper.
+  float under = (up && vD < 0.5 * PI * uR) ? 1.0 - smoothstep(0.1, 1.25, vD / max(uR, 1e-4)) : (vD <= 0.0 ? 1.0 : 0.0);
+  float dim = texture(uCast, gl_FragCoord.xy / uView).r * uCastGain * under;
+  rgb = rgb * (1.0 - dim) + vec3(0.12157, 0.09804, 0.07059) * dim;
+  outColor = vec4(rgb, 1.0) * (uAlpha * seam);
 }
 `;
 
@@ -547,7 +619,7 @@ void main() {
 /**
  * The light layer, drawn last over everything but the lifted leaf, which
  * shades itself (it is masked out by depth). Premultiplied: the shade is the
- * umber veil, the glass adds its own thin shadow and the gold of its caustics.
+ * umber veil, and the cup on the table adds the gold of the light it gathers.
  *
  * White paper holds its tone in the shade better than oak does, so each
  * paper is spared a part of the veil. Which paper lies where follows the
@@ -561,7 +633,7 @@ uniform vec4 uGeo;     // spine x, top y (CSS px), page W, H (logical)
 uniform vec2 uEase;    // how much of the shade the resting paper on the left, right is spared
 uniform vec4 uFold;    // fold point (logical, canonical), normal
 uniform vec3 uCurl;    // active, side (+1 right / -1 left), share spared on the flat part of the leaf
-uniform vec3 uGlass;   // anchor (CSS px), amount
+uniform vec3 uCup;     // centre of the cup on the table (CSS px), amount
 out vec4 outColor;
 
 float inside(vec2 p, vec4 r) {
@@ -570,42 +642,21 @@ float inside(vec2 p, vec4 r) {
   return clamp(min(min(lo.x, lo.y), min(hi.x, hi.y)) * uDpr + 0.5, 0.0, 1.0);
 }
 
-// A glass of iced coffee standing just out of frame. Returns its shadow
-// (x) and the light it gathers (y). l: logical units from the far end of
-// the shadow, where the rim of the glass falls.
-vec2 glass(vec2 l, float t) {
+// The cup on the table gathers a little of the sun: the glaze of its rim
+// and the dark mirror of the coffee send a thin gold crescent and a faint
+// pool of light onto the oak, past the far end of its shadow.
+// l: logical units from the centre of the cup.
+float cupGlow(vec2 l, float t) {
   // s runs away from the window along the cast shadow, v across it.
   vec2 dir = normalize(vec2(-LIGHT.x, -LIGHT.y));
   float s = dot(l, dir);
   float v = dot(l, vec2(-dir.y, dir.x));
-  // A tumbler: a little narrower at the foot than at the rim.
-  float R = 54.0 * (1.0 + 0.0016 * min(s, 0.0));
-  if (abs(v) > R + 30.0 || s > R + 30.0 || s < -230.0) return vec2(0.0);
-
-  float sd = length(vec2(max(s, 0.0), v)) - R;
-  float body = 1.0 - smoothstep(-9.0, 9.0, sd);
-  // Thick glass at the silhouette holds back more light than the middle.
-  float wall = exp(-pow((sd + 6.0) / 5.0, 2.0));
-  // The water line is round too: it falls as a shallow arc.
-  float line = -30.0 - 14.0 * (1.0 - sqrt(max(1.0 - v * v / (R * R), 0.0)));
-  float coffee = body * (1.0 - smoothstep(line - 4.0, line + 4.0, s));
-  float shadow = body * 0.075 + wall * body * 0.05 + coffee * 0.11;
-
-  // The liquid is a lens: it gathers a soft streak along the axis, the
-  // water line bends a crescent of light, the rim leaves a fainter one, and
-  // the surface sends slow bands of light through the coffee.
+  if (s < 30.0 || s > 150.0 || abs(v) > 64.0) return 0.0;
   float ripple = fbm(vec2(v * 0.05 + t * 0.05, s * 0.035 - t * 0.04) + 3.0) - 0.5;
-  float ax = v + ripple * 8.0;
-  float reach = line - s;
-  float width = 5.0 + 0.1 * max(reach, 0.0);
-  float fade = smoothstep(-2.0, 18.0, reach) * (1.0 - smoothstep(40.0, 140.0, reach));
-  float core = (0.8 * exp(-pow(ax / width, 2.0)) + 0.4 * exp(-pow(ax / (3.0 * width), 2.0))) * fade;
-  float crescent = (exp(-pow((s - line - 3.5) / 2.8, 2.0)) + 0.3 * exp(-pow((s - line - 3.5) / 8.0, 2.0)))
-                 * (1.0 - smoothstep(0.3 * R, 0.9 * R, abs(v)));
-  float rim = exp(-pow((sd + 3.5) / 2.2, 2.0)) * smoothstep(0.0, 30.0, s) * (1.0 - smoothstep(0.25 * R, 0.8 * R, abs(v)));
-  float bands = smoothstep(0.52, 0.8, fbm(vec2(v * 0.035 + ripple * 0.6, s * 0.012 + t * 0.02) + 9.0));
-  float light = core * 0.62 + crescent * 0.62 + rim * 0.32 + bands * coffee * 0.14;
-  return vec2(shadow, light * body);
+  float arc = length(vec2(s - 30.0, v * 1.12)) - 47.0 + ripple * 4.0;
+  float crescent = (exp(-pow(arc / 2.6, 2.0)) + 0.3 * exp(-pow(arc / 7.5, 2.0))) * (1.0 - smoothstep(8.0, 30.0, abs(v)));
+  float pool = exp(-pow((s - 96.0) / 20.0, 2.0) - pow((v + ripple * 9.0) / 9.0, 2.0));
+  return crescent * 0.5 + pool * 0.2;
 }
 
 void main() {
@@ -629,15 +680,11 @@ void main() {
   float a = VEIL * shade * (1.0 - spared);
   vec3 rgb = UMBER * a;
 
-  if (uGlass.z > 0.0) {
+  if (uCup.z > 0.0) {
     float t = mix(STILL, uTime, uDrift);
-    vec2 gs = glass((css - uGlass.xy) / uUnit, t) * uGlass.z;
-    // The glass stands in the sun: its shadow and its light fade with the shade.
-    float lit = 1.0 - shade;
-    float ga = gs.x * lit;
-    rgb = rgb * (1.0 - ga) + vec3(0.33, 0.2, 0.07) * ga;
-    a = a + ga - a * ga;
-    rgb += vec3(1.0, 0.82, 0.5) * gs.y * 0.34 * lit;
+    // The cup stands in the sun: its light fades with the shade.
+    float g = cupGlow((css - uCup.xy) / uUnit, t) * uCup.z * (1.0 - shade);
+    rgb += vec3(1.0, 0.82, 0.5) * g * 0.34;
   }
 
   float n = (ign(gl_FragCoord.xy) - 0.5) / 255.0;

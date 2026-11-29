@@ -1,0 +1,188 @@
+/**
+ * Page 09 · notes — a dot-grid page to draw on. The line is a fountain pen's:
+ * broad when the hand is slow, fine when it is quick. Strokes are kept for
+ * the visit (leave the page and they are still there on return), and "Undo"
+ * and "Clear" under the page take them back.
+ */
+
+import { sound } from "../sound";
+import { clamp, ink, lerp, type Draw, type Maker, type Point } from "./runtime";
+
+const GRID = 11; // dot pitch, logical units
+const DOT = "rgba(31, 27, 23, 0.085)";
+const PEN = "rgba(38, 30, 24, 0.9)";
+const BROAD = 2.5;
+const FINE = 0.75;
+
+type Dab = { x: number; y: number; w: number };
+type Stroke = Dab[];
+
+export const sketchpad: Maker = (host) => {
+  const strokes: Stroke[] = [];
+  let current: Stroke | null = null;
+  let grid: HTMLCanvasElement | null = null;
+  let page: HTMLCanvasElement | null = null;
+  let size: Draw | null = null;
+  let lastAt = 0;
+  let width = BROAD;
+
+  function layer(d: Draw, into: HTMLCanvasElement | null): [HTMLCanvasElement, CanvasRenderingContext2D] {
+    const c = into ?? document.createElement("canvas");
+    c.width = Math.round(d.w * d.px);
+    c.height = Math.round(d.h * d.px);
+    const ctx = c.getContext("2d")!;
+    ctx.setTransform(d.px, 0, 0, d.px, 0, 0);
+    return [c, ctx];
+  }
+
+  function rule(d: Draw): void {
+    const [c, ctx] = layer(d, grid);
+    grid = c;
+    // Dots are centred on the page, so the margins match on both sides.
+    const x0 = ((d.w % GRID) + GRID) / 2;
+    const y0 = ((d.h % GRID) + GRID) / 2;
+    ctx.fillStyle = DOT;
+    ctx.beginPath();
+    for (let y = y0; y < d.h; y += GRID) {
+      for (let x = x0; x < d.w; x += GRID) {
+        ctx.moveTo(x + 0.8, y);
+        ctx.arc(x, y, 0.8, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+  }
+
+  /** One span of a stroke, between the midpoints on either side of dab i. */
+  function span(ctx: CanvasRenderingContext2D, s: Stroke, i: number): void {
+    const b = s[i];
+    if (i === 0) {
+      // Where the nib first touches, a little ink pools.
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.w * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    const a = s[i - 1];
+    const from = i === 1 ? a : { x: (s[i - 2].x + a.x) / 2, y: (s[i - 2].y + a.y) / 2 };
+    const to = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    ctx.lineWidth = (a.w + b.w) / 2;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    if (i === 1) ctx.lineTo(to.x, to.y);
+    else ctx.quadraticCurveTo(a.x, a.y, to.x, to.y);
+    ctx.stroke();
+  }
+
+  function finish(ctx: CanvasRenderingContext2D, s: Stroke): void {
+    if (s.length < 2) return;
+    const a = s[s.length - 2];
+    const b = s[s.length - 1];
+    ctx.lineWidth = b.w;
+    ctx.beginPath();
+    ctx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  function penOn(d: Draw): CanvasRenderingContext2D {
+    const ctx = page!.getContext("2d")!;
+    ctx.setTransform(d.px, 0, 0, d.px, 0, 0);
+    ctx.strokeStyle = PEN;
+    ctx.fillStyle = PEN;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    return ctx;
+  }
+
+  function replay(d: Draw): void {
+    const [c] = layer(d, page);
+    page = c;
+    const ctx = penOn(d);
+    for (const s of strokes) {
+      for (let i = 0; i < s.length; i++) span(ctx, s, i);
+      finish(ctx, s);
+    }
+  }
+
+  function add(p: Point, e: PointerEvent, first: boolean): void {
+    if (!current || !size) return;
+    const now = e.timeStamp;
+    const prev = current[current.length - 1];
+    if (prev) {
+      const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
+      if (dist < 0.6) return;
+      // A real pen reports its pressure; otherwise the speed of the hand stands in for it.
+      const speed = dist / Math.max(1, now - lastAt);
+      const want =
+        e.pointerType === "pen" && e.pressure > 0
+          ? lerp(FINE, BROAD * 1.15, e.pressure)
+          : lerp(BROAD, FINE, clamp(speed / 1.1, 0, 1));
+      width = lerp(width, want, 0.32);
+    } else {
+      width = BROAD * 0.86;
+    }
+    lastAt = now;
+    current.push({ x: p.x, y: p.y, w: width });
+    const ctx = penOn(size);
+    span(ctx, current, current.length - 1);
+    if (!first) sound.play("scribble");
+  }
+
+  return {
+    resize(d) {
+      // Strokes keep their place on the page when the page changes size.
+      if (size && Math.abs(size.w - d.w) > 0.01) {
+        const k = d.w / size.w;
+        for (const s of strokes) for (const dab of s) Object.assign(dab, { x: dab.x * k, y: dab.y * k, w: dab.w * Math.sqrt(k) });
+      }
+      size = d;
+      rule(d);
+      replay(d);
+    },
+    frame({ ctx, w, h }) {
+      if (grid) ctx.drawImage(grid, 0, 0, w, h);
+      if (page) ctx.drawImage(page, 0, 0, w, h);
+      // A hairline frame, so the page reads as a place to draw.
+      ctx.strokeStyle = ink(0.1);
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(0.25, 0.25, w - 0.5, h - 0.5);
+      return null;
+    },
+    pointer(kind, p, e) {
+      if (kind === "down") {
+        current = [];
+        strokes.push(current);
+        add(p, e, true);
+        host.wake();
+      } else if (kind === "move" && current) {
+        if (e.pointerType === "mouse" && !(e.buttons & 1)) {
+          // The button came up somewhere this page did not see.
+          current = null;
+          return;
+        }
+        const batch = e.getCoalescedEvents?.() ?? [];
+        if (batch.length > 1 && size) {
+          const rect = host.canvas.getBoundingClientRect();
+          const k = size.w / Math.max(1, rect.width);
+          for (const c of batch) add({ x: (c.clientX - rect.left) * k, y: (c.clientY - rect.top) * k }, c, false);
+        } else {
+          add(p, e, false);
+        }
+        host.wake();
+      } else if (kind === "up" && current) {
+        if (size) finish(penOn(size), current);
+        current = null;
+        host.wake();
+      }
+    },
+    act(name) {
+      if (!size) return;
+      if (name === "undo") strokes.pop();
+      else if (name === "clear") strokes.length = 0;
+      else return;
+      current = null;
+      replay(size);
+      host.wake();
+    },
+  };
+};

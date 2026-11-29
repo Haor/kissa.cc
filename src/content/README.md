@@ -1,7 +1,7 @@
 # `src/content/` · 文案与链接
 
-站点上出现的所有文字和链接都在 [`site.json`](./site.json)。编辑器会按
-[`site.schema.json`](./site.schema.json) 自动校验字段。
+站点上出现的所有文字和链接都在 [`site.json`](./site.json)，包括桌面上的咖啡风味注和书缝里的小票。
+编辑器会按 [`site.schema.json`](./site.schema.json) 自动校验字段。
 
 ## 修改流程
 
@@ -12,7 +12,8 @@
 4. 推送到 `master`，Cloudflare Pages 自动构建。
 
 站点按原样显示每个字符串，不会改变大小写。箭头和对勾只有 `→ ← ↗ ↺ ✓` 这五个可用
-（由 `scripts/gen-marks.py` 绘制），用到其他符号前先确认字体里有。
+（由 `scripts/gen-marks.py` 绘制），用到其他符号前先确认字体里有。日文字符由 Zen Old Mincho 子集提供，
+目前只含 `喫茶椎名晴樹`。
 
 ## 结构
 
@@ -23,51 +24,77 @@
 
   "cover": {                                          // 封面：浅拿铁卡 + 米白纸贴签
     "label": {
-      "site", "number",                               // 贴签顶行：KISSA.CC … NO. 03
-      "title", "subtitle",                            // 主标 KISSA 与斜体副标
-      "vertical",                                     // 右侧竖排日文，全角空格用 U+3000
-      "formula": [{ "key", "value" }],                // 配方表四行，key 自带冒号
-      "foot", "mark"                                  // 贴签底行
+      "title",                                        // 主标 AS I DREAMED，贴签上最大的一行，不换行
+      "subtitle",                                     // 斜体副标 personal folio · Kissa
+      "vertical",                                     // 右侧竖排日文
+      "formula": [{ "key", "value" }],                // 配方表，固定三行，key 自带冒号
+      "site", "mark"                                  // 贴签底行：KISSA.CC … NO. 03 · 2026
     },
     "open"                                            // 封面右下的 Open →
   },
 
-  "profile": {                                        // Page 01（Spread I 左页）
-    "folio", "bio", "location", "contactLabel",
-    "contacts": [
-      { "key", "value", "href" },                     // 整行是链接
-      { "key", "value", "copy" }                      // 行尾是 Copy 按钮，复制 copy 的内容
-    ],
-    "copyLabel", "copiedLabel",
+  "profile": {                                        // Page 01
+    "folio", "bio", "location",
+    "email": { "value", "href" },                     // 跟在所在地后面的邮箱链接
+    "petal", "petalLabel",                            // 压花标本上的小字、无障碍说明
+    "indexLabel",
+    "index": [{ "page", "title", "face" }],           // 目录，face 是 p2 … p10；两列，每列 5 行
+    "sound": { "off", "on" },                         // 页脚声音开关的两种文字，访问时总是 off
     "prev", "page", "next"
   },
 
-  "works": {                                          // Page 02（Spread I 右页）
+  // Page 02–06 结构相同：一幅会回应读者的小图 + 平台信息
+  "x" | "instagram" | "github" | "huggingface" | "steam": {
+    "folio", "title", "handle", "note",
+    "link": { "label", "href" },                      // label 后自动加 ↗
+    "label",                                          // 小图的无障碍说明
+    …                                                 // 各页小图里的文字，见下
+    "prev", "page", "next"
+  },
+  //   x            wire / clock / held、feed: [{ "time", "text" }]（循环打出，每条不超过 30 个字符）
+  //   instagram    action（next frame →）、head / stock / edge、frames: [{ "no", "caption", "keep" }]（固定 5 帧）
+  //   github       head / hint、total（{n} 会替换成墨点数）、quiet / stamped、legend: [两端文字]
+  //   huggingface  action（run pass →）、head / shape、guess / thinking / pass、guesses: [...]
+  //   steam        score / wave / auto / playing / cleared
+
+  "works": {                                          // Page 07
     "folio", "intro",
     "projects": [{ "title", "note", "links": [{ "label", "href" }] }],   // 最多 4 个，label 后自动加 ↗
     "moreLabel",
-    "more": [{ "title", "by", "byIsHandle"?, "href" }],                  // 最多 2 行
+    "more": [{ "title", "by", "byIsHandle", "href" }],                   // 最多 2 行
     "prev", "page", "next"
   },
 
-  "machinery": {                                      // Page 03（Spread II 左页）
+  "machinery": {                                      // Page 08
     "folio", "intro",
     "groups": [{ "label", "rows": [{ "key", "value" }] }],
     "prev", "page", "next"
   },
 
-  "elsewhere": {                                      // Page 04（Spread II 右页）
-    "folio", "intro",
-    "links": [{ "platform", "note", "handle", "href" }],                 // handle 后自动加 ↗，note 排在第二行
-    "closing",                                        // 页尾一行斜体结语
+  "notes": { "folio", "intro", "label", "undo", "clear", "prev", "page", "next" },   // Page 09 涂鸦页
+
+  "contact": {                                        // Page 10
+    "folio", "intro", "contactLabel",
+    "contacts": [{ "key", "value", "href", "copy" }], // href 非空：整行是链接；href 为空：行尾是 Copy 按钮，复制 copy
+    "copyLabel", "copiedLabel",
+    "closing",                                        // 页尾一行斜体落款
     "prev", "page", "next"
   },
 
-  "back": { "mark", "site", "restart" }               // 封底
+  "back": { "mark", "site", "restart" },              // 封底
+
+  "desk": {                                           // 桌面上的物件（只在宽屏出现）
+    "cup":  { "notes": [...] },                       // 点击咖啡杯时轮流出现的风味注
+    "pen":  { "hint", "face" },                       // 笔旁的小字；双击笔翻到 face 所在的页
+    "slip": { "tab", "title", "arrived", "items": [...], "lines": [...], "total" }   // 小票；lines 每次访问随机取一句
+  }
 }
 ```
 
 每页都有 `prev` 和 `next`：桌面双页模式只显示外侧的那一个，窄屏单叶模式两个都显示。
 
-每页的空间是固定的（逻辑尺寸 420 × 588）。增加条目前先确认页面还放得下，
-Page 02 保持 4 个项目和 2 行附注。
+每页的空间是固定的（逻辑尺寸 420 × 588）。增加条目前先确认页面还放得下：
+Page 07 保持 4 个项目和 2 行附注；封面主标只有一行；小票的 `title` 不超过 22 个字符、`total` 不超过 25 个字符。
+
+Page 03 的五幅画面、Page 04 的墨点分布、Page 05 的网络和 Page 06 的游戏是程序绘制的，
+不在 `site.json` 里，对应文件在 [`src/lib/widgets/`](../lib/widgets/)。

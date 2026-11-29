@@ -1,31 +1,31 @@
+import type { ReactNode } from "react";
 import site from "@/content/site.json";
 import { CopyButton } from "./CopyButton";
+import { SoundToggle } from "./SoundToggle";
+import { Widget } from "./Widget";
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+type Nav = { prev: string; page: string; next: string };
+
 /**
  * Foot of an inner page. Both links are always in the document; the spread
  * layout shows only the one on the outer edge (see globals.css), the
- * single-leaf layout shows both.
+ * single-leaf layout shows both. Page n lies between faces n − 1 and n + 1.
  */
-function PageFoot({
-  prev,
-  page,
-  next,
-}: {
-  prev: { label: string; href: string };
-  page: string;
-  next: { label: string; href: string };
-}) {
+function PageFoot({ n, nav, children }: { n: number; nav: Nav; children?: ReactNode }) {
+  const prev = n === 1 ? "#cover" : `#p${n - 1}`;
+  const next = n === 10 ? "#back" : `#p${n + 1}`;
   return (
     <footer className="folio-foot">
-      <a className="nav nav--prev" href={prev.href} data-go="prev">
-        {prev.label}
+      <a className="nav nav--prev" href={prev} data-go="prev">
+        {nav.prev}
       </a>
-      <span className="pg">{page}</span>
-      <a className="nav nav--next" href={next.href} data-go="next">
-        {next.label}
+      {children}
+      <span className="pg">{nav.page}</span>
+      <a className="nav nav--next" href={next} data-go="next">
+        {nav.next}
       </a>
     </footer>
   );
@@ -36,10 +36,6 @@ function Cover() {
   return (
     <section className="face face--cover" data-face="cover" data-paper="latte" id="cover" aria-label="Front cover">
       <div className="tag">
-        <div className="tag-line tag-line--top">
-          <span>{label.site}</span>
-          <span className="trail">{label.number}</span>
-        </div>
         <div className="tag-main">
           <div className="tag-mark">
             <h1 className="tag-title">{label.title}</h1>
@@ -57,8 +53,8 @@ function Cover() {
             </div>
           ))}
         </dl>
-        <div className="tag-line tag-line--foot">
-          <span>{label.foot}</span>
+        <div className="tag-line">
+          <span>{label.site}</span>
           <span className="trail">{label.mark}</span>
         </div>
       </div>
@@ -72,15 +68,9 @@ function Cover() {
 function Profile() {
   const { profile, identity } = site;
   return (
-    <section
-      className="face"
-      data-face="p1"
-      data-paper="oat"
-      data-side="left"
-      id="p1"
-      aria-label="Page 01, profile and contact"
-    >
+    <section className="face face--profile" data-face="p1" data-paper="oat" data-side="left" id="p1" aria-label="Page 01, profile and index">
       <p className="pagehead">{profile.folio}</p>
+      <Widget kind="petal" face="p1" label={profile.petalLabel} />
       <div className="profile">
         <h2 className="name">
           <span className="name-en">{identity.name}</span>
@@ -90,45 +80,98 @@ function Profile() {
         </h2>
         <p className="role">{identity.role}</p>
         <p className="bio">{profile.bio}</p>
-        <p className="place">{profile.location}</p>
+        <p className="place">
+          <span>{profile.location}</span>
+          <span className="place-sep" aria-hidden="true">
+            ·
+          </span>
+          <a className="place-mail" href={profile.email.href}>
+            {profile.email.value}{" "}
+            <span className="arrow" aria-hidden="true">
+              ↗
+            </span>
+          </a>
+        </p>
       </div>
-      <div className="contact">
+      <nav className="index" aria-label="Index">
         <p className="section">
           <span className="section-rule" aria-hidden="true" />
-          <span>{profile.contactLabel}</span>
+          <span>{profile.indexLabel}</span>
         </p>
-        <ul className="rows">
-          {profile.contacts.map((c) => (
-            <li key={c.key}>
-              {"href" in c && c.href ? (
-                <a className="crow" href={c.href} {...(c.href.startsWith("http") ? external : {})}>
-                  <span className="k">{c.key}</span>
-                  <span className="v">{c.value}</span>
-                  <span className="arrow" aria-hidden="true">
-                    ↗
-                  </span>
-                </a>
-              ) : (
-                <div className="crow">
-                  <span className="k">{c.key}</span>
-                  <span className="v">{c.value}</span>
-                  <CopyButton
-                    text={"copy" in c && c.copy ? c.copy : c.value}
-                    label={profile.copyLabel}
-                    done={profile.copiedLabel}
-                    face="p1"
-                  />
-                </div>
-              )}
+        <ol className="index-list">
+          {profile.index.map((item) => (
+            <li key={item.face}>
+              <a className="idx" href={`#${item.face}`} data-goto={item.face}>
+                <span className="n">{item.page}</span>
+                <span className="t">{item.title}</span>
+              </a>
             </li>
           ))}
-        </ul>
+        </ol>
+      </nav>
+      <PageFoot n={1} nav={profile}>
+        <SoundToggle off={profile.sound.off} on={profile.sound.on} face="p1" />
+      </PageFoot>
+    </section>
+  );
+}
+
+type PlatformData = Nav & {
+  folio: string;
+  title: string;
+  handle: string;
+  note: string;
+  label: string;
+  link: { label: string; href: string };
+};
+
+/** Pages 02 to 06: a drawing that answers the reader, then where to find the real thing. */
+function Platform({
+  n,
+  data,
+  kind,
+  hold,
+  action,
+}: {
+  n: number;
+  data: PlatformData;
+  kind: "telegraph" | "contactSheet" | "commitGrid" | "forwardPass" | "invaders";
+  hold?: boolean;
+  action?: { name: string; label: string };
+}) {
+  const id = `p${n}`;
+  return (
+    <section
+      className="face face--plat"
+      data-face={id}
+      data-paper="ivory"
+      data-side={n % 2 ? "left" : "right"}
+      id={id}
+      aria-label={`Page ${pad2(n)}, ${data.title}`}
+    >
+      <p className="pagehead">{data.folio}</p>
+      <Widget kind={kind} face={id} label={data.label} hold={hold} />
+      <div className="plat">
+        <div className="plat-head">
+          <h2 className="plat-title">{data.title}</h2>
+          <span className="plat-handle">{data.handle}</span>
+        </div>
+        <p className="plat-note">{data.note}</p>
+        <div className="plat-row">
+          <a className="plat-link" href={data.link.href} {...external}>
+            {data.link.label}{" "}
+            <span className="arrow" aria-hidden="true">
+              ↗
+            </span>
+          </a>
+          {action ? (
+            <button type="button" className="act" data-act={action.name}>
+              {action.label}
+            </button>
+          ) : null}
+        </div>
       </div>
-      <PageFoot
-        prev={{ label: profile.prev, href: "#cover" }}
-        page={profile.page}
-        next={{ label: profile.next, href: "#p2" }}
-      />
+      <PageFoot n={n} nav={data} />
     </section>
   );
 }
@@ -136,14 +179,7 @@ function Profile() {
 function Works() {
   const { works } = site;
   return (
-    <section
-      className="face"
-      data-face="p2"
-      data-paper="ivory"
-      data-side="right"
-      id="p2"
-      aria-label="Page 02, selected works and friends"
-    >
+    <section className="face" data-face="p7" data-paper="ivory" data-side="left" id="p7" aria-label="Page 07, selected works and friends">
       <p className="pagehead">{works.folio}</p>
       <p className="intro">{works.intro}</p>
       <ol className="works">
@@ -175,7 +211,7 @@ function Works() {
                 <span className="sep" aria-hidden="true">
                   ·
                 </span>
-                <span className={"byIsHandle" in m && m.byIsHandle ? "by by--handle" : "by"}>{m.by}</span>
+                <span className={m.byIsHandle ? "by by--handle" : "by"}>{m.by}</span>
                 <span className="arrow" aria-hidden="true">
                   ↗
                 </span>
@@ -184,11 +220,7 @@ function Works() {
           ))}
         </ul>
       </div>
-      <PageFoot
-        prev={{ label: works.prev, href: "#p1" }}
-        page={works.page}
-        next={{ label: works.next, href: "#p3" }}
-      />
+      <PageFoot n={7} nav={works} />
     </section>
   );
 }
@@ -196,14 +228,7 @@ function Works() {
 function Machinery() {
   const { machinery } = site;
   return (
-    <section
-      className="face"
-      data-face="p3"
-      data-paper="ivory"
-      data-side="left"
-      id="p3"
-      aria-label="Page 03, machinery"
-    >
+    <section className="face" data-face="p8" data-paper="ivory" data-side="right" id="p8" aria-label="Page 08, machinery">
       <p className="pagehead">{machinery.folio}</p>
       <p className="intro">{machinery.intro}</p>
       {machinery.groups.map((g) => (
@@ -222,52 +247,66 @@ function Machinery() {
           </dl>
         </div>
       ))}
-      <PageFoot
-        prev={{ label: machinery.prev, href: "#p2" }}
-        page={machinery.page}
-        next={{ label: machinery.next, href: "#p4" }}
-      />
+      <PageFoot n={8} nav={machinery} />
     </section>
   );
 }
 
-function Elsewhere() {
-  const { elsewhere } = site;
+function Notes() {
+  const { notes } = site;
   return (
-    <section
-      className="face"
-      data-face="p4"
-      data-paper="oat"
-      data-side="right"
-      id="p4"
-      aria-label="Page 04, elsewhere"
-    >
-      <p className="pagehead">{elsewhere.folio}</p>
-      <p className="intro">{elsewhere.intro}</p>
-      <ul className="rows rows--links">
-        {elsewhere.links.map((l) => (
-          <li key={l.href}>
-            <a className="erow" href={l.href} {...external}>
-              <span className="erow-head">
-                <span className="t">{l.platform}</span>
-                <span className="h">
-                  {l.handle}{" "}
+    <section className="face face--notes" data-face="p9" data-paper="ivory" data-side="left" id="p9" aria-label="Page 09, notes">
+      <p className="pagehead">{notes.folio}</p>
+      <p className="intro">{notes.intro}</p>
+      <Widget kind="sketchpad" face="p9" label={notes.label} hold />
+      <div className="pad-tools">
+        <button type="button" className="act" data-act="undo">
+          {notes.undo}
+        </button>
+        <button type="button" className="act" data-act="clear">
+          {notes.clear}
+        </button>
+      </div>
+      <PageFoot n={9} nav={notes} />
+    </section>
+  );
+}
+
+function Contact() {
+  const { contact } = site;
+  return (
+    <section className="face" data-face="p10" data-paper="oat" data-side="right" id="p10" aria-label="Page 10, contact">
+      <p className="pagehead">{contact.folio}</p>
+      <p className="intro intro--lead">{contact.intro}</p>
+      <div className="contact">
+        <p className="section">
+          <span className="section-rule" aria-hidden="true" />
+          <span>{contact.contactLabel}</span>
+        </p>
+        <ul className="rows">
+          {contact.contacts.map((c) => (
+            <li key={c.key}>
+              {c.href ? (
+                <a className="crow" href={c.href} {...(c.href.startsWith("http") ? external : {})}>
+                  <span className="k">{c.key}</span>
+                  <span className="v">{c.value}</span>
                   <span className="arrow" aria-hidden="true">
                     ↗
                   </span>
-                </span>
-              </span>
-              <span className="note">{l.note}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      <p className="closing">{elsewhere.closing}</p>
-      <PageFoot
-        prev={{ label: elsewhere.prev, href: "#p3" }}
-        page={elsewhere.page}
-        next={{ label: elsewhere.next, href: "#back" }}
-      />
+                </a>
+              ) : (
+                <div className="crow">
+                  <span className="k">{c.key}</span>
+                  <span className="v">{c.value}</span>
+                  <CopyButton text={c.copy || c.value} label={contact.copyLabel} done={contact.copiedLabel} face="p10" />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="closing">{contact.closing}</p>
+      <PageFoot n={10} nav={contact} />
     </section>
   );
 }
@@ -292,13 +331,20 @@ function BackCover() {
 }
 
 export function Faces() {
+  const { x, instagram, github, huggingface, steam } = site;
   return (
     <>
       <Cover />
       <Profile />
+      <Platform n={2} data={x} kind="telegraph" />
+      <Platform n={3} data={instagram} kind="contactSheet" action={{ name: "shutter", label: instagram.action }} />
+      <Platform n={4} data={github} kind="commitGrid" />
+      <Platform n={5} data={huggingface} kind="forwardPass" action={{ name: "pass", label: huggingface.action }} />
+      <Platform n={6} data={steam} kind="invaders" hold />
       <Works />
       <Machinery />
-      <Elsewhere />
+      <Notes />
+      <Contact />
       <BackCover />
     </>
   );

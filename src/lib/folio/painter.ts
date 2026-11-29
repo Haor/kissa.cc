@@ -4,9 +4,10 @@
  * a curling leaf carries matches the native page it replaces.
  *
  * Only what the faces use is reproduced: text (horizontal and vertical-rl),
- * solid backgrounds, solid and dotted borders, and outer box shadows (the
- * paper label on the cover). Boxes are painted square; pseudo-elements are
- * not painted. Nodes inside [data-paint="skip"] are ignored.
+ * solid backgrounds, solid and dotted borders, outer box shadows (the paper
+ * label on the cover), and <canvas> elements, copied as they are at this
+ * moment. Boxes are painted square; pseudo-elements are not painted. Nodes
+ * inside [data-paint="skip"] are ignored.
  */
 
 /** Distance from the top of a text box to its baseline, measured by layout. */
@@ -97,6 +98,11 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     if (cs.display === "none") continue;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) continue;
+
+    if (el instanceof HTMLCanvasElement) {
+      if (el.width > 0 && el.height > 0) ctx.drawImage(el, r.left, r.top, r.width, r.height);
+      continue;
+    }
 
     // The caster is drawn far off the canvas; only its shadow lands on it,
     // and only outside the box, as in CSS. Shadow offsets and blur are in
