@@ -305,7 +305,8 @@ export const contactSheet: Maker = (host) => {
   let pos = 0;
   let goal = 0;
   let wound = 0;
-  let flash = -1;
+  // The frame the shutter was released for, and when.
+  let shot = { frame: 0, at: -1 };
   const wobble = Array.from({ length: 24 }, (_, i) => rng(77 + i)());
 
   function build({ px }: Draw): void {
@@ -317,7 +318,7 @@ export const contactSheet: Maker = (host) => {
     wound = host.now();
     if (host.reduced()) pos = goal;
     if (byHand) {
-      flash = host.now();
+      shot = { frame: goal, at: host.now() };
       sound.play("shutter");
     }
     host.wake();
@@ -395,10 +396,17 @@ export const contactSheet: Maker = (host) => {
       const x0 = w / 2 - FRAME_W / 2 - pos * PITCH;
       const first = Math.floor((-x0 - FRAME_W) / PITCH);
       const fy = top + (FILM - FRAME_H) / 2;
+      // A frame just exposed settles from a shade lighter. The light is on
+      // the frame itself and winds on with it.
+      const settle = shot.at < 0 || still ? 1 : (t - shot.at) / 0.34;
       for (let i = first; i <= first + Math.ceil(w / PITCH) + 1; i++) {
         const n = ((i % N) + N) % N;
         const x = x0 + i * PITCH;
         if (prints[n]) ctx.drawImage(prints[n], x, fy, FRAME_W, FRAME_H);
+        if (i === shot.frame && settle < 1) {
+          ctx.fillStyle = `rgba(255, 246, 232, ${0.1 * (1 - settle) * (1 - settle)})`;
+          ctx.fillRect(x, fy, FRAME_W, FRAME_H);
+        }
         // Edge print: the frame number above, the stock below.
         ctx.font = typeFont(6.2, "bold");
         ctx.fillStyle = EDGE_PRINT;
@@ -426,12 +434,6 @@ export const contactSheet: Maker = (host) => {
       }
       ctx.fill();
       ctx.globalCompositeOperation = "source-over";
-      // The shutter: one soft blink over the frame that has just arrived.
-      const blink = flash < 0 ? 1 : (t - flash) / 0.22;
-      if (blink < 1 && !still) {
-        ctx.fillStyle = `rgba(255, 248, 236, ${0.55 * (1 - blink) * (1 - blink)})`;
-        ctx.fillRect(w / 2 - FRAME_W / 2, fy, FRAME_W, FRAME_H);
-      }
       ctx.restore();
       ctx.restore();
       w = full;
@@ -447,7 +449,7 @@ export const contactSheet: Maker = (host) => {
       ctx.textAlign = "right";
       ctx.fillText(`${centre + 1} / ${N}`, w, base);
 
-      if (pos !== goal || blink < 1) return 0;
+      if (pos !== goal || settle < 1) return 0;
       return still ? null : Math.max(30, (HOLD - (t - wound)) * 1000);
     },
     pointer(kind) {

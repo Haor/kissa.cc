@@ -16,6 +16,7 @@
  */
 
 import site from "@/content/site.json";
+import { nib } from "../folio/bus";
 import { sound } from "../sound";
 
 export type DeskLayout = {
@@ -33,6 +34,8 @@ export type DeskLayout = {
 
 export type DeskApi = {
   goToFace(face: string): void;
+  /** Whether a face lies open and at rest, so that it can be drawn on. */
+  live(face: string): boolean;
   /** Ask the folio for a frame: the light follows the cup. */
   requestFrame(): void;
   reduced(): boolean;
@@ -66,6 +69,10 @@ const CUP_BLEED = 20;
 const NOTE_ROOM = 52;
 const PEN_LEN = 270;
 const PEN_R = 5.2;
+/** Table kept in the pen's canvas around it, for its shadow: the widest one, of a pen held above the page. */
+const PEN_ROOM = 44;
+/** How a pen is held to write: the point up and to the right, the hand below it. */
+const PEN_WRITE = -0.84;
 /** How far the cover card stands out past the pages of the open book. */
 const RIM = 2.5;
 const PETAL_LEN = 21;
@@ -75,19 +82,33 @@ const SLIP_PEEK = 18;
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (a: number, b: number, v: number) => {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+/** The same angle, written within half a turn of zero. */
+const wrap = (a: number) => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2;
 
 type Sprite = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; size: number; px: number };
 
-/** Only the shadow of a shape: the shape itself is drawn far off the canvas. */
+/**
+ * Only the shadow of a shape: the shape itself is drawn far off the canvas.
+ * dx, dy: where the shadow falls, in units along the table (not along the shape).
+ *
+ * A canvas offsets a shadow in device pixels, whatever the transform; so the
+ * shape is moved off the canvas in device pixels too. Moved in its own frame,
+ * a turned shape would leave its shadow somewhere else.
+ */
 function castShadow(s: Sprite, color: string, blur: number, dx: number, dy: number, shape: () => void): void {
-  const far = s.size * 3;
   const { ctx } = s;
+  const m = ctx.getTransform();
+  const far = s.canvas.width * 3;
   ctx.save();
+  ctx.setTransform(m.a, m.b, m.c, m.d, m.e - far, m.f);
   ctx.shadowColor = color;
   ctx.shadowBlur = blur * s.px;
-  ctx.shadowOffsetX = (far + dx) * s.px;
+  ctx.shadowOffsetX = far + dx * s.px;
   ctx.shadowOffsetY = dy * s.px;
-  ctx.translate(-far, 0);
   ctx.fillStyle = "#000";
   ctx.strokeStyle = "#000";
   shape();
@@ -408,50 +429,54 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.arc(0, 0, CUP_R - 3.2, -Math.PI * 0.1, Math.PI * 0.62);
     ctx.stroke();
 
-    // Coffee: a dark mirror, shaded by the wall on the side of the window.
+    // Coffee: a dark mirror, black at its depth and amber where it thins towards the wall.
     const coffee = ctx.createRadialGradient(4.3, 6, 3.4, 0, 0, COFFEE_R);
-    coffee.addColorStop(0, "#1d120b");
-    coffee.addColorStop(0.75, "#2a1a10");
-    coffee.addColorStop(1, "#40281a");
+    coffee.addColorStop(0, "#170d07");
+    coffee.addColorStop(0.62, "#24150c");
+    coffee.addColorStop(0.9, "#3a2314");
+    coffee.addColorStop(1, "#57351c");
     circle(COFFEE_R);
     ctx.fillStyle = coffee;
     ctx.fill();
     ctx.save();
     circle(COFFEE_R);
     ctx.clip();
+    // The wall on the side of the window shades the coffee under it.
     const shade = ctx.createRadialGradient(SX * 12, SY * 12, COFFEE_R * 0.72, SX * 12, SY * 12, COFFEE_R * 1.3);
-    shade.addColorStop(0, "rgba(8, 4, 2, 0)");
-    shade.addColorStop(1, "rgba(8, 4, 2, 0.6)");
+    shade.addColorStop(0, "rgba(14, 7, 3, 0)");
+    shade.addColorStop(1, "rgba(14, 7, 3, 0.58)");
     ctx.fillStyle = shade;
     ctx.fillRect(-COFFEE_R, -COFFEE_R, COFFEE_R * 2, COFFEE_R * 2);
-    // The window, mirrored: two soft panes.
+    // The window, mirrored: the sky in its two panes, out of focus, with no edge to them.
     ctx.rotate(-0.42);
-    for (const x of [-2.6, 11]) {
-      castShadow(still, "rgba(255, 238, 212, 0.2)", 3, 0, 0, () => {
+    for (const [x, alpha] of [
+      [-3.4, 0.12],
+      [11.8, 0.085],
+    ]) {
+      castShadow(still, `rgba(255, 236, 208, ${alpha})`, 5.2, 0, 0, () => {
         ctx.beginPath();
-        ctx.roundRect(x + 3.4, -1.7, 10.6, 21.4, 1.7);
+        ctx.roundRect(x + 4.4, -1, 8.2, 20, 4);
         ctx.fill();
       });
     }
     ctx.restore();
-    // The thin amber ring where the coffee climbs the wall.
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = "rgba(168, 112, 58, 0.5)";
-    circle(COFFEE_R - 0.5);
+    // The meniscus: a thin caramel line where the coffee climbs the glaze,
+    // lit on the side that faces the window across the cup.
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = "rgba(170, 112, 56, 0.46)";
+    circle(COFFEE_R - 0.55);
     ctx.stroke();
-    ctx.lineWidth = 0.8;
-    ctx.strokeStyle = "rgba(255, 228, 190, 0.5)";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = "rgba(255, 226, 184, 0.46)";
     ctx.beginPath();
-    ctx.arc(0, 0, COFFEE_R - 1.9, Math.PI * 0.08, Math.PI * 0.5);
+    ctx.arc(0, 0, COFFEE_R - 1.8, Math.PI * 0.06, Math.PI * 0.52);
     ctx.stroke();
     ctx.lineWidth = 0.5;
-    ctx.strokeStyle = "rgba(226, 190, 146, 0.6)";
-    for (let i = 0; i < 9; i++) {
-      const ang = Math.PI * (1.0 + 0.05 * i + 0.04 * hash(i));
-      const dist = COFFEE_R - 3.6 - 3.6 * hash(i + 9);
-      circle(0.6 + 0.9 * hash(i + 3), Math.cos(ang) * dist, Math.sin(ang) * dist);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = "rgba(232, 178, 116, 0.22)";
+    ctx.beginPath();
+    ctx.arc(0, 0, COFFEE_R - 1.6, Math.PI * 1.02, Math.PI * 1.5);
+    ctx.stroke();
   }
 
   function paintCup(t: number): void {
@@ -467,22 +492,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.beginPath();
       ctx.arc(0, 0, COFFEE_R - 1, 0, Math.PI * 2);
       ctx.clip();
+      // Each ring is a low swell of liquid: a soft light on its crest, a
+      // fine brighter line within it, and the faint dark of the trough behind.
+      const arc = (r: { x: number; y: number }, rad: number, width: number, style: string) => {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = style;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      };
       for (const r of cup.ripples) {
         const k = (t - r.at) / 1.7;
         for (let ring = 0; ring < 3; ring++) {
           const kk = k - ring * 0.13;
           if (kk <= 0 || kk >= 1) continue;
           const rad = 2.5 + 60 * Math.pow(kk, 0.8);
-          const a = Math.pow(1 - kk, 1.6) * (1 - ring * 0.22);
-          ctx.lineWidth = 1.4;
-          ctx.strokeStyle = `rgba(255, 232, 198, ${0.4 * a})`;
-          ctx.beginPath();
-          ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = `rgba(0, 0, 0, ${0.34 * a})`;
-          ctx.beginPath();
-          ctx.arc(r.x, r.y, rad + 2, 0, Math.PI * 2);
-          ctx.stroke();
+          const a = Math.pow(1 - kk, 1.6) * (1 - ring * 0.22) * Math.min(1, kk * 14);
+          arc(r, rad + 2.4, 2.6, `rgba(12, 6, 3, ${0.13 * a})`);
+          arc(r, rad, 3.2, `rgba(255, 226, 186, ${0.075 * a})`);
+          arc(r, rad, 1, `rgba(255, 234, 202, ${0.15 * a})`);
         }
       }
       ctx.restore();
@@ -574,14 +602,34 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /* ------------------------------------------------------------------ pen */
 
-  const penSprite = sprite(PEN_LEN + 76, "pen");
+  const penSprite = sprite(PEN_LEN + PEN_ROOM * 2, "pen");
   const hint = document.createElement("button");
   hint.type = "button";
   hint.className = "desk-hint";
   hint.tabIndex = -1;
   hint.textContent = site.desk.pen.hint;
   host.appendChild(hint);
-  const pen = { x: 0, y: 0, a: -1.24, vx: 0, vy: 0, va: 0, placed: false, drawn: NaN, hintTimer: 0 };
+  type Pose = { x: number; y: number; a: number };
+  const pen = {
+    x: 0,
+    y: 0,
+    a: -1.24,
+    vx: 0,
+    vy: 0,
+    va: 0,
+    placed: false,
+    drawn: NaN,
+    drawnLift: 0,
+    hintTimer: 0,
+    // 0 lying on the oak .. 1 held in the hand, above the book.
+    lift: 0,
+    // Carried over the book: it no longer slides on the table, its point follows the hand.
+    carried: false,
+    // The drawing its point is writing on, while it is.
+    pad: null as HTMLCanvasElement | null,
+    // Being put back down on the table.
+    glide: null as null | { from: Pose; to: Pose; lift: number; t: number; dur: number },
+  };
 
   type Stops = Array<[number, string]>;
   /** Shading across a cylinder lying on the table at angle a, as gradient stops from one side to the other. */
@@ -654,11 +702,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.rotate(a);
     // It lies on the oak in the afternoon sun: a wide soft shadow down the
     // light, a nearer one, and the close shade right under the barrel, all
-    // in the warm umber of the shadow of the book.
+    // in the warm umber of the shadow of the book. Held above the page, its
+    // shadow falls farther off and softer, and the close shade is gone.
+    const up = pen.lift;
     for (const [alpha, blur, reach] of [
-      [0.16, 6.5, 4.4],
-      [0.22, 2.2, 1.8],
-      [0.26, 0.85, 0.5],
+      [0.2 - 0.06 * up, 5.6 + 6 * up, 5 + 10.5 * up],
+      [0.27 - 0.14 * up, 2.2 + 4.2 * up, 2.3 + 9 * up],
+      [0.32 * (1 - up), 0.85 + 1.5 * up, 0.65 + 6 * up],
     ]) {
       castShadow(s, `rgba(${SHADOW}, ${alpha})`, blur, SX * reach, SY * reach, () => {
         outline();
@@ -748,21 +798,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), 1.9);
     ctx.fill();
     pen.drawn = a;
+    pen.drawnLift = up;
   }
 
-  function penBounds(): { x0: number; x1: number; y0: number; y1: number } {
-    return { x0: 8, x1: Math.max(16, bookLeft() - 12 * L.u), y0: 8, y1: L.vh - 8 };
-  }
+  type Body = Pose & { vx: number; vy: number; va: number };
 
-  /** Keep both ends of the pen on the table; a wall gives a soft bounce. */
-  function penWalls(): void {
-    const b = penBounds();
+  /**
+   * Keep both ends of the pen on its table: left of the book, inside the
+   * window. Let go, it meets each edge with a soft bounce and one muted
+   * knock. In the hand it has no wall at the book (it is carried over it),
+   * stops dead at the edges of the window, and makes no sound.
+   */
+  function penWalls(body: Body, held: boolean): void {
+    const b = { x0: 8, x1: held ? L.vw - 8 : Math.max(16, bookLeft() - 12 * L.u), y0: 8, y1: L.vh - 8 };
     const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
     for (const s of [-PEN_LEN / 2, PEN_LEN / 2]) {
-      const rx = Math.cos(pen.a) * s * L.u;
-      const ry = Math.sin(pen.a) * s * L.u;
-      const px = pen.x + rx;
-      const py = pen.y + ry;
+      const rx = Math.cos(body.a) * s * L.u;
+      const ry = Math.sin(body.a) * s * L.u;
+      const px = body.x + rx;
+      const py = body.y + ry;
       const walls: Array<[number, number, number]> = [
         [1, 0, b.x0 - px],
         [-1, 0, px - b.x1],
@@ -774,19 +828,59 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         const cross = rx * ny - ry * nx;
         const k = 1 / (1 + (cross * cross) / inertia);
         // Push the end back in (the pen turns about its middle as it gives way).
-        pen.x += nx * depth * k;
-        pen.y += ny * depth * k;
-        pen.a += (cross * depth * k) / inertia;
-        const vn = (pen.vx - pen.va * ry) * nx + (pen.vy + pen.va * rx) * ny;
+        body.x += nx * depth * k;
+        body.y += ny * depth * k;
+        body.a += (cross * depth * k) / inertia;
+        const vn = (body.vx - body.va * ry) * nx + (body.vy + body.va * rx) * ny;
         if (vn < 0) {
-          const j = -1.35 * vn * k;
-          pen.vx += nx * j;
-          pen.vy += ny * j;
-          pen.va += (cross * j) / inertia;
-          if (vn < -90) sound.play("pen");
+          const j = -(held ? 1 : 1.35) * vn * k;
+          body.vx += nx * j;
+          body.vy += ny * j;
+          body.va += (cross * j) / inertia;
+          if (!held && vn < -150) sound.play("pen");
         }
       }
     }
+  }
+
+  /** The pose nearest to the pen's own in which all of it lies on its table. */
+  function penRest(): Pose {
+    const body: Body = { x: pen.x, y: pen.y, a: pen.a, vx: 0, vy: 0, va: 0 };
+    for (let i = 0; i < 6; i++) penWalls(body, false);
+    return { x: body.x, y: body.y, a: body.a };
+  }
+
+  /** Where the point of the pen is (CSS px). */
+  function penPoint(): { x: number; y: number } {
+    const half = (PEN_LEN / 2) * L.u;
+    return { x: pen.x + Math.cos(pen.a) * half, y: pen.y + Math.sin(pen.a) * half };
+  }
+
+  /** Put the pen down on the table at a pose: carried there in the hand, lowered at the end. */
+  function setDown(to: Pose, dur: number): void {
+    pen.vx = pen.vy = pen.va = 0;
+    const target = { x: to.x, y: to.y, a: pen.a + wrap(to.a - pen.a) };
+    if (api.reduced()) {
+      Object.assign(pen, target, { lift: 0, glide: null });
+      return;
+    }
+    pen.glide = { from: { x: pen.x, y: pen.y, a: pen.a }, to: target, lift: pen.lift, t: 0, dur };
+  }
+
+  /** The drawing of the notes page, while that page lies open. */
+  let padCanvas: HTMLCanvasElement | null = null;
+  function sketchPad(): HTMLCanvasElement | null {
+    if (!api.live(site.desk.pen.face)) return null;
+    if (!padCanvas?.isConnected) padCanvas = root.querySelector<HTMLCanvasElement>(`[data-face="${site.desk.pen.face}"] canvas[data-hold]`);
+    return padCanvas;
+  }
+
+  /** Lift the point off the paper, if it was writing. */
+  function penUp(): void {
+    if (!pen.pad) return;
+    const p = penPoint();
+    nib(pen.pad, { kind: "up", x: p.x, y: p.y, t: performance.now() });
+    pen.pad = null;
   }
 
   function toSketch(): void {
@@ -801,7 +895,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     { fx: 0.3, fy: 0.13, a: 0.7, tone: 0 },
     { fx: 0.62, fy: 0.25, a: 2.6, tone: 1 },
     { fx: -0.42, fy: 0.9, a: -1.9, tone: 0.5 },
-  ].map((p, i) => ({ ...p, sprite: sprite(58, `petal${i}`), x: 0, y: 0, vx: 0, vy: 0, va: 0, drawn: NaN }));
+  ].map((p, i) => ({ ...p, sprite: sprite(72, `petal${i}`), x: 0, y: 0, vx: 0, vy: 0, va: 0, drawn: NaN }));
   let petalsPlaced = false;
 
   function paintPetal(p: Petal): void {
@@ -963,7 +1057,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   type Grab =
     | { kind: "cup"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
-    | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number };
+    | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number; home: Pose };
   let grab: Grab | null = null;
   let lastTap = { at: -1e9, x: 0, y: 0, pen: false };
   let wind = { x: 0, y: 0, at: 0, vx: 0, vy: 0 };
@@ -994,7 +1088,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const again = lastTap.pen && performance.now() - lastTap.at < 340 && Math.hypot(x - lastTap.x, y - lastTap.y) < 24;
     if (s === null && again) s = 0;
     if (s !== null) {
-      grab = { kind: "pen", id: e.pointerId, s, x0: x, y0: y, moved: false, px: x, py: y };
+      // Taken while it was being put down, it still belongs where it was going.
+      const home = pen.glide ? pen.glide.to : { x: pen.x, y: pen.y, a: pen.a };
+      pen.glide = null;
+      grab = { kind: "pen", id: e.pointerId, s, x0: x, y0: y, moved: false, px: x, py: y, home };
     } else if (onCup(x, y)) {
       grab = { kind: "cup", id: e.pointerId, dx: cup.x - x, dy: cup.y - y, x0: x, y0: y, moved: false };
     } else {
@@ -1078,6 +1175,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     grab = null;
     e.stopPropagation();
     delete root.dataset.deskCursor;
+    if (g.kind === "pen" && g.moved) {
+      penUp();
+      if (pen.carried) {
+        // Let go over the book: the book opens at the page to draw on, if
+        // it was not open there, and the pen goes back where it was taken from.
+        pen.carried = false;
+        const overBook = e.clientX <= bookRight() && e.clientY >= L.top && e.clientY <= L.top + L.H;
+        if (overBook && !api.live(site.desk.pen.face)) toSketch();
+        setDown(g.home, 0.56);
+      } else {
+        // Let go with an end of it still over the book: it is laid beside the book.
+        const rest = penRest();
+        if (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002) setDown(rest, 0.3);
+      }
+    }
     if (!g.moved) {
       const now = performance.now();
       const twice = lastTap.pen && now - lastTap.at < 340 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 24;
@@ -1102,6 +1214,24 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     wake();
   }
 
+  /**
+   * The pressed blossom on page 01 was stirred: the same breath of air
+   * reaches the petals that lie on the table, and moves each a little, down
+   * the room from the window.
+   */
+  function onBreeze(): void {
+    if (!L.show || api.reduced()) return;
+    petals.forEach((p, i) => {
+      const gust = (52 + 44 * hash(clock + i * 3.1)) * L.u;
+      const veer = (hash(clock * 1.7 + i * 5.3) - 0.5) * 1.5;
+      p.vx += (SX * Math.cos(veer) - SY * Math.sin(veer)) * gust;
+      p.vy += (SX * Math.sin(veer) + SY * Math.cos(veer)) * gust * 0.7;
+      p.va += (hash(clock * 2.3 + i * 7.9) - 0.5) * 2.6;
+    });
+    wake();
+  }
+
+  root.addEventListener("folio:breeze", onBreeze);
   root.addEventListener("pointerdown", onDown, true);
   root.addEventListener("pointermove", onMove, true);
   root.addEventListener("pointerup", onUp, true);
@@ -1161,37 +1291,100 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (cupBusy) moving = true;
     let onlySteam = !moving || (cup.ripples.length === 0 && cup.x === cup.tx && cup.y === cup.ty);
 
-    // Pen: a rigid body pulled by a spring at the point it was taken.
-    const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
-    const steps = 2;
-    for (let i = 0; i < steps; i++) {
-      const h = dt / steps;
-      if (grab?.kind === "pen") {
-        const rx = Math.cos(pen.a) * grab.s * L.u;
-        const ry = Math.sin(pen.a) * grab.s * L.u;
-        const vgx = pen.vx - pen.va * ry;
-        const vgy = pen.vy + pen.va * rx;
-        const fx = 260 * (grab.px - (pen.x + rx)) - 26 * vgx;
-        const fy = 260 * (grab.py - (pen.y + ry)) - 26 * vgy;
-        pen.vx += fx * h;
-        pen.vy += fy * h;
-        pen.va += ((rx * fy - ry * fx) / inertia) * h;
+    // Pen: a rigid body pulled by a spring at the point it was taken; over
+    // the book it is in the hand, and its point goes where the hand does.
+    const held = grab?.kind === "pen" ? grab : null;
+    if (held) {
+      const edge = bookLeft();
+      if (!pen.carried && held.px > edge + 2 * L.u) {
+        pen.carried = true;
+        delete hint.dataset.on;
+      } else if (pen.carried && held.px < edge - 6 * L.u) {
+        // Back over its own table: it is held by the grip now, and lies down again.
+        pen.carried = false;
+        penUp();
+        held.s = PEN_LEN / 2 - PEN_POINT - PEN_CONE - PEN_GRIP / 2;
       }
-      // Oak holds a sliding pen back: steady friction, and a little more with speed.
-      const v = Math.hypot(pen.vx, pen.vy);
-      if (v > 0) {
-        const slow = Math.max(0, v - (60 * L.u + v * 2.6) * h) / v;
-        pen.vx *= slow;
-        pen.vy *= slow;
-      }
-      const w = Math.abs(pen.va);
-      if (w > 0) pen.va *= Math.max(0, w - (0.9 + w * 2.2) * h) / w;
-      pen.x += pen.vx * h;
-      pen.y += pen.vy * h;
-      pen.a += pen.va * h;
-      penWalls();
     }
-    const penMoving = Math.hypot(pen.vx, pen.vy) > 0.5 || Math.abs(pen.va) > 0.004 || grab?.kind === "pen";
+    const cursor = held ? (pen.carried ? "write" : "grabbing") : null;
+    if (cursor && root.dataset.deskCursor !== cursor) root.dataset.deskCursor = cursor;
+    let liftTo = 0;
+    const gliding = !!pen.glide;
+    if (pen.glide) {
+      const g = pen.glide;
+      g.t = Math.min(1, g.t + dt / g.dur);
+      const e = g.t < 0.5 ? 4 * g.t * g.t * g.t : 1 - Math.pow(-2 * g.t + 2, 3) / 2;
+      pen.x = mix(g.from.x, g.to.x, e);
+      pen.y = mix(g.from.y, g.to.y, e);
+      pen.a = mix(g.from.a, g.to.a, e);
+      pen.lift = mix(g.lift, 0.7, smooth(0, 0.3, g.t)) * (1 - smooth(0.62, 1, g.t));
+      liftTo = pen.lift;
+      if (g.t >= 1) {
+        pen.glide = null;
+        pen.lift = liftTo = 0;
+        sound.play("pen");
+      }
+    } else if (held && pen.carried) {
+      pen.vx = pen.vy = pen.va = 0;
+      pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
+      const half = (PEN_LEN / 2) * L.u;
+      const follow = 1 - Math.exp(-dt * 26);
+      pen.x += (held.px - Math.cos(pen.a) * half - pen.x) * follow;
+      pen.y += (held.py - Math.sin(pen.a) * half - pen.y) * follow;
+      // On the notes page the point comes down and writes; elsewhere it stays above the paper.
+      const pad = sketchPad();
+      const p = penPoint();
+      const rect = pad?.getBoundingClientRect();
+      const onPad = !!rect && p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
+      const ready = Math.hypot(p.x - held.px, p.y - held.py) < 5 * L.u && Math.abs(wrap(PEN_WRITE - pen.a)) < 0.12;
+      if (pad && onPad && (pen.pad === pad || ready)) {
+        nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now });
+        pen.pad = pad;
+      } else {
+        penUp();
+      }
+      liftTo = pen.pad ? 0.4 : 1;
+    } else {
+      const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
+      const steps = 2;
+      for (let i = 0; i < steps; i++) {
+        const h = dt / steps;
+        if (held) {
+          const rx = Math.cos(pen.a) * held.s * L.u;
+          const ry = Math.sin(pen.a) * held.s * L.u;
+          const vgx = pen.vx - pen.va * ry;
+          const vgy = pen.vy + pen.va * rx;
+          const fx = 260 * (held.px - (pen.x + rx)) - 26 * vgx;
+          const fy = 260 * (held.py - (pen.y + ry)) - 26 * vgy;
+          pen.vx += fx * h;
+          pen.vy += fy * h;
+          pen.va += ((rx * fy - ry * fx) / inertia) * h;
+        }
+        // Oak holds a sliding pen back: steady friction, and a little more with speed.
+        const v = Math.hypot(pen.vx, pen.vy);
+        if (v > 0) {
+          const slow = Math.max(0, v - (60 * L.u + v * 2.6) * h) / v;
+          pen.vx *= slow;
+          pen.vy *= slow;
+        }
+        const w = Math.abs(pen.va);
+        if (w > 0) pen.va *= Math.max(0, w - (0.9 + w * 2.2) * h) / w;
+        pen.x += pen.vx * h;
+        pen.y += pen.vy * h;
+        pen.a += pen.va * h;
+        penWalls(pen, !!held);
+      }
+    }
+    if (!pen.glide) {
+      pen.lift += (liftTo - pen.lift) * (1 - Math.exp(-dt * 11));
+      if (Math.abs(liftTo - pen.lift) < 0.01) pen.lift = liftTo;
+    }
+    const raised = pen.lift > 0 || pen.carried;
+    if (raised !== (penSprite.canvas.dataset.lifted === "1")) {
+      if (raised) penSprite.canvas.dataset.lifted = "1";
+      else delete penSprite.canvas.dataset.lifted;
+    }
+    const penMoving = Math.hypot(pen.vx, pen.vy) > 0.5 || Math.abs(pen.va) > 0.004 || !!held || gliding || pen.lift !== liftTo;
     if (penMoving) {
       moving = true;
       onlySteam = false;
@@ -1200,7 +1393,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     } else {
       pen.vx = pen.vy = pen.va = 0;
     }
-    if (!(Math.abs(pen.a - pen.drawn) < 0.004)) paintPen();
+    const liftOff = Math.abs(pen.lift - pen.drawnLift);
+    if (!(Math.abs(pen.a - pen.drawn) < 0.004) || liftOff > 0.015 || (liftOff > 0 && pen.lift === liftTo)) paintPen();
 
     // Petals: almost weightless, so the air decides and the wood soon stops them.
     for (const p of petals) {
@@ -1301,8 +1495,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         pen.placed = true;
       }
       pen.vx = pen.vy = pen.va = 0;
-      penWalls();
-      penWalls();
+      if (pen.glide) Object.assign(pen, pen.glide.to, { glide: null, lift: 0 });
+      // A pen in the hand is where the hand has it; one on the table stays on the table.
+      if (grab?.kind !== "pen") Object.assign(pen, penRest());
       place(penSprite, pen.x, pen.y);
       placeHint();
       paintPen();
@@ -1337,6 +1532,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       clearTimeout(steamTimer);
       clearTimeout(cup.noteTimer);
       clearTimeout(pen.hintTimer);
+      root.removeEventListener("folio:breeze", onBreeze);
       root.removeEventListener("pointerdown", onDown, true);
       root.removeEventListener("pointermove", onMove, true);
       root.removeEventListener("pointerup", onUp, true);

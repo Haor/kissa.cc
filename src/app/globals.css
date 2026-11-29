@@ -578,7 +578,7 @@ html.js .face[data-face="cover"] {
   right: calc(var(--u) * 22);
   width: calc(var(--u) * 98);
   height: calc(var(--u) * 114);
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .index {
@@ -1156,11 +1156,23 @@ html.js .face[data-face="cover"] {
   -webkit-user-select: none;
 }
 
+/* The pen in the hand, over the book: its point is the pointer. */
+.folio[data-desk-cursor="write"] {
+  cursor: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .desk-obj {
   position: absolute;
   left: 0;
   top: 0;
   will-change: transform;
+}
+
+/* Carried, the pen passes over everything else that lies on the table. */
+.desk-obj--pen[data-lifted] {
+  z-index: 2;
 }
 
 /* The line of small type that comes and goes beside the cup, and beside the pen. */

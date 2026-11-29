@@ -2,18 +2,12 @@
  * Optional sound: a handful of very quiet, synthesized noises (no audio
  * files). Off until the reader turns it on from page 01; the AudioContext is
  * created by that click, so nothing is allocated for readers who never do.
+ *
+ * Everything here is paper, wood, cloth and a little liquid: filtered noise
+ * and low, short tones. Nothing rings and nothing sweeps upward.
  */
 
-export type SoundName =
-  | "page"
-  | "cup"
-  | "pen"
-  | "stamp"
-  | "key"
-  | "slip"
-  | "scribble"
-  | "shutter"
-  | "pop";
+export type SoundName = "page" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
 
 type Listener = (on: boolean) => void;
 
@@ -29,10 +23,10 @@ function ensure(): AudioContext | null {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   ctx = new Ctor();
-  // Everything passes one soft low-pass: nothing in here should ever sound sharp.
+  // Everything passes one warm low-pass: nothing in here should ever sound sharp.
   const soften = ctx.createBiquadFilter();
   soften.type = "lowpass";
-  soften.frequency.value = 8200;
+  soften.frequency.value = 4200;
   const master = ctx.createGain();
   master.gain.value = 0.8;
   soften.connect(master).connect(ctx.destination);
@@ -92,59 +86,111 @@ function tone(ac: AudioContext, t: Tone): void {
   osc.stop(t0 + t.dur + 0.05);
 }
 
-/** Minimum time between two plays of the same sound, ms. */
-const GAP: Partial<Record<SoundName, number>> = { scribble: 70, key: 24, pop: 40, page: 60 };
+/** Minimum time between two plays of the same sound, ms: no voice can stutter. */
+const GAP: Record<SoundName, number> = {
+  pen: 240,
+  cup: 180,
+  petal: 180,
+  shutter: 140,
+  stamp: 70,
+  slip: 260,
+  page: 80,
+  key: 30,
+  pop: 50,
+};
 
 const VOICES: Record<SoundName, (ac: AudioContext, vary: number) => void> = {
-  // A thin sheet turning: a soft band of noise that rises as the leaf comes over.
+  // A leaf of cotton paper turning: the low rub of the lift, the air it moves, and its soft landing.
   page(ac, v) {
-    noise(ac, { dur: 0.3, gain: 0.05, type: "bandpass", from: 800 * v, to: 2500 * v, q: 0.7, attack: 0.05 });
-    noise(ac, { at: 0.16, dur: 0.14, gain: 0.02, type: "highpass", from: 3200, q: 0.5, attack: 0.03 });
+    noise(ac, { dur: 0.22, gain: 0.036, type: "bandpass", from: 500 * v, to: 760 * v, q: 0.55, attack: 0.05 });
+    noise(ac, { at: 0.08, dur: 0.17, gain: 0.024, type: "lowpass", from: 1300, to: 620, q: 0.5, attack: 0.04 });
+    noise(ac, { at: 0.21, dur: 0.08, gain: 0.022, type: "lowpass", from: 360, q: 0.5, attack: 0.012 });
   },
-  // Glazed stoneware touched with a fingernail, and the coffee answering.
+  // The coffee answering a touch: a drop, a smaller one after it, and the dull warmth of the stoneware.
   cup(ac, v) {
-    tone(ac, { dur: 0.55, gain: 0.024, freq: 2140 * v });
-    tone(ac, { dur: 0.34, gain: 0.011, freq: 3475 * v });
-    tone(ac, { dur: 0.2, gain: 0.005, freq: 5290 * v });
-    tone(ac, { at: 0.03, dur: 0.5, gain: 0.008, freq: 312, to: 296, attack: 0.06 });
+    tone(ac, { dur: 0.055, gain: 0.02, freq: 310 * v, to: 540 * v, attack: 0.008 });
+    tone(ac, { at: 0.065, dur: 0.045, gain: 0.009, freq: 420 * v, to: 590 * v, attack: 0.008 });
+    tone(ac, { dur: 0.065, gain: 0.016, freq: 230, to: 175, attack: 0.006 });
   },
-  // Thin brass on oak.
+  // Thin brass set down on oak: the knock of the wood, a short muted click, a brush of the barrel.
   pen(ac, v) {
-    noise(ac, { dur: 0.022, gain: 0.04, type: "highpass", from: 3000 });
-    tone(ac, { dur: 0.1, gain: 0.016, freq: 2890 * v });
-    tone(ac, { dur: 0.07, gain: 0.007, freq: 4410 * v });
-    tone(ac, { dur: 0.06, gain: 0.026, freq: 185, to: 120 });
+    tone(ac, { dur: 0.045, gain: 0.022, freq: 185 * v, to: 115 });
+    tone(ac, { dur: 0.022, gain: 0.009, freq: 780 * v, attack: 0.002 });
+    noise(ac, { dur: 0.012, gain: 0.012, type: "bandpass", from: 1300, q: 0.7, attack: 0.003 });
+  },
+  // Dry vellum and a pressed petal, stirred.
+  petal(ac, v) {
+    noise(ac, { dur: 0.14, gain: 0.015, type: "bandpass", from: 1080 * v, to: 720 * v, q: 0.6, attack: 0.025 });
   },
   // A rubber stamp coming down on paper.
   stamp(ac, v) {
-    tone(ac, { dur: 0.08, gain: 0.06, freq: 150 * v, to: 68 });
-    noise(ac, { dur: 0.035, gain: 0.035, type: "lowpass", from: 900 });
+    tone(ac, { dur: 0.08, gain: 0.05, freq: 150 * v, to: 68 });
+    noise(ac, { dur: 0.035, gain: 0.03, type: "lowpass", from: 900 });
   },
   // One key of a typewriter, far away.
   key(ac, v) {
-    noise(ac, { dur: 0.02, gain: 0.04, type: "bandpass", from: 2400 * v, q: 1.2, attack: 0.002 });
-    tone(ac, { dur: 0.028, gain: 0.01, freq: 1250 * v, wave: "triangle", attack: 0.002 });
+    noise(ac, { dur: 0.02, gain: 0.034, type: "bandpass", from: 1900 * v, q: 1.1, attack: 0.002 });
+    tone(ac, { dur: 0.026, gain: 0.008, freq: 980 * v, wave: "triangle", attack: 0.002 });
   },
-  // Paper drawn out from between two sheets.
+  // Paper drawn out from between two sheets: dry, level, unhurried.
   slip(ac, v) {
-    noise(ac, { dur: 0.36, gain: 0.045, type: "bandpass", from: 650 * v, to: 1900, q: 0.8, attack: 0.09 });
-  },
-  // A fine nib on cotton paper.
-  scribble(ac, v) {
-    noise(ac, { dur: 0.07, gain: 0.014, type: "bandpass", from: 3100 * v, q: 0.9, attack: 0.012 });
+    noise(ac, { dur: 0.22, gain: 0.03, type: "bandpass", from: 900 * v, to: 740 * v, q: 0.55, attack: 0.05 });
   },
   // A leaf shutter: open, close.
   shutter(ac, v) {
     for (const at of [0, 0.058]) {
-      noise(ac, { at, dur: 0.014, gain: 0.04, type: "bandpass", from: 1800 * v, q: 1.4, attack: 0.002 });
-      tone(ac, { at, dur: 0.02, gain: 0.008, freq: 640, wave: "triangle", attack: 0.002 });
+      noise(ac, { at, dur: 0.014, gain: 0.036, type: "bandpass", from: 1500 * v, q: 1.2, attack: 0.002 });
+      tone(ac, { at, dur: 0.02, gain: 0.008, freq: 520, wave: "triangle", attack: 0.002 });
     }
   },
   // A blot of ink landing.
   pop(ac, v) {
-    tone(ac, { dur: 0.07, gain: 0.016, freq: 520 * v, to: 250, wave: "triangle" });
+    tone(ac, { dur: 0.07, gain: 0.014, freq: 440 * v, to: 230, wave: "triangle" });
   },
 };
+
+/*
+ * A nib on cotton paper is one unbroken sound that follows the hand, not a
+ * row of clicks: pink noise on a loop, through a band that opens a little as
+ * the hand quickens, at a level set by its speed.
+ */
+const STROKE_GAIN = 0.018;
+const STROKE_LOW = 1450;
+const STROKE_HIGH = 2250;
+/** A stroke that reports nothing for this long has stopped, ms. */
+const STROKE_IDLE = 55;
+
+let nib: { src: AudioBufferSourceNode; band: BiquadFilterNode; body: GainNode } | null = null;
+let nibIdle = 0;
+let nibClose = 0;
+
+function closeNib(): void {
+  clearTimeout(nibIdle);
+  clearTimeout(nibClose);
+  nibIdle = 0;
+  nibClose = 0;
+  if (!nib) return;
+  try {
+    nib.src.stop();
+  } catch {
+    /* never started */
+  }
+  nib.src.disconnect();
+  nib.body.disconnect();
+  nib = null;
+}
+
+function quietNib(): void {
+  clearTimeout(nibIdle);
+  nibIdle = 0;
+  if (!nib || !ctx) return;
+  const t = ctx.currentTime;
+  nib.body.gain.cancelScheduledValues(t);
+  nib.body.gain.setTargetAtTime(0, t, 0.028);
+  // The loop is put away once the hand has been off the paper for a while.
+  clearTimeout(nibClose);
+  nibClose = window.setTimeout(closeNib, 1500);
+}
 
 export const sound = {
   get on(): boolean {
@@ -156,6 +202,8 @@ export const sound = {
       const ac = ensure();
       if (!ac) return;
       ready = ac.resume();
+    } else {
+      closeNib();
     }
     enabled = on;
     for (const fn of listeners) fn(enabled);
@@ -172,8 +220,38 @@ export const sound = {
   play(name: SoundName): void {
     if (!enabled || !ctx || ctx.state !== "running") return;
     const now = performance.now();
-    if (now - (lastPlayed.get(name) ?? -1e9) < (GAP[name] ?? 0)) return;
+    if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
     lastPlayed.set(name, now);
     VOICES[name](ctx, 0.94 + Math.random() * 0.12);
+  },
+  /** The nib is moving on the paper. speed: logical page units per millisecond. */
+  stroke(speed: number): void {
+    if (!enabled || !ctx || !out || !noiseBuffer || ctx.state !== "running") return;
+    const t = ctx.currentTime;
+    if (!nib) {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      src.loop = true;
+      const band = ctx.createBiquadFilter();
+      band.type = "bandpass";
+      band.Q.value = 0.65;
+      band.frequency.value = STROKE_LOW;
+      const body = ctx.createGain();
+      body.gain.value = 0;
+      src.connect(band).connect(body).connect(out);
+      src.start(t, Math.random() * 1.5);
+      nib = { src, band, body };
+    }
+    clearTimeout(nibClose);
+    nibClose = 0;
+    const k = Math.min(1, Math.max(0, speed / 1.1));
+    nib.body.gain.setTargetAtTime(STROKE_GAIN * Math.pow(k, 0.6), t, 0.03);
+    nib.band.frequency.setTargetAtTime(STROKE_LOW + (STROKE_HIGH - STROKE_LOW) * k, t, 0.03);
+    clearTimeout(nibIdle);
+    nibIdle = window.setTimeout(quietNib, STROKE_IDLE);
+  },
+  /** The nib has left the paper. */
+  strokeEnd(): void {
+    quietNib();
   },
 };

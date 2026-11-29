@@ -6,9 +6,10 @@
  * leaf itself, printed with the face textures painted from the DOM. The flat
  * part of the leaf stays native DOM.
  *
- * Always, and last, it lays the afternoon light over the whole view: room
- * shade and the shadows of leaves outside the window (drawn small, enlarged),
- * plus the gold of the light gathered by the cup that stands on the table.
+ * Always, it lays the afternoon light over the whole view: room shade and
+ * the shadows of leaves outside the window (drawn small, enlarged), plus the
+ * gold of the light gathered by the cup that stands on the table. The lifted
+ * leaf is drawn over that light and takes its own share of the shade.
  */
 
 import type { Fold } from "./curl";
@@ -17,6 +18,7 @@ import { createProgram, fiberTexture, fullscreenTriangle, setCommon, type Frame,
 import {
   BLUR_FS,
   COMPOSITE_FS,
+  CURL_STRIPS,
   FULLSCREEN_VS,
   LEAF_FS,
   LEAF_VS,
@@ -26,9 +28,12 @@ import {
   SHADOW_VS,
 } from "./shaders";
 
-// Fine enough that the crest of a curl is a smooth silhouette, not a row of facets.
-const COLS = 96;
-const ROWS = 128;
+// The leaf is meshed in the frame of its fold (see CURL_VS_BODY): one line of
+// vertices for the skirt, CURL_STRIPS + 1 across the cylinder, one for the far
+// end of the part turned over; and along the fold, enough spans that the
+// print stays true where the paper rises towards the eye.
+const LINES = CURL_STRIPS + 3;
+const SPANS = 16;
 const SHADOW_DIV = 4;
 const SHADE_DIV = 4;
 
@@ -88,8 +93,8 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   });
   if (!gl) throw new Error("folio: WebGL2 unavailable");
 
-  const leaf = createProgram(gl, LEAF_VS, LEAF_FS, { aUV: 0 });
-  const shadow = createProgram(gl, SHADOW_VS, SHADOW_FS, { aUV: 0 });
+  const leaf = createProgram(gl, LEAF_VS, LEAF_FS, { aGrid: 0 });
+  const shadow = createProgram(gl, SHADOW_VS, SHADOW_FS, { aGrid: 0 });
   const blur = createProgram(gl, FULLSCREEN_VS, BLUR_FS, { aPos: 0 });
   const composite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, { aPos: 0 });
   const shade = createProgram(gl, FULLSCREEN_VS, SHADE_FS, { aPos: 0 });
@@ -98,24 +103,26 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   const fiberTex = fiberTexture(gl, fiber, FIBER_SIZE);
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
 
-  // Leaf grid, attribute 0 = (u, v) in [0, 1]².
+  // Leaf grid, attribute 0 = (line across the fold, 0 .. 1 along it).
   const mesh = gl.createVertexArray();
   const vbo = gl.createBuffer();
   const ibo = gl.createBuffer();
   if (!mesh || !vbo || !ibo) throw new Error("folio: cannot create mesh");
-  const verts = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
-  for (let j = 0, k = 0; j <= ROWS; j++) {
-    for (let i = 0; i <= COLS; i++) {
-      verts[k++] = i / COLS;
-      verts[k++] = j / ROWS;
+  const verts = new Float32Array(LINES * (SPANS + 1) * 2);
+  for (let j = 0, k = 0; j <= SPANS; j++) {
+    for (let i = 0; i < LINES; i++) {
+      verts[k++] = i;
+      verts[k++] = j / SPANS;
     }
   }
-  const idx = new Uint16Array(COLS * ROWS * 6);
-  for (let j = 0, k = 0; j < ROWS; j++) {
-    for (let i = 0; i < COLS; i++) {
-      const a = j * (COLS + 1) + i;
+  // Across the fold then along it turns the same way as across the page then
+  // down it, so the winding (and with it the face that shows) is that of the page.
+  const idx = new Uint16Array((LINES - 1) * SPANS * 6);
+  for (let j = 0, k = 0; j < SPANS; j++) {
+    for (let i = 0; i < LINES - 1; i++) {
+      const a = j * LINES + i;
       const b = a + 1;
-      const c = a + COLS + 1;
+      const c = a + LINES;
       const d = c + 1;
       idx.set([a, c, b, b, c, d], k);
       k += 6;
@@ -157,6 +164,23 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   function curlUniforms(p: Program, s: OverScene) {
     gl!.uniform4f(p.u("uGeo"), s.spine, s.top, s.Wl, s.Hl);
     gl!.uniform4f(p.u("uFold"), s.fold.fx, s.fold.fy, s.fold.nx, s.fold.ny);
+    // How far the four corners of the page reach along the fold and past it.
+    const { fx, fy, nx, ny, r } = s.fold;
+    let from = Infinity;
+    let to = -Infinity;
+    let far = 0;
+    for (const [x, y] of [
+      [0, 0],
+      [s.Wl, 0],
+      [0, s.Hl],
+      [s.Wl, s.Hl],
+    ]) {
+      const along = (x - fx) * -ny + (y - fy) * nx;
+      from = Math.min(from, along);
+      to = Math.max(to, along);
+      far = Math.max(far, (x - fx) * nx + (y - fy) * ny);
+    }
+    gl!.uniform4f(p.u("uSpan"), from - 2, to + 2, Math.max(far + 2, Math.PI * r + 1), s.skirt);
     gl!.uniform1f(p.u("uR"), s.fold.r);
     gl!.uniform1f(p.u("uDir"), s.dir);
     gl!.uniform1f(p.u("uFocal"), 2600);
@@ -292,8 +316,31 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.uniform1i(composite.u("uSrc"), 0);
         gl.uniform1f(composite.u("uStrength"), s.shadow);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
 
-        // 5. The lifted part of the leaf.
+      // 5. The light, over the table, the pages and the shadow of the leaf.
+      gl.useProgram(lightProg.program);
+      setCommon(gl, lightProg, frame, 0);
+      gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
+      gl.uniform1i(lightProg.u("uShade"), 0);
+      gl.uniform4f(lightProg.u("uGeo"), light.spine, light.top, light.Wl, light.Hl);
+      gl.uniform2f(lightProg.u("uEase"), light.ease[0], light.ease[1]);
+      if (light.curl) {
+        const f = light.curl.fold;
+        gl.uniform4f(lightProg.u("uFold"), f.fx, f.fy, f.nx, f.ny);
+        gl.uniform3f(lightProg.u("uCurl"), 1, light.curl.side, light.curl.spare);
+      } else {
+        gl.uniform3f(lightProg.u("uCurl"), 0, 1, 0);
+      }
+      gl.uniform4f(lightProg.u("uCup"), light.cup.x, light.cup.y, light.cup.amount, light.cup.radius);
+      gl.bindVertexArray(tri);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      if (s) {
+        // 6. The lifted part of the leaf, over all of it. It shades itself
+        // (LEAF_FS), so where it covers a pixel it replaces the light below;
+        // along its cut edges and its seam, where it covers part of one, the
+        // lit page below shows through for the rest.
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.useProgram(leaf.program);
@@ -324,43 +371,23 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.uniform1i(leaf.u("uCast"), 4);
         gl.uniform1f(leaf.u("uCastGain"), s.shadow);
         gl.bindVertexArray(mesh);
-        // Two passes, far side first. The winding makes the front of every
-        // triangle face A, whichever stack the leaf lifts from, so the
-        // fragment shader reads the face straight from gl_FrontFacing.
+        // Two passes, the lower side first. The winding makes the front of
+        // every triangle face A, whichever stack the leaf lifts from, so the
+        // fragment shader reads the face straight from gl_FrontFacing. Face A
+        // is the paper that rises from the fold to the crest; face B, the
+        // part turned over, lies above it and is drawn over it.
         gl.enable(gl.CULL_FACE);
         gl.frontFace(s.dir > 0 ? gl.CCW : gl.CW);
-        gl.cullFace(gl.FRONT);
-        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
         gl.cullFace(gl.BACK);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.cullFace(gl.FRONT);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
         gl.disable(gl.CULL_FACE);
         gl.frontFace(gl.CCW);
         gl.activeTexture(gl.TEXTURE0);
+        gl.disable(gl.DEPTH_TEST);
       }
-
-      // 6. The light, over all of it except the lifted leaf, which has shaded
-      // itself: the leaf wrote depth, and this pass lies behind it.
-      gl.depthMask(false);
-      gl.useProgram(lightProg.program);
-      gl.uniform1f(lightProg.u("uZ"), 0.5);
-      setCommon(gl, lightProg, frame, 0);
-      gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
-      gl.uniform1i(lightProg.u("uShade"), 0);
-      gl.uniform4f(lightProg.u("uGeo"), light.spine, light.top, light.Wl, light.Hl);
-      gl.uniform2f(lightProg.u("uEase"), light.ease[0], light.ease[1]);
-      if (light.curl) {
-        const f = light.curl.fold;
-        gl.uniform4f(lightProg.u("uFold"), f.fx, f.fy, f.nx, f.ny);
-        gl.uniform3f(lightProg.u("uCurl"), 1, light.curl.side, light.curl.spare);
-      } else {
-        gl.uniform3f(lightProg.u("uCurl"), 0, 1, 0);
-      }
-      gl.uniform4f(lightProg.u("uCup"), light.cup.x, light.cup.y, light.cup.amount, light.cup.radius);
-      gl.bindVertexArray(tri);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
-      gl.depthMask(true);
-      gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
     },
 

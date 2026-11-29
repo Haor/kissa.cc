@@ -1439,7 +1439,12 @@ export function mountFolio(root: HTMLElement): () => void {
   /* ------------------------------------------------------------- start */
 
   if (deskHost) {
-    desk = mountDesk(deskHost, { goToFace: (face) => goToFace(face as FaceId), requestFrame, reduced: () => reduced });
+    desk = mountDesk(deskHost, {
+      goToFace: (face) => goToFace(face as FaceId),
+      live: (face) => domCache[face as FaceId]?.live ?? false,
+      requestFrame,
+      reduced: () => reduced,
+    });
   }
   applyLayout();
   announce();

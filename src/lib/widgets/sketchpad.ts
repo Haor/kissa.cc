@@ -3,8 +3,12 @@
  * broad when the hand is slow, fine when it is quick. Strokes are kept for
  * the visit (leave the page and they are still there on return), and "Undo"
  * and "Clear" under the page take them back.
+ *
+ * The page is drawn on with the pointer, or with the brass pen from the
+ * table: carried over the page, its point writes here too (folio:nib).
  */
 
+import type { Nib } from "../folio/bus";
 import { sound } from "../sound";
 import { clamp, ink, lerp, type Draw, type Maker, type Point } from "./runtime";
 
@@ -104,20 +108,18 @@ export const sketchpad: Maker = (host) => {
     }
   }
 
-  function add(p: Point, e: PointerEvent, first: boolean): void {
+  /** One more point of the stroke being drawn. now: ms; pressure: of a stylus that reports it, or 0. */
+  function add(p: Point, now: number, pressure: number): void {
     if (!current || !size) return;
-    const now = e.timeStamp;
     const prev = current[current.length - 1];
     if (prev) {
       const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
       if (dist < 0.6) return;
       // A real pen reports its pressure; otherwise the speed of the hand stands in for it.
       const speed = dist / Math.max(1, now - lastAt);
-      const want =
-        e.pointerType === "pen" && e.pressure > 0
-          ? lerp(FINE, BROAD * 1.15, e.pressure)
-          : lerp(BROAD, FINE, clamp(speed / 1.1, 0, 1));
+      const want = pressure > 0 ? lerp(FINE, BROAD * 1.15, pressure) : lerp(BROAD, FINE, clamp(speed / 1.1, 0, 1));
       width = lerp(width, want, 0.32);
+      sound.stroke(speed);
     } else {
       width = BROAD * 0.86;
     }
@@ -125,8 +127,44 @@ export const sketchpad: Maker = (host) => {
     current.push({ x: p.x, y: p.y, w: width });
     const ctx = penOn(size);
     span(ctx, current, current.length - 1);
-    if (!first) sound.play("scribble");
   }
+
+  function begin(p: Point, now: number, pressure: number): void {
+    current = [];
+    strokes.push(current);
+    add(p, now, pressure);
+    host.wake();
+  }
+
+  function end(): void {
+    if (!current) return;
+    if (size) finish(penOn(size), current);
+    current = null;
+    sound.strokeEnd();
+    host.wake();
+  }
+
+  const pressureOf = (e: PointerEvent) => (e.pointerType === "pen" ? e.pressure : 0);
+
+  /** The brass pen from the table, writing here with its point. */
+  function onNib(e: Event): void {
+    const n = (e as CustomEvent<Nib>).detail;
+    if (!size || !n) return;
+    if (n.kind === "up") {
+      end();
+      return;
+    }
+    const rect = host.canvas.getBoundingClientRect();
+    const k = size.w / Math.max(1, rect.width);
+    const p = { x: (n.x - rect.left) * k, y: (n.y - rect.top) * k };
+    if (n.kind === "down" || !current) {
+      begin(p, n.t, 0);
+    } else {
+      add(p, n.t, 0);
+      host.wake();
+    }
+  }
+  host.canvas.addEventListener("folio:nib", onNib);
 
   return {
     resize(d) {
@@ -150,29 +188,24 @@ export const sketchpad: Maker = (host) => {
     },
     pointer(kind, p, e) {
       if (kind === "down") {
-        current = [];
-        strokes.push(current);
-        add(p, e, true);
-        host.wake();
+        begin(p, e.timeStamp, pressureOf(e));
       } else if (kind === "move" && current) {
         if (e.pointerType === "mouse" && !(e.buttons & 1)) {
           // The button came up somewhere this page did not see.
-          current = null;
+          end();
           return;
         }
         const batch = e.getCoalescedEvents?.() ?? [];
         if (batch.length > 1 && size) {
           const rect = host.canvas.getBoundingClientRect();
           const k = size.w / Math.max(1, rect.width);
-          for (const c of batch) add({ x: (c.clientX - rect.left) * k, y: (c.clientY - rect.top) * k }, c, false);
+          for (const c of batch) add({ x: (c.clientX - rect.left) * k, y: (c.clientY - rect.top) * k }, c.timeStamp, pressureOf(c));
         } else {
-          add(p, e, false);
+          add(p, e.timeStamp, pressureOf(e));
         }
         host.wake();
-      } else if (kind === "up" && current) {
-        if (size) finish(penOn(size), current);
-        current = null;
-        host.wake();
+      } else if (kind === "up") {
+        end();
       }
     },
     act(name) {
@@ -181,8 +214,13 @@ export const sketchpad: Maker = (host) => {
       else if (name === "clear") strokes.length = 0;
       else return;
       current = null;
+      sound.strokeEnd();
       replay(size);
       host.wake();
+    },
+    dispose() {
+      host.canvas.removeEventListener("folio:nib", onNib);
+      sound.strokeEnd();
     },
   };
 };

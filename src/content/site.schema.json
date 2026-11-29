@@ -202,6 +202,7 @@
         "location",
         "email",
         "petal",
+        "petalNotes",
         "petalLabel",
         "indexLabel",
         "index",
@@ -245,6 +246,14 @@
             }
           ],
           "description": "Small caption on the vellum over the pressed blossom."
+        },
+        "petalNotes": {
+          "type": "array",
+          "description": "Captions that take its place in turn, one for each time the blossom is touched, before the first comes round again. Keep each as short as the first.",
+          "items": {
+            "$ref": "#/definitions/text"
+          },
+          "minItems": 1
         },
         "petalLabel": {
           "allOf": [

@@ -37,6 +37,7 @@
     "folio", "bio", "location",
     "email": { "value", "href" },                     // 跟在所在地后面的邮箱链接
     "petal", "petalLabel",                            // 压花标本上的小字、无障碍说明
+    "petalNotes": [],                                 // 点一下标本，小字依次换成这几句，再回到 petal；长度别超过 petal
     "indexLabel",
     "index": [{ "page", "title", "face" }],           // 目录，face 是 p2 … p10；两列，每列 5 行
     "sound": { "off", "on" },                         // 页脚声音开关的两种文字，访问时总是 off

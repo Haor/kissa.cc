@@ -38,6 +38,11 @@ export type Widget = {
   pointer?(kind: "enter" | "move" | "leave" | "down" | "up", p: Point, e: PointerEvent): void;
   /** A [data-act] control on the same face was pressed. */
   act?(name: string): void;
+  /**
+   * The face is leaving the table (its print is about to be taken): bring a
+   * passing motion to its end. Return true if that changed what is drawn.
+   */
+  rest?(): boolean;
   dispose?(): void;
 };
 
@@ -182,6 +187,8 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       clearTimeout(timer);
       raf = 0;
       timer = 0;
+      // The page is printed as it will be found on return, not caught in mid-motion.
+      if (widget.rest?.() && (sized || measure())) paint(0);
     }
   }
 

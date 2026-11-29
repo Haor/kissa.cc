@@ -187,11 +187,10 @@ float edgeShade(float edgeLogical) {
 
 export const FULLSCREEN_VS = HEADER + /* glsl */ `
 in vec2 aPos;
-uniform float uZ;   // clip-space depth, 0 unless a pass is masked by the leaf
 out vec2 vUV;
 void main() {
   vUV = aPos * 0.5 + 0.5;
-  gl_Position = vec4(aPos, uZ, 1.0);
+  gl_Position = vec4(aPos, 0.0, 1.0);
 }
 `;
 
@@ -429,18 +428,48 @@ void main() {
 
 /* ------------------------------------------------------------------- over */
 
+/**
+ * Strips of the cylinder between the fold and the far side of the curl. The
+ * number is even, so one line of vertices lies on the crest (see below).
+ */
+export const CURL_STRIPS = 64;
+
+/*
+ * The lifted leaf is meshed in the frame of its fold, not of the page: lines
+ * of vertices run along the fold, and strips of triangles lie between them.
+ * A line along the fold is straight on the cylinder, so the outline of the
+ * curl, which is one of those lines, is straight on the screen at any angle
+ * of the fold and any radius. (A grid laid along the page is cut askew by
+ * the crest, and its triangles show there as a row of teeth.)
+ *
+ * aGrid.x counts the lines across the fold:
+ *   0                   the skirt, d = -skirt (flat paper over the DOM seam)
+ *   1 .. 1 + STRIPS     the cylinder, d = 0 .. PI * R in equal steps
+ *   2 + STRIPS          the far end of the part that lies turned over, d = dMax
+ * aGrid.y runs 0 .. 1 along the fold, over the reach of the page.
+ * The mesh covers more than the page; the fragment shaders cut it to the sheet.
+ */
 const CURL_VS_BODY = /* glsl */ `
-in vec2 aUV;
+in vec2 aGrid;
 uniform vec4 uGeo;   // spine x, top y (CSS px), page W, H (logical)
 uniform vec4 uFold;  // fold point, normal (logical, canonical)
+uniform vec4 uSpan;  // reach of the page along the fold (from, to), past it (dMax), skirt; logical
 uniform float uR;    // curl radius (logical)
 uniform float uDir;  // +1 leaf lifts from the right stack, -1 from the left
 uniform float uFocal;// eye height above the table, CSS px
 uniform float uShift;// 1 = cast along the light, 0 = straight down (ambient)
+const float STRIPS = ${CURL_STRIPS}.0;
 
-void curl(vec2 p, out vec3 pos, out vec3 n, out float d) {
+// The point of the page (canonical, logical) at a vertex, and its distance past the fold.
+vec2 pagePoint(out float d) {
+  float k = aGrid.x;
+  d = k < 0.5 ? -uSpan.w : (k > STRIPS + 1.5 ? uSpan.z : (k - 1.0) / STRIPS * PI * uR);
   vec2 N = uFold.zw;
-  d = dot(p - uFold.xy, N);
+  return uFold.xy + N * d + vec2(-N.y, N.x) * mix(uSpan.x, uSpan.y, aGrid.y);
+}
+
+void curl(vec2 p, float d, out vec3 pos, out vec3 n) {
+  vec2 N = uFold.zw;
   if (d <= 0.0) {
     pos = vec3(p, 0.0);
     n = vec3(0.0, 0.0, 1.0);
@@ -463,18 +492,19 @@ vec2 toNdc(vec2 css) {
 `;
 
 export const LEAF_VS = HEADER + COMMON + CURL_VS_BODY + /* glsl */ `
-out vec2 vUV;
+out vec2 vP;
 out float vD;
 out float vZ;
 out vec2 vCss;
 void main() {
   vec3 pos; vec3 n; float d;
-  curl(aUV * uGeo.zw, pos, n, d);
+  vec2 p = pagePoint(d);
+  curl(p, d, pos, n);
   vec2 css = uGeo.xy + pos.xy * uUnit;
   vec2 centre = uView / uDpr * 0.5;
   float k = uFocal / max(uFocal - pos.z * uUnit, 1.0);
   vec2 proj = centre + (css - centre) * k;
-  vUV = aUV;
+  vP = p;
   vD = d;
   vZ = pos.z;
   vCss = proj;
@@ -483,7 +513,7 @@ void main() {
 `;
 
 export const LEAF_FS = HEADER + COMMON + /* glsl */ `
-in vec2 vUV;
+in vec2 vP;     // point of the page, canonical, logical
 in float vD;
 in float vZ;
 in vec2 vCss;
@@ -505,8 +535,17 @@ uniform sampler2D uCast;  // the blurred shadow the leaf casts, as laid on the p
 uniform float uCastGain;
 out vec4 outColor;
 
+// Share of a pixel that lies past an edge, from the distance to it and how fast that distance changes.
+float past(float e) {
+  return clamp(e / max(length(vec2(dFdx(e), dFdy(e))), 1e-4) + 0.5, 0.0, 1.0);
+}
+
 void main() {
   if (vD < -uSkirt) discard;
+  // The mesh is larger than the sheet: its four cut edges are drawn here, each over one pixel.
+  float sheet = min(past(min(vP.x, uGeo.z - vP.x)), past(min(vP.y, uGeo.w - vP.y)));
+  if (sheet <= 0.01) discard;
+  vec2 pageUV = vP / uGeo.zw;
   // The seam with the flat part of the leaf (native DOM) is softened over one pixel.
   float seam = clamp((vD + uSkirt) / max(fwidth(vD), 1e-4), 0.0, 1.0);
   // The normal of the cylinder at this fragment, from its distance past the
@@ -525,8 +564,8 @@ void main() {
   // Which face shows is a property of the triangle, not of a shaded normal:
   // over.ts sets the winding so that the front of a triangle is face A.
   bool up = gl_FrontFacing;
-  vec2 uvA = uDir > 0.0 ? vUV : vec2(1.0 - vUV.x, vUV.y);
-  vec2 uvB = uDir > 0.0 ? vec2(1.0 - vUV.x, vUV.y) : vUV;
+  vec2 uvA = uDir > 0.0 ? pageUV : vec2(1.0 - pageUV.x, pageUV.y);
+  vec2 uvB = uDir > 0.0 ? vec2(1.0 - pageUV.x, pageUV.y) : pageUV;
   vec4 face = up ? uFaceA : uFaceB;
   vec2 uv = up ? uvA : uvB;
   vec3 nv = up ? n : -n;
@@ -538,7 +577,7 @@ void main() {
   vec3 c = paperSheet(face.x, fp, face.y);
   // The outside of the cover card keeps its cloth spine as it turns. It was
   // shaded for the side it rests on: face A on the leaf's own side, face B across.
-  if (face.x < 0.5) c = spineBand(c, vUV.x * uGeo.z, fp.y, uGeo.w, up ? uDir : -uDir);
+  if (face.x < 0.5) c = spineBand(c, pageUV.x * uGeo.z, fp.y, uGeo.w, up ? uDir : -uDir);
   float dist = abs(vCss.x - uGeo.x) / uUnit;
   float sideNow = sign(vCss.x - uGeo.x);
   float own = sideNow > 0.0 ? uStacks.y : uStacks.x;
@@ -564,7 +603,7 @@ void main() {
   float sheen = max(pow(max(dot(nv, hv), 0.0), 28.0) - pow(hv.z, 28.0), 0.0) * 0.05;
   float glow = 0.04 * lifted * (1.0 - abs(nv.z));
   vec3 lin = toLinear(s) * (lam / lam0) + vec3(1.0, 0.95, 0.84) * (sheen + glow);
-  // The leaf takes its own share of the shade; LIGHT_FS leaves it alone.
+  // The leaf takes its own share of the shade: it is drawn over the light of LIGHT_FS.
   float veil = VEIL * texture(uShade, gl_FragCoord.xy / uView).r * (1.0 - (up ? uSpare.x : uSpare.y));
   vec3 rgb = toSrgb(lin) * (1.0 - veil) + UMBER * veil;
   // Just past the fold the paper still lies under the part that has curled
@@ -574,19 +613,22 @@ void main() {
   float under = (up && vD < 0.5 * PI * uR) ? 1.0 - smoothstep(0.1, 1.25, vD / max(uR, 1e-4)) : (vD <= 0.0 ? 1.0 : 0.0);
   float dim = texture(uCast, gl_FragCoord.xy / uView).r * uCastGain * under;
   rgb = rgb * (1.0 - dim) + vec3(0.12157, 0.09804, 0.07059) * dim;
-  outColor = vec4(rgb, 1.0) * seam;
+  outColor = vec4(rgb, 1.0) * (seam * sheet);
 }
 `;
 
 export const SHADOW_VS = HEADER + COMMON + CURL_VS_BODY + /* glsl */ `
+out vec2 vP;
 out float vD;
 out float vZ;
 void main() {
   vec3 pos; vec3 n; float d;
-  curl(aUV * uGeo.zw, pos, n, d);
+  vec2 p = pagePoint(d);
+  curl(p, d, pos, n);
   // Project onto the table along the light direction.
   vec2 ground = pos.xy + vec2(-LIGHT.x, -LIGHT.y) / LIGHT.z * pos.z * uShift;
   vec2 css = uGeo.xy + ground * uUnit;
+  vP = p;
   vD = d;
   vZ = pos.z;
   gl_Position = vec4(toNdc(css), 0.0, 1.0);
@@ -594,12 +636,15 @@ void main() {
 `;
 
 export const SHADOW_FS = HEADER + /* glsl */ `
+in vec2 vP;
 in float vD;
 in float vZ;
+uniform vec4 uGeo;
 uniform float uGain;
 out vec4 outColor;
 void main() {
-  if (vD <= 0.0) discard;
+  if (vD < 0.0) discard;
+  if (vP.x < 0.0 || vP.x > uGeo.z || vP.y < 0.0 || vP.y > uGeo.w) discard;
   float a = smoothstep(0.0, 5.0, vZ) * (1.0 - 0.5 * smoothstep(6.0, 150.0, vZ));
   outColor = vec4(a * uGain);
 }
@@ -692,8 +737,8 @@ void main() {
 `;
 
 /**
- * The light layer, drawn last over everything but the lifted leaf, which
- * shades itself (it is masked out by depth). Premultiplied: the shade is the
+ * The light layer, over everything but the lifted leaf, which shades itself
+ * and is drawn over this layer afterwards. Premultiplied: the shade is the
  * umber veil, and the cup on the table adds the gold of the light it gathers.
  *
  * White paper holds its tone in the shade better than oak does, so each
