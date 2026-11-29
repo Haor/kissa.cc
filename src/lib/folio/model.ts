@@ -8,20 +8,28 @@
  *
  * Mobile: a single-leaf pad. Every face is its own leaf with a blank back,
  * so each step is one page turn: cover → 01 → 02 → 03 → 04 → back.
+ *
+ * The cover card is latte outside and oat inside, so a leaf has a paper per
+ * face, not one for the whole sheet.
  */
 
 export const FACE_IDS = ["cover", "p1", "p2", "p3", "p4", "back"] as const;
 export type FaceId = (typeof FACE_IDS)[number];
 
-/** 0 = outer oat card (#EFEAE0), 1 = inner snow leaf (#FAF8F4). */
-export type Paper = 0 | 1;
+/**
+ * Paper stock of a face.
+ *   0 = latte cotton card (#D9CCB9): front and back cover
+ *   1 = oat cotton sheet (#F4EDE2): pages 01 and 04, inside the cover card
+ *   2 = ivory cotton sheet (#FAF6EE): pages 02 and 03
+ */
+export type Paper = 0 | 1 | 2;
 
 export const PAPER: Record<FaceId, Paper> = {
   cover: 0,
-  p1: 0,
-  p2: 1,
-  p3: 1,
-  p4: 0,
+  p1: 1,
+  p2: 2,
+  p3: 2,
+  p4: 1,
   back: 0,
 };
 
@@ -35,7 +43,14 @@ export const SEED: Record<FaceId, number> = {
   back: 5,
 };
 
-export type Leaf = { front: FaceId; back: FaceId | null; paper: Paper };
+export type Leaf = {
+  front: FaceId;
+  back: FaceId | null;
+  /** Paper of the back when it carries no face (single-leaf layout). */
+  blank: Paper;
+  /** How much the print on the far side shows through once the leaf is lifted. */
+  bleed: number;
+};
 
 export type Book = {
   kind: "spread" | "pad";
@@ -44,19 +59,21 @@ export type Book = {
   maxState: number;
 };
 
+// The cover card is opaque; only the thin inner sheet lets a trace of print through.
 export const SPREAD_BOOK: Book = {
   kind: "spread",
   leaves: [
-    { front: "cover", back: "p1", paper: 0 },
-    { front: "p2", back: "p3", paper: 1 },
-    { front: "p4", back: "back", paper: 0 },
+    { front: "cover", back: "p1", blank: 1, bleed: 0 },
+    { front: "p2", back: "p3", blank: 2, bleed: 0.02 },
+    { front: "p4", back: "back", blank: 1, bleed: 0 },
   ],
   maxState: 3,
 };
 
+// Blank backs are clean, opaque paper: nothing shows through.
 export const PAD_BOOK: Book = {
   kind: "pad",
-  leaves: FACE_IDS.map((f) => ({ front: f, back: null, paper: PAPER[f] })),
+  leaves: FACE_IDS.map((f) => ({ front: f, back: null, blank: PAPER[f] === 0 ? 1 : PAPER[f], bleed: 0 })),
   maxState: FACE_IDS.length - 1,
 };
 

@@ -1,137 +1,198 @@
 {
   "$schema": "./site.schema.json",
-
   "meta": {
     "title": "Kissa · As I dreamed.",
-    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A two-sheet personal folio: profile, works, machinery and elsewhere.",
+    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A two-sheet personal folio on a sunlit coffee table: profile, works, machinery and elsewhere.",
     "site": "KISSA.CC"
   },
-
   "identity": {
     "name": "Kissa",
     "nameJa": "椎名晴樹",
-    "role": "ENGINEER · DAYDREAMER"
+    "role": "engineer · daydreamer"
   },
-
   "cover": {
-    "label": "PERSONAL FOLIO",
-    "specimen": [
-      { "key": "FOLIO", "value": "NO. 03 / 2026" },
-      { "key": "ROLE", "value": "ENGINEER · DAYDREAMER" },
-      { "key": "NOTE", "value": "AS I DREAMED" }
-    ],
-    "vertical": "喫茶　椎名晴樹",
-    "title": "Kissa",
-    "subtitle": "As I dreamed.",
-    "foot": "PHYSICAL ↔ VIRTUAL",
-    "open": "OPEN →"
+    "label": {
+      "site": "KISSA.CC",
+      "number": "NO. 03",
+      "title": "KISSA",
+      "subtitle": "as i dreamed.",
+      "vertical": "喫茶　椎名晴樹",
+      "formula": [
+        {
+          "key": "Role:",
+          "value": "Engineer · Daydreamer"
+        },
+        {
+          "key": "In:",
+          "value": "Shenzhen"
+        },
+        {
+          "key": "Between:",
+          "value": "Physical & Virtual"
+        },
+        {
+          "key": "For:",
+          "value": "Anyone passing by"
+        }
+      ],
+      "foot": "2026 · PERSONAL FOLIO",
+      "mark": "KISSA"
+    },
+    "open": "Open →"
   },
-
   "profile": {
-    "folio": "01 / PROFILE",
-    "mark": "KISSA",
+    "folio": "01 · profile",
     "bio": "Drifting between the physical and the virtual, building quiet tools mostly for myself.",
-    "location": "Based in Shenzhen · GMT+8",
-    "contactLabel": "DIRECT CONTACT",
+    "location": "Shenzhen · GMT+8",
+    "contactLabel": "direct contact",
     "contacts": [
-      { "key": "EMAIL", "value": "i@haor.cc", "href": "mailto:i@haor.cc" },
-      { "key": "DISCORD", "value": "@haor233", "copy": "haor233" },
-      { "key": "TELEGRAM", "value": "@Haor233", "href": "https://t.me/Haor233" },
       {
-        "key": "VRCHAT",
+        "key": "email",
+        "value": "i@haor.cc",
+        "href": "mailto:i@haor.cc"
+      },
+      {
+        "key": "discord",
+        "value": "@haor233",
+        "copy": "haor233"
+      },
+      {
+        "key": "telegram",
+        "value": "@Haor233",
+        "href": "https://t.me/Haor233"
+      },
+      {
+        "key": "vrchat",
         "value": "kissa",
         "href": "https://vrchat.com/home/user/usr_670fcf36-65cb-48b9-86d4-018b837d6fed"
       }
     ],
     "copyLabel": "Copy",
     "copiedLabel": "Copied ✓",
-    "back": "← Cover",
-    "page": "01"
+    "prev": "← Cover",
+    "page": "01",
+    "next": "Next →"
   },
-
   "works": {
-    "folio": "02 / WORKS",
-    "mark": "SELECTED",
-    "intro": "Small tools and side projects, built mostly to scratch an itch.",
+    "folio": "02 · works",
+    "intro": "Small tools built mostly to scratch an itch.",
     "projects": [
       {
         "title": "Echoless",
         "note": "Real-time acoustic echo cancellation tool.",
-        "links": [{ "label": "Source", "href": "https://github.com/Haor/Echoless" }]
+        "links": [
+          {
+            "label": "Source",
+            "href": "https://github.com/Haor/Echoless"
+          }
+        ]
       },
       {
         "title": "Nexus",
         "note": "VRChat friends activity feed.",
         "links": [
-          { "label": "Live", "href": "https://nexus.114514.pro/" },
-          { "label": "Source", "href": "https://github.com/Haor/vrc_nexus" }
+          {
+            "label": "Live",
+            "href": "https://nexus.114514.pro/"
+          },
+          {
+            "label": "Source",
+            "href": "https://github.com/Haor/vrc_nexus"
+          }
         ]
       },
       {
         "title": "AI Proxy",
         "note": "Lightweight reverse proxy for AI APIs.",
         "links": [
-          { "label": "Live", "href": "https://ai-proxy.or-z.org/" },
-          { "label": "Source", "href": "https://github.com/Haor/cf-ai-proxy" }
+          {
+            "label": "Live",
+            "href": "https://ai-proxy.or-z.org/"
+          },
+          {
+            "label": "Source",
+            "href": "https://github.com/Haor/cf-ai-proxy"
+          }
         ]
       },
       {
         "title": "Avatar Publisher",
         "note": "Frontend tooling for publishing VRChat avatars.",
-        "links": [{ "label": "Source", "href": "https://github.com/Haor/avatar-publisher-frontend" }]
+        "links": [
+          {
+            "label": "Source",
+            "href": "https://github.com/Haor/avatar-publisher-frontend"
+          }
+        ]
       }
     ],
-    "moreLabel": "FRIENDS & MORE",
+    "moreLabel": "Friends & Archive",
     "more": [
       {
         "title": "MC Localizer",
         "by": "by triturbo",
-        "strong": true,
-        "action": "Visit",
         "href": "https://mc-localizer.triturbo.dev/"
       },
       {
         "title": "More on GitHub",
         "by": "@Haor",
         "byIsHandle": true,
-        "action": "GitHub",
         "href": "https://github.com/Haor"
       }
     ],
+    "prev": "← Prev",
     "page": "02",
     "next": "Next →"
   },
-
   "machinery": {
-    "folio": "03 / MACHINERY",
-    "mark": "SPECIFICATION",
+    "folio": "03 · machinery",
     "intro": "The hardware bridging the desk and the virtual world.",
     "groups": [
       {
-        "label": "WORKSTATION",
+        "label": "Workstation",
         "rows": [
-          { "key": "CPU", "value": "AMD Ryzen 9 9950X3D" },
-          { "key": "GPU", "value": "NVIDIA RTX 5080" },
-          { "key": "BOARD", "value": "ASUS ROG STRIX X870-A Gaming WiFi" }
+          {
+            "key": "CPU",
+            "value": "AMD Ryzen 9 9950X3D"
+          },
+          {
+            "key": "GPU",
+            "value": "NVIDIA RTX 5080"
+          },
+          {
+            "key": "Board",
+            "value": "ASUS ROG STRIX X870-A Gaming WiFi"
+          }
         ]
       },
       {
-        "label": "VIRTUAL REALITY",
+        "label": "Virtual Reality",
         "rows": [
-          { "key": "HMD", "value": "Meta Quest Pro · Quest 3" },
-          { "key": "INPUT", "value": "Valve Index Knuckles" },
-          { "key": "TRACKING", "value": "HTC Vive Tracker 3.0 × 9" },
-          { "key": "FACE", "value": "Paper Tracker" }
+          {
+            "key": "HMD",
+            "value": "Meta Quest Pro · Quest 3"
+          },
+          {
+            "key": "Input",
+            "value": "Valve Index Knuckles"
+          },
+          {
+            "key": "Tracking",
+            "value": "HTC Vive Tracker 3.0 × 9"
+          },
+          {
+            "key": "Face",
+            "value": "Paper Tracker"
+          }
         ]
       }
     ],
     "prev": "← Prev",
-    "page": "03"
+    "page": "03",
+    "next": "Next →"
   },
-
   "elsewhere": {
-    "folio": "04 / ELSEWHERE",
-    "mark": "DIRECTORY",
+    "folio": "04 · elsewhere",
     "intro": "Other quiet corners on the web.",
     "links": [
       {
@@ -165,14 +226,14 @@
         "href": "https://steamcommunity.com/id/haor233/"
       }
     ],
-    "signoff": ["KISSA.CC · AS I DREAMED.", "TWO SHEETS, FOUR PAGES — THANK YOU FOR VISITING."],
+    "closing": "Until next afternoon — kissa.cc.",
+    "prev": "← Prev",
     "page": "04",
-    "close": "Close ↺"
+    "next": "Close ↺"
   },
-
   "back": {
     "mark": "喫茶",
-    "site": "KISSA.CC",
+    "site": "KISSA.CC · NO. 03",
     "restart": "↺ Open from start"
   }
 }

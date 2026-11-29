@@ -1,235 +1,502 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "kissa.cc folio content",
-  "description": "All copy and links shown on the six faces of the folio (cover, pages 01-04, back cover).",
+  "description": "All copy and links shown on the six faces of the folio (cover, pages 01-04, back cover). The site prints every string as written and does not change its case.",
   "type": "object",
-  "required": ["meta", "identity", "cover", "profile", "works", "machinery", "elsewhere", "back"],
+  "required": [
+    "meta",
+    "identity",
+    "cover",
+    "profile",
+    "works",
+    "machinery",
+    "elsewhere",
+    "back"
+  ],
   "additionalProperties": false,
   "definitions": {
-    "text": { "type": "string", "minLength": 1 },
-    "url": { "type": "string", "pattern": "^(https?://|mailto:)" },
-    "label": {
+    "text": {
       "type": "string",
-      "minLength": 1,
-      "description": "Small uppercase label set in Kissa Mono. Write it in capitals; the site does not transform case."
+      "minLength": 1
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^(https?://|mailto:)"
     },
     "keyValue": {
       "type": "object",
-      "required": ["key", "value"],
+      "required": [
+        "key",
+        "value"
+      ],
       "additionalProperties": false,
       "properties": {
-        "key": { "$ref": "#/definitions/label" },
-        "value": { "$ref": "#/definitions/text" }
+        "key": {
+          "$ref": "#/definitions/text"
+        },
+        "value": {
+          "$ref": "#/definitions/text"
+        }
       }
     }
   },
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "meta": {
       "type": "object",
-      "description": "Document title, description and the site mark used in running heads.",
-      "required": ["title", "description", "site"],
+      "description": "Document title and description.",
+      "required": [
+        "title",
+        "description",
+        "site"
+      ],
       "additionalProperties": false,
       "properties": {
-        "title": { "$ref": "#/definitions/text" },
-        "description": { "$ref": "#/definitions/text" },
-        "site": { "$ref": "#/definitions/label" }
+        "title": {
+          "$ref": "#/definitions/text"
+        },
+        "description": {
+          "$ref": "#/definitions/text"
+        },
+        "site": {
+          "$ref": "#/definitions/text",
+          "description": "Site mark, kept for metadata."
+        }
       }
     },
     "identity": {
       "type": "object",
-      "required": ["name", "nameJa", "role"],
+      "required": [
+        "name",
+        "nameJa",
+        "role"
+      ],
       "additionalProperties": false,
       "properties": {
-        "name": { "$ref": "#/definitions/text", "description": "Set in Kissa Mincho on the cover and page 01." },
-        "nameJa": { "$ref": "#/definitions/text", "description": "Japanese name next to the name on page 01." },
-        "role": { "$ref": "#/definitions/label" }
+        "name": {
+          "$ref": "#/definitions/text",
+          "description": "Set in Kissa Display on page 01."
+        },
+        "nameJa": {
+          "$ref": "#/definitions/text",
+          "description": "Japanese name next to the name on page 01, set in Kissa Mincho."
+        },
+        "role": {
+          "$ref": "#/definitions/text",
+          "description": "Italic line under the name."
+        }
       }
     },
     "cover": {
       "type": "object",
-      "description": "Face 0, outer card.",
-      "required": ["label", "specimen", "vertical", "title", "subtitle", "foot", "open"],
+      "description": "Front cover: a latte card with a paper label.",
+      "required": [
+        "label",
+        "open"
+      ],
       "additionalProperties": false,
       "properties": {
-        "label": { "$ref": "#/definitions/label", "description": "Right side of the top rule." },
-        "specimen": {
-          "type": "array",
-          "description": "Three-line label block in the upper left.",
-          "maxItems": 4,
-          "items": { "$ref": "#/definitions/keyValue" }
+        "label": {
+          "type": "object",
+          "description": "The paper label pasted on the cover.",
+          "required": [
+            "site",
+            "number",
+            "title",
+            "subtitle",
+            "vertical",
+            "formula",
+            "foot",
+            "mark"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "site": {
+              "$ref": "#/definitions/text",
+              "description": "Top row, left."
+            },
+            "number": {
+              "$ref": "#/definitions/text",
+              "description": "Top row, right."
+            },
+            "title": {
+              "$ref": "#/definitions/text",
+              "description": "Main mark, set in Kissa Display."
+            },
+            "subtitle": {
+              "$ref": "#/definitions/text",
+              "description": "Italic line under the mark."
+            },
+            "vertical": {
+              "$ref": "#/definitions/text",
+              "description": "Vertical Japanese line on the right. Use U+3000 for the full-width space."
+            },
+            "formula": {
+              "type": "array",
+              "description": "Key and value rows in the manner of a formula sheet.",
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/definitions/keyValue"
+              }
+            },
+            "foot": {
+              "$ref": "#/definitions/text",
+              "description": "Bottom row, left."
+            },
+            "mark": {
+              "$ref": "#/definitions/text",
+              "description": "Bottom row, right."
+            }
+          }
         },
-        "vertical": {
+        "open": {
           "$ref": "#/definitions/text",
-          "description": "Vertical Japanese line in the upper right. Use U+3000 for the full-width space."
-        },
-        "title": { "$ref": "#/definitions/text" },
-        "subtitle": { "$ref": "#/definitions/text" },
-        "foot": { "$ref": "#/definitions/label" },
-        "open": { "$ref": "#/definitions/label", "description": "Button that opens the folio." }
+          "description": "Link that opens the folio."
+        }
       }
     },
     "profile": {
       "type": "object",
       "description": "Page 01, left page of the first spread.",
-      "required": ["folio", "mark", "bio", "location", "contactLabel", "contacts", "copyLabel", "copiedLabel", "back", "page"],
+      "required": [
+        "folio",
+        "bio",
+        "location",
+        "contactLabel",
+        "contacts",
+        "copyLabel",
+        "copiedLabel",
+        "prev",
+        "page",
+        "next"
+      ],
       "additionalProperties": false,
       "properties": {
-        "folio": { "$ref": "#/definitions/label" },
-        "mark": { "$ref": "#/definitions/label" },
-        "bio": { "$ref": "#/definitions/text" },
-        "location": { "$ref": "#/definitions/text" },
-        "contactLabel": { "$ref": "#/definitions/label" },
+        "folio": {
+          "$ref": "#/definitions/text",
+          "description": "Small page head."
+        },
+        "bio": {
+          "$ref": "#/definitions/text"
+        },
+        "location": {
+          "$ref": "#/definitions/text"
+        },
+        "contactLabel": {
+          "$ref": "#/definitions/text"
+        },
         "contacts": {
           "type": "array",
           "maxItems": 5,
           "items": {
             "type": "object",
             "description": "Give either href (row opens a link) or copy (row shows a Copy button that copies this text).",
-            "required": ["key", "value"],
+            "required": [
+              "key",
+              "value"
+            ],
             "additionalProperties": false,
             "properties": {
-              "key": { "$ref": "#/definitions/label" },
-              "value": { "$ref": "#/definitions/text" },
-              "href": { "$ref": "#/definitions/url" },
-              "copy": { "$ref": "#/definitions/text" }
+              "key": {
+                "$ref": "#/definitions/text"
+              },
+              "value": {
+                "$ref": "#/definitions/text"
+              },
+              "href": {
+                "$ref": "#/definitions/url"
+              },
+              "copy": {
+                "$ref": "#/definitions/text"
+              }
             },
-            "oneOf": [{ "required": ["href"] }, { "required": ["copy"] }]
+            "oneOf": [
+              {
+                "required": [
+                  "href"
+                ]
+              },
+              {
+                "required": [
+                  "copy"
+                ]
+              }
+            ]
           }
         },
-        "copyLabel": { "$ref": "#/definitions/text" },
-        "copiedLabel": { "$ref": "#/definitions/text" },
-        "back": { "$ref": "#/definitions/text" },
-        "page": { "$ref": "#/definitions/label" }
+        "copyLabel": {
+          "$ref": "#/definitions/text"
+        },
+        "copiedLabel": {
+          "$ref": "#/definitions/text",
+          "description": "Keep it as long as copyLabel plus four characters at most, so the row does not shift."
+        },
+        "prev": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+        },
+        "page": {
+          "$ref": "#/definitions/text"
+        },
+        "next": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+        }
       }
     },
     "works": {
       "type": "object",
       "description": "Page 02, right page of the first spread. Keep it to four projects and two extra rows.",
-      "required": ["folio", "mark", "intro", "projects", "moreLabel", "more", "page", "next"],
+      "required": [
+        "folio",
+        "intro",
+        "projects",
+        "moreLabel",
+        "more",
+        "prev",
+        "page",
+        "next"
+      ],
       "additionalProperties": false,
       "properties": {
-        "folio": { "$ref": "#/definitions/label" },
-        "mark": { "$ref": "#/definitions/label" },
-        "intro": { "$ref": "#/definitions/text" },
+        "folio": {
+          "$ref": "#/definitions/text"
+        },
+        "intro": {
+          "$ref": "#/definitions/text"
+        },
         "projects": {
           "type": "array",
           "maxItems": 4,
           "items": {
             "type": "object",
-            "required": ["title", "note", "links"],
+            "required": [
+              "title",
+              "note",
+              "links"
+            ],
             "additionalProperties": false,
             "properties": {
-              "title": { "$ref": "#/definitions/text" },
-              "note": { "$ref": "#/definitions/text" },
+              "title": {
+                "$ref": "#/definitions/text"
+              },
+              "note": {
+                "$ref": "#/definitions/text"
+              },
               "links": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 2,
                 "items": {
                   "type": "object",
-                  "required": ["label", "href"],
+                  "required": [
+                    "label",
+                    "href"
+                  ],
                   "additionalProperties": false,
                   "properties": {
-                    "label": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
-                    "href": { "$ref": "#/definitions/url" }
+                    "label": {
+                      "$ref": "#/definitions/text",
+                      "description": "Shown with a trailing ↗."
+                    },
+                    "href": {
+                      "$ref": "#/definitions/url"
+                    }
                   }
                 }
               }
             }
           }
         },
-        "moreLabel": { "$ref": "#/definitions/label" },
+        "moreLabel": {
+          "$ref": "#/definitions/text"
+        },
         "more": {
           "type": "array",
           "maxItems": 2,
           "items": {
             "type": "object",
-            "required": ["title", "by", "action", "href"],
+            "required": [
+              "title",
+              "by",
+              "href"
+            ],
             "additionalProperties": false,
             "properties": {
-              "title": { "$ref": "#/definitions/text" },
-              "by": { "$ref": "#/definitions/text" },
-              "byIsHandle": { "type": "boolean", "description": "Set the by-line in Kissa Mono." },
-              "strong": { "type": "boolean", "description": "Set the title in the medium weight." },
-              "action": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
-              "href": { "$ref": "#/definitions/url" }
+              "title": {
+                "$ref": "#/definitions/text"
+              },
+              "by": {
+                "$ref": "#/definitions/text"
+              },
+              "byIsHandle": {
+                "type": "boolean",
+                "description": "Set the by text upright, as a handle, instead of italic."
+              },
+              "href": {
+                "$ref": "#/definitions/url"
+              }
             }
           }
         },
-        "page": { "$ref": "#/definitions/label" },
-        "next": { "$ref": "#/definitions/text" }
+        "prev": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+        },
+        "page": {
+          "$ref": "#/definitions/text"
+        },
+        "next": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+        }
       }
     },
     "machinery": {
       "type": "object",
       "description": "Page 03, left page of the second spread.",
-      "required": ["folio", "mark", "intro", "groups", "prev", "page"],
+      "required": [
+        "folio",
+        "intro",
+        "groups",
+        "prev",
+        "page",
+        "next"
+      ],
       "additionalProperties": false,
       "properties": {
-        "folio": { "$ref": "#/definitions/label" },
-        "mark": { "$ref": "#/definitions/label" },
-        "intro": { "$ref": "#/definitions/text" },
+        "folio": {
+          "$ref": "#/definitions/text"
+        },
+        "intro": {
+          "$ref": "#/definitions/text"
+        },
         "groups": {
           "type": "array",
           "maxItems": 2,
           "items": {
             "type": "object",
-            "required": ["label", "rows"],
+            "required": [
+              "label",
+              "rows"
+            ],
             "additionalProperties": false,
             "properties": {
-              "label": { "$ref": "#/definitions/label" },
-              "rows": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/keyValue" } }
+              "label": {
+                "$ref": "#/definitions/text"
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "$ref": "#/definitions/keyValue"
+                }
+              }
             }
           }
         },
-        "prev": { "$ref": "#/definitions/text" },
-        "page": { "$ref": "#/definitions/label" }
+        "prev": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+        },
+        "page": {
+          "$ref": "#/definitions/text"
+        },
+        "next": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+        }
       }
     },
     "elsewhere": {
       "type": "object",
       "description": "Page 04, right page of the second spread.",
-      "required": ["folio", "mark", "intro", "links", "signoff", "page", "close"],
+      "required": [
+        "folio",
+        "intro",
+        "links",
+        "closing",
+        "prev",
+        "page",
+        "next"
+      ],
       "additionalProperties": false,
       "properties": {
-        "folio": { "$ref": "#/definitions/label" },
-        "mark": { "$ref": "#/definitions/label" },
-        "intro": { "$ref": "#/definitions/text" },
+        "folio": {
+          "$ref": "#/definitions/text"
+        },
+        "intro": {
+          "$ref": "#/definitions/text"
+        },
         "links": {
           "type": "array",
-          "maxItems": 6,
+          "maxItems": 5,
           "items": {
             "type": "object",
-            "required": ["platform", "note", "handle", "href"],
+            "required": [
+              "platform",
+              "note",
+              "handle",
+              "href"
+            ],
             "additionalProperties": false,
             "properties": {
-              "platform": { "$ref": "#/definitions/text" },
-              "note": { "$ref": "#/definitions/text" },
-              "handle": { "$ref": "#/definitions/text", "description": "Shown with a trailing ↗." },
-              "href": { "$ref": "#/definitions/url" }
+              "platform": {
+                "$ref": "#/definitions/text"
+              },
+              "note": {
+                "$ref": "#/definitions/text",
+                "description": "Second line of the entry."
+              },
+              "handle": {
+                "$ref": "#/definitions/text",
+                "description": "Shown with a trailing ↗."
+              },
+              "href": {
+                "$ref": "#/definitions/url"
+              }
             }
           }
         },
-        "signoff": {
-          "type": "array",
-          "description": "Two small lines at the foot of page 04.",
-          "maxItems": 2,
-          "items": { "$ref": "#/definitions/label" }
+        "closing": {
+          "$ref": "#/definitions/text",
+          "description": "Italic closing line at the foot of the page."
         },
-        "page": { "$ref": "#/definitions/label" },
-        "close": { "$ref": "#/definitions/text" }
+        "prev": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page before. Shown on the outer edge of left pages; on every page of the single-leaf layout."
+        },
+        "page": {
+          "$ref": "#/definitions/text"
+        },
+        "next": {
+          "$ref": "#/definitions/text",
+          "description": "Link to the page after. Shown on the outer edge of right pages; on every page of the single-leaf layout."
+        }
       }
     },
     "back": {
       "type": "object",
-      "description": "Face 5, back cover.",
-      "required": ["mark", "site", "restart"],
+      "description": "Back cover.",
+      "required": [
+        "mark",
+        "site",
+        "restart"
+      ],
       "additionalProperties": false,
       "properties": {
-        "mark": { "$ref": "#/definitions/text" },
-        "site": { "$ref": "#/definitions/label" },
-        "restart": { "$ref": "#/definitions/text" }
+        "mark": {
+          "$ref": "#/definitions/text"
+        },
+        "site": {
+          "$ref": "#/definitions/text"
+        },
+        "restart": {
+          "$ref": "#/definitions/text",
+          "description": "Link that turns back to the front cover."
+        }
       }
     }
   }

@@ -33,19 +33,6 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** Plex Mono draws ✓ like a radical sign; set the tick in Kissa Sans. */
-function Label({ text }: { text: string }) {
-  const i = text.indexOf("✓");
-  if (i < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, i)}
-      <span className="tick">✓</span>
-      {text.slice(i + 1)}
-    </>
-  );
-}
-
 export function CopyButton({ text, label, done, face }: Props) {
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
@@ -76,7 +63,7 @@ export function CopyButton({ text, label, done, face }: Props) {
         if (await writeClipboard(text)) setCopied(true);
       }}
     >
-      {copied ? <Label text={done} /> : label}
+      {copied ? done : label}
     </button>
   );
 }

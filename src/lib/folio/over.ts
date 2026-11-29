@@ -1,20 +1,38 @@
 /**
- * Transparent canvas above the DOM. Draws only while a leaf is lifted:
- * the soft shadow it casts (projected along the light, blurred at quarter
- * resolution) and the curled part of the leaf itself, printed with the face
- * textures painted from the DOM. The flat part of the leaf stays native DOM.
+ * Transparent canvas above the DOM.
+ *
+ * While a leaf is lifted it draws the soft shadow the leaf casts (projected
+ * along the light, blurred at quarter resolution) and the curled part of the
+ * leaf itself, printed with the face textures painted from the DOM. The flat
+ * part of the leaf stays native DOM.
+ *
+ * Always, and last, it lays the afternoon light over the whole view: room
+ * shade and the shadows of leaves outside the window (drawn small, enlarged),
+ * plus the thin shadow and caustics of a glass standing just out of frame.
  */
 
 import type { Fold } from "./curl";
 import { FIBER_SIZE } from "./fiber";
 import { createProgram, fiberTexture, fullscreenTriangle, setCommon, type Frame, type Program } from "./gl";
-import { BLUR_FS, COMPOSITE_FS, FULLSCREEN_VS, LEAF_FS, LEAF_VS, SHADOW_FS, SHADOW_VS } from "./shaders";
+import {
+  BLUR_FS,
+  COMPOSITE_FS,
+  FULLSCREEN_VS,
+  LEAF_FS,
+  LEAF_VS,
+  LIGHT_FS,
+  SHADE_FS,
+  SHADOW_FS,
+  SHADOW_VS,
+} from "./shaders";
 
 const COLS = 48;
 const ROWS = 64;
 const SHADOW_DIV = 4;
+const SHADE_DIV = 4;
 
-export type OverFace = { paper: number; seed: number; ink: string | null };
+/** spare: the share of the room's shade this paper is spared (see LIGHT_FS). */
+export type OverFace = { paper: number; seed: number; ink: string | null; spare: number };
 
 export type OverScene = {
   spine: number;
@@ -30,13 +48,27 @@ export type OverScene = {
   alpha: number;
   shadow: number;
   skirt: number;
+  bleed: number;
+};
+
+export type LightScene = {
+  spine: number;
+  top: number;
+  Wl: number;
+  Hl: number;
+  /** Share of the shade the resting paper on the left and on the right is spared, 0 .. 1. */
+  ease: [number, number];
+  /** Flat part of a turning leaf: its side, its fold, and the share its upper face is spared. */
+  curl: null | { side: 1 | -1; fold: Fold; spare: number };
+  /** The glass out of frame: where its light falls (CSS px) and how much of it shows. */
+  glass: { x: number; y: number; amount: number };
 };
 
 export type Over = {
   resize(cssW: number, cssH: number, dpr: number): void;
   setInk(id: string, source: HTMLCanvasElement): void;
   hasInk(id: string): boolean;
-  draw(frame: Frame, scene: OverScene | null): void;
+  draw(frame: Frame, scene: OverScene | null, light: LightScene): void;
   lost(): boolean;
   dispose(): void;
 };
@@ -58,6 +90,8 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   const shadow = createProgram(gl, SHADOW_VS, SHADOW_FS, { aUV: 0 });
   const blur = createProgram(gl, FULLSCREEN_VS, BLUR_FS, { aPos: 0 });
   const composite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, { aPos: 0 });
+  const shade = createProgram(gl, FULLSCREEN_VS, SHADE_FS, { aPos: 0 });
+  const lightProg = createProgram(gl, FULLSCREEN_VS, LIGHT_FS, { aPos: 0 });
   const tri = fullscreenTriangle(gl);
   const fiberTex = fiberTexture(gl, fiber, FIBER_SIZE);
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
@@ -100,7 +134,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
 
   const inks = new Map<string, WebGLTexture>();
   let targets: [Target, Target] | null = null;
-  let clear = true;
+  let shadeTarget: Target | null = null;
 
   function makeTarget(w: number, h: number): Target {
     const tex = gl!.createTexture();
@@ -133,7 +167,6 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
-        clear = true;
       }
       const tw = Math.max(1, Math.ceil(w / SHADOW_DIV));
       const th = Math.max(1, Math.ceil(h / SHADOW_DIV));
@@ -145,6 +178,15 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
           }
         }
         targets = [makeTarget(tw, th), makeTarget(tw, th)];
+      }
+      const sw = Math.max(1, Math.ceil(w / SHADE_DIV));
+      const sh = Math.max(1, Math.ceil(h / SHADE_DIV));
+      if (!shadeTarget || shadeTarget.w !== sw || shadeTarget.h !== sh) {
+        if (shadeTarget) {
+          gl.deleteTexture(shadeTarget.tex);
+          gl.deleteFramebuffer(shadeTarget.fb);
+        }
+        shadeTarget = makeTarget(sw, sh);
       }
     },
 
@@ -172,59 +214,64 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
 
     hasInk: (id) => inks.has(id),
 
-    draw(frame, s) {
-      if (!s || !targets) {
-        if (!clear) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.viewport(0, 0, canvas.width, canvas.height);
-          gl.clearColor(0, 0, 0, 0);
-          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-          clear = true;
-        }
-        return;
-      }
-      clear = false;
+    draw(frame, s, light) {
+      if (!targets || !shadeTarget) return;
       const [ta, tb] = targets;
-
-      // 1. Shadow coverage, projected along the light, quarter resolution.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, ta.fb);
-      gl.viewport(0, 0, ta.w, ta.h);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
       gl.disable(gl.DEPTH_TEST);
-      gl.enable(gl.BLEND);
-      gl.blendEquation(gl.MAX);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.useProgram(shadow.program);
-      setCommon(gl, shadow, frame, 0);
-      curlUniforms(shadow, s);
-      gl.bindVertexArray(mesh);
-      // Cast shadow along the light, then a weaker ambient one straight down.
-      gl.uniform1f(shadow.u("uShift"), 1);
-      gl.uniform1f(shadow.u("uGain"), 1);
-      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
-      gl.uniform1f(shadow.u("uShift"), 0);
-      gl.uniform1f(shadow.u("uGain"), 0.6);
-      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
-
-      // 2. Separable blur; the penumbra widens with the curl radius.
       gl.disable(gl.BLEND);
-      gl.blendEquation(gl.FUNC_ADD);
-      const sigma = ((2.5 + 0.11 * s.fold.r) * frame.unit * frame.dpr) / SHADOW_DIV;
-      gl.useProgram(blur.program);
-      gl.uniform1i(blur.u("uSrc"), 0);
       gl.activeTexture(gl.TEXTURE0);
+
+      // 1. Shade of the room and of the tree outside, at a fraction of the view.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadeTarget.fb);
+      gl.viewport(0, 0, shadeTarget.w, shadeTarget.h);
+      gl.useProgram(shade.program);
+      setCommon(
+        gl,
+        shade,
+        { ...frame, view: [shadeTarget.w, shadeTarget.h], dpr: (shadeTarget.w / frame.view[0]) * frame.dpr },
+        0,
+      );
       gl.bindVertexArray(tri);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, tb.fb);
-      gl.bindTexture(gl.TEXTURE_2D, ta.tex);
-      gl.uniform2f(blur.u("uStep"), sigma / 3 / ta.w, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, ta.fb);
-      gl.bindTexture(gl.TEXTURE_2D, tb.tex);
-      gl.uniform2f(blur.u("uStep"), 0, sigma / 3 / ta.h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // 3. Shadow over everything below (table, DOM pages, flat part of the leaf).
+      if (s) {
+        // 2. Shadow coverage of the leaf, projected along the light, quarter resolution.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, ta.fb);
+        gl.viewport(0, 0, ta.w, ta.h);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.MAX);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.useProgram(shadow.program);
+        setCommon(gl, shadow, frame, 0);
+        curlUniforms(shadow, s);
+        gl.bindVertexArray(mesh);
+        // Cast shadow along the light, then a weaker ambient one straight down.
+        gl.uniform1f(shadow.u("uShift"), 1);
+        gl.uniform1f(shadow.u("uGain"), 1);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.uniform1f(shadow.u("uShift"), 0);
+        gl.uniform1f(shadow.u("uGain"), 0.6);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+
+        // 3. Separable blur; the penumbra widens with the curl radius.
+        gl.disable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        const sigma = ((2.5 + 0.11 * s.fold.r) * frame.unit * frame.dpr) / SHADOW_DIV;
+        gl.useProgram(blur.program);
+        gl.uniform1i(blur.u("uSrc"), 0);
+        gl.bindVertexArray(tri);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, tb.fb);
+        gl.bindTexture(gl.TEXTURE_2D, ta.tex);
+        gl.uniform2f(blur.u("uStep"), sigma / 3 / ta.w, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, ta.fb);
+        gl.bindTexture(gl.TEXTURE_2D, tb.tex);
+        gl.uniform2f(blur.u("uStep"), 0, sigma / 3 / ta.h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 0);
@@ -232,40 +279,73 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(composite.program);
-      gl.bindTexture(gl.TEXTURE_2D, ta.tex);
-      gl.uniform1i(composite.u("uSrc"), 0);
-      gl.uniform1f(composite.u("uStrength"), s.shadow);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // 4. The lifted part of the leaf.
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LESS);
-      gl.useProgram(leaf.program);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, fiberTex);
-      setCommon(gl, leaf, frame, 0);
-      curlUniforms(leaf, s);
-      const inkA = s.a.ink ? inks.get(s.a.ink) : undefined;
-      const inkB = s.b.ink ? inks.get(s.b.ink) : undefined;
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, inkA ?? blank);
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, inkB ?? blank);
-      gl.uniform1i(leaf.u("uInkA"), 1);
-      gl.uniform1i(leaf.u("uInkB"), 2);
-      gl.uniform4f(leaf.u("uFaceA"), s.a.paper, s.a.seed, inkA ? 1 : 0, 0);
-      gl.uniform4f(leaf.u("uFaceB"), s.b.paper, s.b.seed, inkB ? 1 : 0, 0);
-      gl.uniform1f(leaf.u("uSkirt"), s.skirt);
-      gl.uniform1f(leaf.u("uOpen"), s.open);
-      gl.uniform1f(leaf.u("uAlpha"), s.alpha);
-      gl.bindVertexArray(mesh);
-      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+      if (s) {
+        // 4. Leaf shadow over everything below (table, DOM pages, flat part of the leaf).
+        gl.useProgram(composite.program);
+        gl.bindVertexArray(tri);
+        gl.bindTexture(gl.TEXTURE_2D, ta.tex);
+        gl.uniform1i(composite.u("uSrc"), 0);
+        gl.uniform1f(composite.u("uStrength"), s.shadow);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // 5. The lifted part of the leaf.
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.useProgram(leaf.program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fiberTex);
+        setCommon(gl, leaf, frame, 0);
+        curlUniforms(leaf, s);
+        const inkA = s.a.ink ? inks.get(s.a.ink) : undefined;
+        const inkB = s.b.ink ? inks.get(s.b.ink) : undefined;
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, inkA ?? blank);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, inkB ?? blank);
+        gl.uniform1i(leaf.u("uInkA"), 1);
+        gl.uniform1i(leaf.u("uInkB"), 2);
+        gl.uniform4f(leaf.u("uFaceA"), s.a.paper, s.a.seed, inkA ? 1 : 0, 0);
+        gl.uniform4f(leaf.u("uFaceB"), s.b.paper, s.b.seed, inkB ? 1 : 0, 0);
+        gl.uniform1f(leaf.u("uSkirt"), s.skirt);
+        gl.uniform1f(leaf.u("uOpen"), s.open);
+        gl.uniform1f(leaf.u("uBleed"), s.bleed);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
+        gl.uniform1i(leaf.u("uShade"), 3);
+        gl.uniform2f(leaf.u("uSpare"), s.a.spare, s.b.spare);
+        gl.uniform1f(leaf.u("uAlpha"), s.alpha);
+        gl.bindVertexArray(mesh);
+        gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+
+      // 6. The light, over all of it except the lifted leaf, which has shaded
+      // itself: the leaf wrote depth, and this pass lies behind it.
+      gl.depthMask(false);
+      gl.useProgram(lightProg.program);
+      gl.uniform1f(lightProg.u("uZ"), 0.5);
+      setCommon(gl, lightProg, frame, 0);
+      gl.bindTexture(gl.TEXTURE_2D, shadeTarget.tex);
+      gl.uniform1i(lightProg.u("uShade"), 0);
+      gl.uniform4f(lightProg.u("uGeo"), light.spine, light.top, light.Wl, light.Hl);
+      gl.uniform2f(lightProg.u("uEase"), light.ease[0], light.ease[1]);
+      if (light.curl) {
+        const f = light.curl.fold;
+        gl.uniform4f(lightProg.u("uFold"), f.fx, f.fy, f.nx, f.ny);
+        gl.uniform3f(lightProg.u("uCurl"), 1, light.curl.side, light.curl.spare);
+      } else {
+        gl.uniform3f(lightProg.u("uCurl"), 0, 1, 0);
+      }
+      gl.uniform3f(lightProg.u("uGlass"), light.glass.x, light.glass.y, light.glass.amount);
+      gl.bindVertexArray(tri);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
+      gl.depthMask(true);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
-      gl.activeTexture(gl.TEXTURE0);
     },
 
     lost: () => gl.isContextLost(),

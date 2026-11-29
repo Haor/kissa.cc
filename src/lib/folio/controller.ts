@@ -6,6 +6,10 @@
  * While a leaf is lifted, its face is clipped to the part that still lies
  * flat, the face beneath it is clipped to the uncovered part, and only the
  * lifted part is drawn by `over`, printed with a texture painted from the DOM.
+ * `over` also lays the afternoon light over the whole view, on every frame.
+ *
+ * Without curls (reduced motion, or no second WebGL context) a turn is a
+ * quick cross-fade of the print alone: the paper never leaves the table.
  */
 
 import {
@@ -27,6 +31,7 @@ import type { Frame } from "./gl";
 import {
   FACE_IDS,
   PAD_BOOK,
+  PAPER,
   SEED,
   SPREAD_BOOK,
   STATE_LABELS,
@@ -36,7 +41,7 @@ import {
   type Book,
   type FaceId,
 } from "./model";
-import { createOver, type Over, type OverScene } from "./over";
+import { createOver, type LightScene, type Over, type OverScene } from "./over";
 import { clearPainterCache, paintFace } from "./painter";
 import { createUnder, type SideInfo, type Under, type UnderScene } from "./under";
 
@@ -90,6 +95,13 @@ type Peek = { leaf: number; dir: 1 | -1; P: Vec; R: number };
 
 type FacePlan = { x: number; clip: string | null; live: boolean };
 
+/**
+ * How much of the room's shade each paper is spared (see LIGHT_FS). The card
+ * takes almost all of it, like the oak around it; the white sheets keep
+ * more of their tone.
+ */
+const SHADE_EASE: readonly number[] = [0.1, 0.4, 0.44];
+
 const DIAG = { x: -0.6, y: -0.8 };
 
 export function mountFolio(root: HTMLElement): () => void {
@@ -136,15 +148,15 @@ export function mountFolio(root: HTMLElement): () => void {
   let turn: Turn | null = null;
   const queue: Array<1 | -1> = [];
   let quick = false;
+  // Cross-fade of the print for turns shown without a curl.
   let fade: { to: number; start: number; phase: "out" | "in" } | null = null;
-  let fadeAlpha = 1;
+  let textAlpha = 1;
   let inksReady = false;
   let interacted = false;
   let hint: number | null = null;
   let hintTimer = 0;
   let glReady = false;
   let underDirty = true;
-  let lastUnder = 0;
   let lastNow = 0;
   let raf = 0;
   let idleTimer = 0;
@@ -538,11 +550,15 @@ export function mountFolio(root: HTMLElement): () => void {
           else if (id) plan.delete(id);
         }
       }
+      const paperOf = (id: FaceId | null) => (id ? PAPER[id] : leaf.blank);
       if (!(pad && curling.dir < 0)) {
-        underCurl = { side: curling.dir, fold: f, paper: leaf.paper, seed: upFace ? SEED[upFace] : 6 };
+        underCurl = { side: curling.dir, fold: f, paper: paperOf(upFace), seed: upFace ? SEED[upFace] : 6 };
       }
       const seedOf = (id: FaceId | null, fallback: FaceId) => (id ? SEED[id] : SEED[fallback] + 6);
-      const alpha = pad ? (curling.dir > 0 ? 1 - smoothstep(0.8, 1, progress) : smoothstep(0, 0.2, progress)) : 1;
+      // A turned leaf of the pad leaves the view past the left margin. It stays
+      // opaque for as long as it lies over the page; it fades only at the very
+      // end, when all that is left of it is a sliver in the margin.
+      const alpha = pad ? (curling.dir > 0 ? 1 - smoothstep(0.965, 1, progress) : smoothstep(0, 0.035, progress)) : 1;
       overScene = {
         spine,
         top: L.top,
@@ -550,28 +566,38 @@ export function mountFolio(root: HTMLElement): () => void {
         Hl: L.Hl,
         fold: f,
         dir: curling.dir,
-        a: { paper: leaf.paper, seed: seedOf(upFace, leaf.front), ink: upFace },
-        b: { paper: leaf.paper, seed: seedOf(downFace, leaf.front), ink: downFace },
+        a: { paper: paperOf(upFace), seed: seedOf(upFace, leaf.front), ink: upFace, spare: SHADE_EASE[paperOf(upFace)] },
+        b: {
+          paper: paperOf(downFace),
+          seed: seedOf(downFace, leaf.front),
+          ink: downFace,
+          spare: SHADE_EASE[paperOf(downFace)],
+        },
         open,
-        alpha: alpha * fadeAlpha,
-        shadow: 0.3 * alpha,
+        alpha,
+        shadow: (peeking ? 0.36 : 0.3) * alpha,
         skirt: 1 / L.u,
+        bleed: leaf.bleed,
       };
     }
 
     const side = (top: number | null, which: "front" | "back", count: number, curlHere: boolean): SideInfo => {
-      if (top === null) return { present: false, paper: 0, seed: 0, below: Math.max(0, count - 1) + (curlHere ? 1 : 0) };
+      // The last leaf of a stack has only the table under it.
+      if (top === null) return { present: false, paper: 0, seed: 0, below: 0 };
       const leaf = leaves[top];
       const id = which === "front" ? leaf.front : leaf.back;
       return {
         present: true,
-        paper: leaf.paper,
+        paper: id ? PAPER[id] : leaf.blank,
         seed: id ? SEED[id] : 0,
         below: Math.min(4, Math.max(0, count - 1) + (curlHere ? 1 : 0)),
       };
     };
     const curlRight = !!underCurl && underCurl.side > 0;
     const curlLeft = !!underCurl && underCurl.side < 0;
+    // With nothing under a lifting leaf, only the part of it that still lies flat rests on the table.
+    const flatReach = underCurl ? Math.max(0, ...clipRect(L.Wl, L.Hl, underCurl.fold, -1).map((p) => p.x)) : L.Wl;
+    const reach = (top: number | null, curlHere: boolean) => (top === null && curlHere ? flatReach : L.Wl);
     const underScene: UnderScene = {
       spine,
       top: L.top,
@@ -583,7 +609,7 @@ export function mountFolio(root: HTMLElement): () => void {
       open,
       closed,
       drop: [dropL, dropR],
-      alpha: fadeAlpha,
+      extent: [reach(leftTop, curlLeft), reach(rightTop, curlRight)],
     };
     return { plan, under: underScene, over: overScene };
   }
@@ -650,9 +676,9 @@ export function mountFolio(root: HTMLElement): () => void {
 
     if (fade) {
       active = true;
-      const tau = (now - fade.start) / (fade.phase === "out" ? 170 : 240);
+      const tau = (now - fade.start) / (fade.phase === "out" ? 120 : 200);
       if (fade.phase === "out") {
-        fadeAlpha = 1 - easeOut(clamp(tau, 0, 1));
+        textAlpha = 1 - easeOut(clamp(tau, 0, 1));
         if (tau >= 1) {
           s = fade.to;
           shiftX = spreadShift(book, s);
@@ -664,13 +690,14 @@ export function mountFolio(root: HTMLElement): () => void {
           announce();
         }
       } else {
-        fadeAlpha = easeOut(clamp(tau, 0, 1));
+        textAlpha = easeOut(clamp(tau, 0, 1));
         if (tau >= 1) {
           fade = null;
-          fadeAlpha = 1;
+          textAlpha = 1;
         }
       }
-      stage!.style.opacity = fadeAlpha < 1 ? fadeAlpha.toFixed(3) : "";
+      // Only the print fades; the paper under it is drawn by `under` at full strength.
+      stage!.style.opacity = textAlpha < 1 ? textAlpha.toFixed(3) : "";
     }
 
     let spine = spineAt();
@@ -712,9 +739,8 @@ export function mountFolio(root: HTMLElement): () => void {
       unit: L.u,
     };
     if (under && !under.lost()) {
-      if (active || underDirty || (!reduced && now - lastUnder > 90)) {
+      if (active || underDirty) {
         under.draw(fr, scene.under);
-        lastUnder = now;
         underDirty = false;
         if (!glReady) {
           glReady = true;
@@ -723,17 +749,44 @@ export function mountFolio(root: HTMLElement): () => void {
       }
     }
     if (over && !over.lost()) {
-      over.draw({ ...fr, view: [overCanvas!.width, overCanvas!.height] }, scene.over);
+      over.draw({ ...fr, view: [overCanvas!.width, overCanvas!.height] }, scene.over, lightScene(spine, scene.under));
     }
 
     if (active) {
       requestFrame();
-    } else if (under && !reduced) {
+    } else if (over && !reduced) {
+      // The light keeps drifting, slowly, while nothing else moves.
       idleTimer = window.setTimeout(() => {
         idleTimer = 0;
         requestFrame();
-      }, 90);
+      }, 66);
     }
+  }
+
+  /** Where the light layer finds the paper, and the glass standing out of frame. */
+  function lightScene(spine: number, scene: UnderScene): LightScene {
+    let glass = { x: 0, y: 0, amount: 0 };
+    if (L.mode === "desktop") {
+      // The glass keeps its place whatever the folio shows: clear of the open
+      // spread, and only when the table beside it is wide enough.
+      const edge = L.cx + L.W;
+      const margin = L.vw - edge;
+      glass = {
+        x: Math.max(0.88 * L.vw, edge + 0.5 * margin + 12),
+        y: 0.14 * L.vh,
+        amount: smoothstep(150, 200, margin),
+      };
+    }
+    const spare = (side: SideInfo) => (side.present ? SHADE_EASE[side.paper] : 0);
+    return {
+      spine,
+      top: L.top,
+      Wl: L.Wl,
+      Hl: L.Hl,
+      ease: [spare(scene.left), spare(scene.right)],
+      curl: scene.curl && { side: scene.curl.side, fold: scene.curl.fold, spare: SHADE_EASE[scene.curl.paper] },
+      glass,
+    };
   }
 
   /* --------------------------------------------------------------- input */
@@ -1046,7 +1099,7 @@ export function mountFolio(root: HTMLElement): () => void {
     turn = null;
     queue.length = 0;
     fade = null;
-    fadeAlpha = 1;
+    textAlpha = 1;
     stage!.style.opacity = "";
     shiftX = spreadShift(book, s);
     shiftV = 0;

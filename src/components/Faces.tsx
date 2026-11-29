@@ -4,43 +4,67 @@ import { CopyButton } from "./CopyButton";
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-function RunningHead({ left, right }: { left: string; right: string }) {
+/**
+ * Foot of an inner page. Both links are always in the document; the spread
+ * layout shows only the one on the outer edge (see globals.css), the
+ * single-leaf layout shows both.
+ */
+function PageFoot({
+  prev,
+  page,
+  next,
+}: {
+  prev: { label: string; href: string };
+  page: string;
+  next: { label: string; href: string };
+}) {
   return (
-    <header className="runhead">
-      <span>{left}</span>
-      <span className="trail">{right}</span>
-    </header>
+    <footer className="folio-foot">
+      <a className="nav nav--prev" href={prev.href} data-go="prev">
+        {prev.label}
+      </a>
+      <span className="pg">{page}</span>
+      <a className="nav nav--next" href={next.href} data-go="next">
+        {next.label}
+      </a>
+    </footer>
   );
 }
 
 function Cover() {
-  const { cover, meta } = site;
+  const { label, open } = site.cover;
   return (
-    <section className="face face--cover" data-face="cover" data-paper="oat" id="cover" aria-label="Front cover">
-      <RunningHead left={meta.site} right={cover.label} />
-      <div className="cover-field">
-        <dl className="specimen">
-          {cover.specimen.map((row) => (
+    <section className="face face--cover" data-face="cover" data-paper="latte" id="cover" aria-label="Front cover">
+      <div className="tag">
+        <div className="tag-line tag-line--top">
+          <span>{label.site}</span>
+          <span className="trail">{label.number}</span>
+        </div>
+        <div className="tag-main">
+          <div className="tag-mark">
+            <h1 className="tag-title">{label.title}</h1>
+            <p className="tag-sub">{label.subtitle}</p>
+          </div>
+          <p className="tag-vertical" lang="ja">
+            {label.vertical}
+          </p>
+        </div>
+        <dl className="tag-formula">
+          {label.formula.map((row) => (
             <div key={row.key}>
               <dt>{row.key}</dt>
               <dd>{row.value}</dd>
             </div>
           ))}
         </dl>
-        <p className="cover-vertical" lang="ja">
-          {cover.vertical}
-        </p>
+        <div className="tag-line tag-line--foot">
+          <span>{label.foot}</span>
+          <span className="trail">{label.mark}</span>
+        </div>
       </div>
-      <div className="cover-title">
-        <h1 className="cover-mark">{cover.title}</h1>
-        <p className="cover-sub">{cover.subtitle}</p>
-      </div>
-      <footer className="cover-foot">
-        <span>{cover.foot}</span>
-        <a className="open trail" href="#p1" data-go="next">
-          {cover.open}
-        </a>
-      </footer>
+      <a className="open" href="#p1" data-go="next">
+        {open}
+      </a>
     </section>
   );
 }
@@ -48,21 +72,31 @@ function Cover() {
 function Profile() {
   const { profile, identity } = site;
   return (
-    <section className="face" data-face="p1" data-paper="oat" id="p1" aria-label="Page 01, profile and contact">
-      <RunningHead left={profile.folio} right={profile.mark} />
+    <section
+      className="face"
+      data-face="p1"
+      data-paper="oat"
+      data-side="left"
+      id="p1"
+      aria-label="Page 01, profile and contact"
+    >
+      <p className="pagehead">{profile.folio}</p>
       <div className="profile">
-        <p className="name">
+        <h2 className="name">
           <span className="name-en">{identity.name}</span>
           <span className="name-ja" lang="ja">
             {identity.nameJa}
           </span>
-        </p>
+        </h2>
         <p className="role">{identity.role}</p>
         <p className="bio">{profile.bio}</p>
         <p className="place">{profile.location}</p>
       </div>
       <div className="contact">
-        <p className="label">{profile.contactLabel}</p>
+        <p className="section">
+          <span className="section-rule" aria-hidden="true" />
+          <span>{profile.contactLabel}</span>
+        </p>
         <ul className="rows">
           {profile.contacts.map((c) => (
             <li key={c.key}>
@@ -90,12 +124,11 @@ function Profile() {
           ))}
         </ul>
       </div>
-      <footer className="folio-foot">
-        <a className="nav" href="#cover" data-go="prev">
-          {profile.back}
-        </a>
-        <span className="pg trail">{profile.page}</span>
-      </footer>
+      <PageFoot
+        prev={{ label: profile.prev, href: "#cover" }}
+        page={profile.page}
+        next={{ label: profile.next, href: "#p2" }}
+      />
     </section>
   );
 }
@@ -103,8 +136,15 @@ function Profile() {
 function Works() {
   const { works } = site;
   return (
-    <section className="face" data-face="p2" data-paper="snow" id="p2" aria-label="Page 02, selected works and friends">
-      <RunningHead left={works.folio} right={works.mark} />
+    <section
+      className="face"
+      data-face="p2"
+      data-paper="ivory"
+      data-side="right"
+      id="p2"
+      aria-label="Page 02, selected works and friends"
+    >
+      <p className="pagehead">{works.folio}</p>
       <p className="intro">{works.intro}</p>
       <ol className="works">
         {works.projects.map((p, i) => (
@@ -125,28 +165,30 @@ function Works() {
         ))}
       </ol>
       <div className="more">
-        <p className="label">{works.moreLabel}</p>
-        <ul className="rows rows--soft">
+        <span className="short-rule" aria-hidden="true" />
+        <h2 className="subhead">{works.moreLabel}</h2>
+        <ul className="rows">
           {works.more.map((m) => (
             <li key={m.href}>
               <a className="mrow" href={m.href} {...external}>
-                <span className={"strong" in m && m.strong ? "t t--strong" : "t"}>{m.title}</span>
+                <span className="t">{m.title}</span>
                 <span className="sep" aria-hidden="true">
                   ·
                 </span>
-                <span className={"byIsHandle" in m && m.byIsHandle ? "by by--mono" : "by"}>{m.by}</span>
-                <span className="act">{m.action} ↗</span>
+                <span className={"byIsHandle" in m && m.byIsHandle ? "by by--handle" : "by"}>{m.by}</span>
+                <span className="arrow" aria-hidden="true">
+                  ↗
+                </span>
               </a>
             </li>
           ))}
         </ul>
       </div>
-      <footer className="folio-foot">
-        <span className="pg">{works.page}</span>
-        <a className="nav trail" href="#p3" data-go="next">
-          {works.next}
-        </a>
-      </footer>
+      <PageFoot
+        prev={{ label: works.prev, href: "#p1" }}
+        page={works.page}
+        next={{ label: works.next, href: "#p3" }}
+      />
     </section>
   );
 }
@@ -154,28 +196,37 @@ function Works() {
 function Machinery() {
   const { machinery } = site;
   return (
-    <section className="face" data-face="p3" data-paper="snow" id="p3" aria-label="Page 03, machinery">
-      <RunningHead left={machinery.folio} right={machinery.mark} />
-      <p className="intro intro--spec">{machinery.intro}</p>
+    <section
+      className="face"
+      data-face="p3"
+      data-paper="ivory"
+      data-side="left"
+      id="p3"
+      aria-label="Page 03, machinery"
+    >
+      <p className="pagehead">{machinery.folio}</p>
+      <p className="intro">{machinery.intro}</p>
       {machinery.groups.map((g) => (
         <div className="spec" key={g.label}>
-          <p className="label">{g.label}</p>
+          <h2 className="subhead">{g.label}</h2>
           <dl className="spec-rows">
             {g.rows.map((r) => (
               <div className="spec-row" key={r.key}>
-                <dt>{r.key}</dt>
+                <dt>
+                  <span className="k">{r.key}</span>
+                  <span className="leader" aria-hidden="true" />
+                </dt>
                 <dd>{r.value}</dd>
               </div>
             ))}
           </dl>
         </div>
       ))}
-      <footer className="folio-foot">
-        <a className="nav" href="#p2" data-go="prev">
-          {machinery.prev}
-        </a>
-        <span className="pg trail">{machinery.page}</span>
-      </footer>
+      <PageFoot
+        prev={{ label: machinery.prev, href: "#p2" }}
+        page={machinery.page}
+        next={{ label: machinery.next, href: "#p4" }}
+      />
     </section>
   );
 }
@@ -183,36 +234,40 @@ function Machinery() {
 function Elsewhere() {
   const { elsewhere } = site;
   return (
-    <section className="face" data-face="p4" data-paper="oat" id="p4" aria-label="Page 04, elsewhere">
-      <RunningHead left={elsewhere.folio} right={elsewhere.mark} />
+    <section
+      className="face"
+      data-face="p4"
+      data-paper="oat"
+      data-side="right"
+      id="p4"
+      aria-label="Page 04, elsewhere"
+    >
+      <p className="pagehead">{elsewhere.folio}</p>
       <p className="intro">{elsewhere.intro}</p>
-      <ul className="rows">
+      <ul className="rows rows--links">
         {elsewhere.links.map((l) => (
           <li key={l.href}>
             <a className="erow" href={l.href} {...external}>
-              <span className="t">{l.platform}</span>
-              <span className="note">{l.note}</span>
-              <span className="h">
-                {l.handle}{" "}
-                <span className="arrow" aria-hidden="true">
-                  ↗
+              <span className="erow-head">
+                <span className="t">{l.platform}</span>
+                <span className="h">
+                  {l.handle}{" "}
+                  <span className="arrow" aria-hidden="true">
+                    ↗
+                  </span>
                 </span>
               </span>
+              <span className="note">{l.note}</span>
             </a>
           </li>
         ))}
       </ul>
-      <div className="signoff">
-        {elsewhere.signoff.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </div>
-      <footer className="folio-foot">
-        <span className="pg">{elsewhere.page}</span>
-        <a className="nav trail" href="#back" data-go="next">
-          {elsewhere.close}
-        </a>
-      </footer>
+      <p className="closing">{elsewhere.closing}</p>
+      <PageFoot
+        prev={{ label: elsewhere.prev, href: "#p3" }}
+        page={elsewhere.page}
+        next={{ label: elsewhere.next, href: "#back" }}
+      />
     </section>
   );
 }
@@ -220,7 +275,7 @@ function Elsewhere() {
 function BackCover() {
   const { back } = site;
   return (
-    <section className="face face--back" data-face="back" data-paper="oat" id="back" aria-label="Back cover">
+    <section className="face face--back" data-face="back" data-paper="latte" id="back" aria-label="Back cover">
       <div className="back-space" />
       <div className="back-mark">
         <p className="back-kanji" lang="ja">

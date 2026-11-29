@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#e7e2d9",
+  themeColor: "#d7c7b0",
   viewportFit: "cover",
   width: "device-width",
   initialScale: 1,
@@ -16,12 +16,14 @@ export const viewport: Viewport = {
 
 // Self-hosted subsets from scripts/gen-fonts.ts; @font-face lives in globals.css.
 const FONTS = [
-  "kissa-sans-400",
-  "kissa-sans-500",
-  "kissa-mono-400",
-  "kissa-mono-500",
+  "kissa-type-400",
+  "kissa-type-400-italic",
+  "kissa-type-700",
+  "kissa-display-400",
+  "kissa-book-400",
+  "kissa-book-500",
   "kissa-mincho-400",
-  "kissa-mincho-500",
+  "kissa-marks-400",
 ];
 
 // Runs before first paint, so the folio layout applies without a flash of

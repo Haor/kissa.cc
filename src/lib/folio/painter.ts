@@ -4,8 +4,9 @@
  * a curling leaf carries matches the native page it replaces.
  *
  * Only what the faces use is reproduced: text (horizontal and vertical-rl),
- * solid borders and solid backgrounds. Nodes inside [data-paint="skip"] are
- * ignored.
+ * solid backgrounds, solid and dotted borders, and outer box shadows (the
+ * paper label on the cover). Boxes are painted square; pseudo-elements are
+ * not painted. Nodes inside [data-paint="skip"] are ignored.
  */
 
 /** Distance from the top of a text box to its baseline, measured by layout. */
@@ -38,6 +39,38 @@ function transparent(color: string): boolean {
   return color === "transparent" || /rgba\([^)]*,\s*0\)$/.test(color);
 }
 
+type Shadow = { color: string; x: number; y: number; blur: number; spread: number };
+
+/** Outer shadows of a computed `box-shadow` value, in CSS order (topmost first). */
+function parseShadows(value: string): Shadow[] {
+  if (!value || value === "none") return [];
+  const out: Shadow[] = [];
+  for (const part of value.split(/,(?![^(]*\))/)) {
+    if (/\binset\b/.test(part)) continue;
+    const color = part.match(/(rgba?\([^)]*\)|#[0-9a-f]+)/i)?.[0];
+    const lengths = part.replace(/(rgba?\([^)]*\)|#[0-9a-f]+)/i, "").match(/-?[\d.]+(?=px)/g);
+    if (!color || !lengths || lengths.length < 2 || transparent(color)) continue;
+    const [x, y, blur = 0, spread = 0] = lengths.map(Number);
+    out.push({ color, x, y, blur, spread });
+  }
+  return out;
+}
+
+/** A dotted border side: round dots one border-width wide, about one width apart. */
+function dottedLine(ctx: CanvasRenderingContext2D, x: number, y: number, length: number, width: number, vertical: boolean): void {
+  const count = Math.max(1, Math.floor((length + width) / (2 * width)));
+  const gap = count > 1 ? (length - count * width) / (count - 1) : 0;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const along = width / 2 + i * (width + gap);
+    const cx = vertical ? x + width / 2 : x + along;
+    const cy = vertical ? y + along : y + width / 2;
+    ctx.moveTo(cx + width / 2, cy);
+    ctx.arc(cx, cy, width / 2, 0, Math.PI * 2);
+  }
+  ctx.fill();
+}
+
 export function clearPainterCache(): void {
   baselineCache.clear();
 }
@@ -56,33 +89,57 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
 
   const skip = (el: Element | null) => !!el?.closest('[data-paint="skip"]');
 
-  // Rules and fills.
+  // Shadows, fills and rules, in document order.
+  const far = box.width + 4096;
   for (const el of Array.from(face.querySelectorAll<HTMLElement>("*"))) {
     if (skip(el)) continue;
     const cs = getComputedStyle(el);
     if (cs.display === "none") continue;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) continue;
+
+    // The caster is drawn far off the canvas; only its shadow lands on it,
+    // and only outside the box, as in CSS. Shadow offsets and blur are in
+    // canvas pixels, whatever the transform.
+    const shadows = parseShadows(cs.boxShadow);
+    for (let i = shadows.length - 1; i >= 0; i--) {
+      const sh = shadows[i];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(box.left - far, box.top - far, box.width + 2 * far, box.height + 2 * far);
+      ctx.rect(r.left, r.top, r.width, r.height);
+      ctx.clip("evenodd");
+      ctx.shadowColor = sh.color;
+      ctx.shadowBlur = sh.blur * sx;
+      ctx.shadowOffsetX = (sh.x + far) * sx;
+      ctx.shadowOffsetY = sh.y * sy;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(r.left - sh.spread - far, r.top - sh.spread, r.width + 2 * sh.spread, r.height + 2 * sh.spread);
+      ctx.restore();
+    }
+
     if (!transparent(cs.backgroundColor)) {
       ctx.fillStyle = cs.backgroundColor;
       ctx.fillRect(r.left, r.top, r.width, r.height);
     }
     const sides = [
-      ["Top", r.left, r.top, r.width, 0],
-      ["Bottom", r.left, r.bottom, r.width, 0],
-      ["Left", r.left, r.top, 0, r.height],
-      ["Right", r.right, r.top, 0, r.height],
+      ["top", r.left, r.top, r.width],
+      ["bottom", r.left, r.bottom, r.width],
+      ["left", r.left, r.top, r.height],
+      ["right", r.right, r.top, r.height],
     ] as const;
-    for (const [name, x, y, w, h] of sides) {
-      const width = parseFloat(cs.getPropertyValue(`border-${name.toLowerCase()}-width`));
-      const style = cs.getPropertyValue(`border-${name.toLowerCase()}-style`);
-      const color = cs.getPropertyValue(`border-${name.toLowerCase()}-color`);
+    for (const [name, x, y, length] of sides) {
+      const width = parseFloat(cs.getPropertyValue(`border-${name}-width`));
+      const style = cs.getPropertyValue(`border-${name}-style`);
+      const color = cs.getPropertyValue(`border-${name}-color`);
       if (!width || style === "none" || style === "hidden" || transparent(color)) continue;
+      const vertical = name === "left" || name === "right";
+      const bx = name === "right" ? x - width : x;
+      const by = name === "bottom" ? y - width : y;
       ctx.fillStyle = color;
-      if (name === "Top") ctx.fillRect(x, y, w, width);
-      else if (name === "Bottom") ctx.fillRect(x, y - width, w, width);
-      else if (name === "Left") ctx.fillRect(x, y, width, h);
-      else ctx.fillRect(x - width, y, width, h);
+      if (style === "dotted") dottedLine(ctx, bx, by, length, width, vertical);
+      else if (vertical) ctx.fillRect(bx, by, width, length);
+      else ctx.fillRect(bx, by, length, width);
     }
   }
 
