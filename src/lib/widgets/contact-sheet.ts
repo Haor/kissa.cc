@@ -1,16 +1,22 @@
 /**
- * Page 03 · Instagram — a strip of 35mm film laid on the page as a contact
- * print: perforations, edge print, and five frames in one brown-black ink,
- * each drawn here and screened into halftone dots. The strip winds on one
- * frame every three seconds; a click (or "next frame") releases the shutter.
+ * Page 03 · Instagram — a strip of 35mm Tri-X contact prints laid on the page:
+ * perforations, edge print, five real photographs toned into warm silver-gelatin
+ * ink, and Magnum-style four-stroke terracotta wax pencil marks on keepers.
+ *
+ * The strip winds on one frame every three seconds (pausing while the pointer
+ * rests over it). Clicking the peeking left/right neighbours steps backward or
+ * forward with the shutter; clicking the centred frame marks or wipes it with
+ * the wax pencil, kept in localStorage.
  */
 
 import site from "@/content/site.json";
 import { sound } from "../sound";
-import { clamp, ink, rng, typeFont, type Draw, type Maker } from "./runtime";
+import { clamp, ink, rng, typeFont, type Draw, type Maker, type Point } from "./runtime";
 
 const FRAMES = site.instagram.frames;
 const N = FRAMES.length;
+const STORE = "kissa:film:keep";
+
 /** 35mm film, scaled so the strip is FILM units tall: 1 mm = FILM / 35. */
 const FILM = 150;
 const MM = FILM / 35;
@@ -20,341 +26,345 @@ const PITCH = 38 * MM;
 const PERF_W = 2.0 * MM;
 const PERF_H = 2.8 * MM;
 const PERF_PITCH = PITCH / 8;
+
 const BASE = "#2a2420";
 const EDGE_PRINT = "rgba(214, 198, 174, 0.78)";
-const WAX = "rgba(240, 226, 206, 0.86)";
+/** Terracotta china marker, echoing Page 10's postmark while staying legible on dark film. */
+const WAX_RGB = { r: 204, g: 78, b: 54 } as const;
+/** Warm silver-gelatin paper ramp: deep espresso ink -> warm ivory fiber paper (R > G > B). */
+const INK_LO = [34, 28, 23] as const;
+const INK_HI = [236, 227, 211] as const;
+
 const HOLD = 3;
 /** The strip is drawn at 1 mm = MM units and enlarged to fill its place, up to this much. */
 const MAX_SCALE = 1.24;
+const DRAW_DUR = 0.28;
+const WIPE_DUR = 0.18;
 
-type Scene = (c: CanvasRenderingContext2D, w: number, h: number, r: () => number) => void;
+type StrokePt = readonly [x: number, y: number, t: number];
 
-const grey = (v: number, a = 1) => `rgba(${v}, ${v}, ${v}, ${a})`;
+type WaxStrip = {
+  canvas: HTMLCanvasElement;
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+  horiz: boolean;
+};
 
-/** Each scene is painted in greys (0 black .. 255 white) and screened afterwards. */
-const SCENES: Scene[] = [
-  // Afternoon light through window blinds, on a bare wall.
-  (c, w, h) => {
-    c.fillStyle = grey(52);
-    c.fillRect(0, 0, w, h);
-    c.save();
-    c.transform(1, 0.2, -0.32, 1, w * 0.3, -h * 0.12);
-    const patch = c.createLinearGradient(0, 0, w * 0.72, 0);
-    patch.addColorStop(0, grey(246));
-    patch.addColorStop(1, grey(170));
-    c.fillStyle = patch;
-    for (let i = 0; i < 9; i++) c.fillRect(w * 0.04, h * (0.1 + i * 0.1), w * 0.7, h * 0.058);
-    // The glazing bar of the window.
-    c.fillStyle = grey(52);
-    c.fillRect(w * 0.37, 0, w * 0.035, h * 1.2);
-    c.restore();
-    // A cup on the sill, and the sill itself.
-    c.fillStyle = grey(24);
-    c.fillRect(0, h * 0.86, w, h * 0.14);
-    c.fillStyle = grey(30);
-    c.fillRect(w * 0.1, h * 0.72, w * 0.1, h * 0.15);
-    c.fillRect(w * 0.2, h * 0.76, w * 0.03, h * 0.06);
-    const fall = c.createLinearGradient(0, 0, w, 0);
-    fall.addColorStop(0, grey(0, 0.3));
-    fall.addColorStop(0.5, grey(0, 0));
-    fall.addColorStop(1, grey(0, 0.4));
-    c.fillStyle = fall;
-    c.fillRect(0, 0, w, h);
-  },
-  // Rain on the window glass, the street lights behind it out of focus.
-  (c, w, h, r) => {
-    const sky = c.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, grey(96));
-    sky.addColorStop(1, grey(44));
-    c.fillStyle = sky;
-    c.fillRect(0, 0, w, h);
-    for (let i = 0; i < 9; i++) {
-      const x = r() * w;
-      const y = h * (0.25 + r() * 0.6);
-      const rad = h * (0.08 + r() * 0.14);
-      const glow = c.createRadialGradient(x, y, 0, x, y, rad);
-      glow.addColorStop(0, grey(236, 0.62));
-      glow.addColorStop(0.7, grey(226, 0.45));
-      glow.addColorStop(1, grey(220, 0));
-      c.fillStyle = glow;
-      c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-    }
-    for (let i = 0; i < 46; i++) {
-      const x = r() * w;
-      const y = r() * h;
-      const rad = h * (0.012 + r() * r() * 0.045);
-      // A drop is a small lens: it shows the scene upside down.
-      const lens = c.createLinearGradient(0, y - rad, 0, y + rad);
-      lens.addColorStop(0, grey(20, 0.9));
-      lens.addColorStop(0.55, grey(120, 0.75));
-      lens.addColorStop(1, grey(250, 0.95));
-      c.fillStyle = lens;
-      c.beginPath();
-      c.ellipse(x, y, rad * 0.86, rad, 0, 0, Math.PI * 2);
-      c.fill();
-      if (r() < 0.3) {
-        c.fillStyle = grey(200, 0.26);
-        c.fillRect(x - rad * 0.3, y - rad * (3 + r() * 9), rad * 0.6, rad * (3 + r() * 9));
-      }
-    }
-  },
-  // A hand-drip: the dripper on its server, steam rising against the dark.
-  (c, w, h) => {
-    c.fillStyle = grey(26);
-    c.fillRect(0, 0, w, h);
-    const cx = w * 0.46;
-    c.fillStyle = grey(58);
-    c.fillRect(0, h * 0.84, w, h * 0.16);
-    // Server.
-    const glass = c.createLinearGradient(cx - w * 0.14, 0, cx + w * 0.14, 0);
-    glass.addColorStop(0, grey(200));
-    glass.addColorStop(0.18, grey(70));
-    glass.addColorStop(0.8, grey(44));
-    glass.addColorStop(1, grey(120));
-    c.fillStyle = glass;
-    c.beginPath();
-    c.roundRect(cx - w * 0.13, h * 0.56, w * 0.26, h * 0.29, h * 0.04);
-    c.fill();
-    c.fillStyle = grey(14);
-    c.fillRect(cx - w * 0.115, h * 0.7, w * 0.23, h * 0.13);
-    // Dripper.
-    const cone = c.createLinearGradient(cx - w * 0.17, 0, cx + w * 0.17, 0);
-    cone.addColorStop(0, grey(236));
-    cone.addColorStop(0.3, grey(150));
-    cone.addColorStop(1, grey(74));
-    c.fillStyle = cone;
-    c.beginPath();
-    c.moveTo(cx - w * 0.17, h * 0.33);
-    c.lineTo(cx + w * 0.17, h * 0.33);
-    c.lineTo(cx + w * 0.06, h * 0.56);
-    c.lineTo(cx - w * 0.06, h * 0.56);
-    c.closePath();
-    c.fill();
-    c.fillStyle = grey(244);
-    c.fillRect(cx - w * 0.185, h * 0.315, w * 0.37, h * 0.028);
-    // Steam.
-    c.lineCap = "round";
-    for (let k = 0; k < 3; k++) {
-      for (let pass = 0; pass < 2; pass++) {
-        c.strokeStyle = grey(235, pass ? 0.5 : 0.14);
-        c.lineWidth = h * (pass ? 0.012 : 0.06);
-        c.beginPath();
-        for (let i = 0; i <= 20; i++) {
-          const y = h * (0.3 - i * 0.0145);
-          const x = cx + w * (k - 1) * 0.07 + Math.sin(i * 0.42 + k * 2.1) * w * (0.012 + i * 0.0016);
-          if (i) c.lineTo(x, y);
-          else c.moveTo(x, y);
-        }
-        c.stroke();
-      }
-    }
-    // The thin stream from a kettle out of frame.
-    c.strokeStyle = grey(220, 0.7);
-    c.lineWidth = h * 0.008;
-    c.beginPath();
-    c.moveTo(w, h * 0.12);
-    c.quadraticCurveTo(cx + w * 0.16, h * 0.1, cx + w * 0.03, h * 0.32);
-    c.stroke();
-  },
-  // A desk late at night, in the pool of one lamp.
-  (c, w, h) => {
-    c.fillStyle = grey(16);
-    c.fillRect(0, 0, w, h);
-    c.fillStyle = grey(30);
-    c.fillRect(0, h * 0.62, w, h * 0.38);
-    const lx = w * 0.3;
-    const pool = c.createRadialGradient(lx + w * 0.06, h * 0.72, 0, lx + w * 0.06, h * 0.72, w * 0.4);
-    pool.addColorStop(0, grey(250, 0.96));
-    pool.addColorStop(0.45, grey(210, 0.5));
-    pool.addColorStop(1, grey(200, 0));
-    c.save();
-    c.beginPath();
-    c.rect(0, h * 0.62, w, h * 0.38);
-    c.clip();
-    c.transform(1, 0, 0, 0.5, 0, h * 0.36);
-    c.fillStyle = pool;
-    c.fillRect(0, 0, w, h * 2);
-    c.restore();
-    const cone = c.createLinearGradient(0, h * 0.2, 0, h * 0.64);
-    cone.addColorStop(0, grey(240, 0.42));
-    cone.addColorStop(1, grey(240, 0.05));
-    c.fillStyle = cone;
-    c.beginPath();
-    c.moveTo(lx - w * 0.03, h * 0.2);
-    c.lineTo(lx + w * 0.07, h * 0.2);
-    c.lineTo(lx + w * 0.36, h * 0.64);
-    c.lineTo(lx - w * 0.2, h * 0.64);
-    c.closePath();
-    c.fill();
-    // Lamp: arm and shade.
-    c.strokeStyle = grey(92);
-    c.lineWidth = h * 0.014;
-    c.beginPath();
-    c.moveTo(w * 0.07, h * 0.62);
-    c.lineTo(w * 0.12, h * 0.18);
-    c.lineTo(lx, h * 0.13);
-    c.stroke();
-    c.fillStyle = grey(124);
-    c.beginPath();
-    c.moveTo(lx - w * 0.05, h * 0.2);
-    c.lineTo(lx + w * 0.09, h * 0.2);
-    c.lineTo(lx + w * 0.05, h * 0.09);
-    c.lineTo(lx - w * 0.02, h * 0.09);
-    c.closePath();
-    c.fill();
-    // Notebook, cup, and a screen left on.
-    c.fillStyle = grey(244);
-    c.save();
-    c.transform(1, 0, -0.5, 1, w * 0.36, 0);
-    c.fillRect(w * 0.3, h * 0.7, w * 0.2, h * 0.12);
-    c.restore();
-    c.fillStyle = grey(20);
-    c.beginPath();
-    c.ellipse(w * 0.24, h * 0.76, w * 0.035, h * 0.03, 0, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = grey(8);
-    c.fillRect(w * 0.64, h * 0.26, w * 0.3, h * 0.36);
-    const screen = c.createLinearGradient(0, h * 0.28, 0, h * 0.58);
-    screen.addColorStop(0, grey(150));
-    screen.addColorStop(1, grey(88));
-    c.fillStyle = screen;
-    c.fillRect(w * 0.655, h * 0.285, w * 0.27, h * 0.29);
-    c.fillStyle = grey(30, 0.8);
-    for (let i = 0; i < 6; i++) c.fillRect(w * 0.675, h * (0.32 + i * 0.04), w * (0.08 + ((i * 37) % 11) * 0.012), h * 0.012);
-  },
-  // A skyline in morning mist.
-  (c, w, h, r) => {
-    const sky = c.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, grey(206));
-    sky.addColorStop(0.7, grey(240));
-    c.fillStyle = sky;
-    c.fillRect(0, 0, w, h);
-    const sun = c.createRadialGradient(w * 0.7, h * 0.26, 0, w * 0.7, h * 0.26, h * 0.3);
-    sun.addColorStop(0, grey(255, 1));
-    sun.addColorStop(0.25, grey(255, 0.8));
-    sun.addColorStop(1, grey(255, 0));
-    c.fillStyle = sun;
-    c.fillRect(0, 0, w, h);
-    const layers = [
-      { tone: 186, base: 0.5, rise: 0.2, step: 0.05 },
-      { tone: 132, base: 0.62, rise: 0.26, step: 0.07 },
-      { tone: 58, base: 0.78, rise: 0.3, step: 0.1 },
-    ];
-    layers.forEach((layer, n) => {
-      let x = -w * 0.02;
-      while (x < w) {
-        const bw = w * layer.step * (0.5 + r());
-        const top = h * (layer.base - layer.rise * r() * r());
-        c.fillStyle = grey(layer.tone);
-        c.fillRect(x, top, bw, h - top);
-        if (n === 1 && r() < 0.14) c.fillRect(x + bw * 0.45, top - h * 0.14, bw * 0.08, h * 0.14);
-        x += bw + w * 0.004;
-      }
-      // Mist settles at the foot of each row of buildings.
-      const mist = c.createLinearGradient(0, h * (layer.base - 0.06), 0, h * (layer.base + 0.2));
-      mist.addColorStop(0, grey(236, 0));
-      mist.addColorStop(1, grey(236, n === 2 ? 0.3 : 0.78));
-      c.fillStyle = mist;
-      c.fillRect(0, 0, w, h);
-    });
-  },
-];
+type WaxBox = readonly [top: WaxStrip, right: WaxStrip, bottom: WaxStrip, left: WaxStrip];
 
-/** Screen a grey painting into dots of one ink on a pale ground. */
-function halftone(scene: Scene, seed: number, px: number): HTMLCanvasElement {
-  const r = rng(seed);
-  const sw = 216;
-  const sh = 144;
-  const src = document.createElement("canvas");
-  src.width = sw;
-  src.height = sh;
-  const sc = src.getContext("2d", { willReadFrequently: true })!;
-  scene(sc, sw, sh, r);
-  const tone = sc.getImageData(0, 0, sw, sh).data;
+type MarkAnim = {
+  index: number;
+  adding: boolean;
+  at: number;
+};
 
+/** Build a 256-entry RGB lookup table for warm silver-gelatin paper toning. */
+const SEPIA_R = new Uint8Array(256);
+const SEPIA_G = new Uint8Array(256);
+const SEPIA_B = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  const v = i / 255;
+  SEPIA_R[i] = Math.round(INK_LO[0] + (INK_HI[0] - INK_LO[0]) * v);
+  SEPIA_G[i] = Math.round(INK_LO[1] + (INK_HI[1] - INK_LO[1]) * v);
+  SEPIA_B[i] = Math.round(INK_LO[2] + (INK_HI[2] - INK_LO[2]) * v);
+}
+
+/** Tone a decoded grayscale photograph into a warm silver-gelatin contact print with fine ISO 400 grain. */
+function tonePrint(img: HTMLImageElement, seed: number): HTMLCanvasElement {
+  const w = img.naturalWidth || 384;
+  const h = img.naturalHeight || 256;
   const out = document.createElement("canvas");
-  out.width = Math.round(FRAME_W * px);
-  out.height = Math.round(FRAME_H * px);
-  const c = out.getContext("2d")!;
-  c.setTransform(px, 0, 0, px, 0, 0);
-  c.fillStyle = "#e9dfd0";
-  c.fillRect(0, 0, FRAME_W, FRAME_H);
-  c.fillStyle = "#241e19";
-  // A 45° screen: two square lattices, the second offset by half a cell.
-  const cell = 2.3;
-  c.beginPath();
-  for (let row = -1; row * (cell / 2) < FRAME_H + cell; row++) {
-    const y = row * (cell / 2);
-    for (let x = row % 2 ? cell / 2 : 0; x < FRAME_W + cell; x += cell) {
-      const tx = clamp(Math.round((x / FRAME_W) * sw), 0, sw - 1);
-      const ty = clamp(Math.round((y / FRAME_H) * sh), 0, sh - 1);
-      const dark = 1 - tone[(ty * sw + tx) * 4] / 255;
-      const rad = cell * 0.74 * Math.sqrt(clamp(dark + (r() - 0.5) * 0.09, 0, 1));
-      if (rad < 0.12) continue;
-      c.moveTo(x + rad, y);
-      c.arc(x, y, rad, 0, Math.PI * 2);
-    }
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return out;
+  ctx.drawImage(img, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h);
+  const px = data.data;
+  const r = rng(seed);
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = px[i];
+    // Triangular midtone-peaked silver grain: subtle, organic, zero color shift.
+    const mid = 1 - Math.abs(lum / 127.5 - 1);
+    const grain = (r() + r() - 1) * (5 + 9 * mid);
+    const k = clamp(Math.round(lum + grain), 0, 255);
+    px[i] = SEPIA_R[k];
+    px[i + 1] = SEPIA_G[k];
+    px[i + 2] = SEPIA_B[k];
+    px[i + 3] = 255;
   }
-  c.fill();
+  ctx.putImageData(data, 0, 0);
   return out;
 }
 
+/** Sample a cubic Bezier curve into evenly spaced points in frame-local film units. */
+function sampleCubic(
+  p0: readonly [number, number],
+  p1: readonly [number, number],
+  p2: readonly [number, number],
+  p3: readonly [number, number],
+  step = 1.15,
+): StrokePt[] {
+  const dist = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) + Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * 0.45;
+  const n = Math.max(12, Math.ceil(dist / step));
+  const pts: StrokePt[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const mt = 1 - t;
+    const x = mt * mt * mt * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t * t * t * p3[0];
+    const y = mt * mt * mt * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t * t * t * p3[1];
+    pts.push([x, y, t]);
+  }
+  return pts;
+}
+
+/** Paint one dry-grain china-marker stroke into its tight offscreen canvas. */
+function bakeStroke(pts: readonly StrokePt[], width: number, seed: number, px: number, horiz: boolean): WaxStrip {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  const pad = width + 2;
+  const ox = minX - pad;
+  const oy = minY - pad;
+  const w = maxX - minX + pad * 2;
+  const h = maxY - minY + pad * 2;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.ceil(w * px));
+  canvas.height = Math.max(1, Math.ceil(h * px));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { canvas, ox, oy, w, h, horiz };
+
+  ctx.setTransform(px, 0, 0, px, -ox * px, -oy * px);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const r = rng(seed);
+  const { r: cr, g: cg, b: cb } = WAX_RGB;
+  const bristles = 6;
+
+  for (let b = 0; b < bristles; b++) {
+    const lane = (b / (bristles - 1) - 0.5) * width * 0.78;
+    const laneWeight = 1 - Math.abs(lane) / (width * 0.52);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0, t0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const press = clamp(Math.min(t0 * 9 + 0.35, (1 - t0) * 7 + 0.22), 0.18, 1);
+      const skipProb = 0.08 + (1 - laneWeight) * 0.34 + (1 - press) * 0.25;
+      if (r() < skipProb) continue;
+
+      const jitter = (r() - 0.5) * 0.52;
+      const jx = nx * (lane * press + jitter);
+      const jy = ny * (lane * press + jitter);
+      const alpha = clamp((0.38 + laneWeight * 0.44) * press * (0.72 + r() * 0.4), 0.1, 0.88);
+      const lw = width * (0.24 + laneWeight * 0.22) * (0.75 + r() * 0.45);
+
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(x0 + jx, y0 + jy);
+      ctx.lineTo(x1 + jx + (r() - 0.5) * 0.32, y1 + jy + (r() - 0.5) * 0.32);
+      ctx.stroke();
+    }
+  }
+
+  // Scattered wax flecks along the ridge of the stroke.
+  for (let i = 0; i < pts.length; i += 2) {
+    if (r() > 0.44) continue;
+    const [x, y, t] = pts[i];
+    const press = clamp(Math.min(t * 8 + 0.3, (1 - t) * 6 + 0.2), 0.2, 1);
+    const spread = width * 0.64 * press;
+    const fx = x + (r() - 0.5) * spread * 2;
+    const fy = y + (r() - 0.5) * spread * 2;
+    const fr = 0.34 + r() * 0.68;
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.28 + r() * 0.48).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return { canvas, ox, oy, w, h, horiz };
+}
+
+/**
+ * Pre-bake a Magnum-style four-stroke terracotta china-marker box in frame-local
+ * coordinates ([0..FRAME_W, 0..FRAME_H]). Each frame gets its own organic tilts
+ * and corner overshoots so two keepers never look stamped from the same die.
+ */
+function bakeWaxBox(index: number, px: number): WaxBox {
+  const r = rng(1307 + index * 97);
+  const j = (span: number) => (r() - 0.5) * span;
+  const ov = () => 6.2 + r() * 4.4;
+
+  const l = -3.2;
+  const ri = FRAME_W + 3.2;
+  const t = -2.3;
+  const b = FRAME_H + 2.3;
+
+  const topPts = sampleCubic(
+    [l - ov(), t + j(2.4)],
+    [FRAME_W * 0.32, t - 1.1 + j(1.8)],
+    [FRAME_W * 0.7, t - 0.7 + j(1.8)],
+    [ri + ov(), t + j(2.2)],
+  );
+  const rightPts = sampleCubic(
+    [ri + j(2.4), t - ov()],
+    [ri + 1.6 + j(1.8), FRAME_H * 0.34],
+    [ri + j(1.8), FRAME_H * 0.68],
+    [ri - 0.8 + j(2.4), b + ov()],
+  );
+  const bottomPts = sampleCubic(
+    [l - ov(), b + j(2.2)],
+    [FRAME_W * 0.34, b + 1.2 + j(1.8)],
+    [FRAME_W * 0.68, b + 0.9 + j(1.8)],
+    [ri + ov(), b + j(2.2)],
+  );
+  const leftPts = sampleCubic(
+    [l + j(2.4), t - ov()],
+    [l - 1.5 + j(1.8), FRAME_H * 0.36],
+    [l + j(1.8), FRAME_H * 0.68],
+    [l + 0.8 + j(2.4), b + ov()],
+  );
+
+  return [
+    bakeStroke(topPts, 2.95, 101 + index * 41, px, true),
+    bakeStroke(rightPts, 2.85, 211 + index * 41, px, false),
+    bakeStroke(bottomPts, 3.05, 317 + index * 41, px, true),
+    bakeStroke(leftPts, 2.85, 421 + index * 41, px, false),
+  ];
+}
+
+/** Draw a pre-baked four-stroke wax box, optionally revealing or wiping progressively. */
+function drawWaxBox(ctx: CanvasRenderingContext2D, box: WaxBox, x: number, y: number, progress: number, alpha = 1): void {
+  if (progress <= 0 || alpha <= 0) return;
+  const windows: readonly [number, number][] = [
+    [0.0, 0.29],
+    [0.24, 0.53],
+    [0.48, 0.77],
+    [0.72, 1.0],
+  ];
+  ctx.save();
+  if (alpha < 1) ctx.globalAlpha *= alpha;
+  for (let i = 0; i < 4; i++) {
+    const [a, b] = windows[i];
+    const f = progress >= 1 ? 1 : clamp((progress - a) / (b - a), 0, 1);
+    if (f <= 0) continue;
+    const s = box[i];
+    if (f >= 0.999) {
+      ctx.drawImage(s.canvas, x + s.ox, y + s.oy, s.w, s.h);
+    } else if (s.horiz) {
+      const sw = Math.max(1, Math.round(s.canvas.width * f));
+      ctx.drawImage(s.canvas, 0, 0, sw, s.canvas.height, x + s.ox, y + s.oy, s.w * f, s.h);
+    } else {
+      const sh = Math.max(1, Math.round(s.canvas.height * f));
+      ctx.drawImage(s.canvas, 0, 0, s.canvas.width, sh, x + s.ox, y + s.oy, s.w, s.h * f);
+    }
+  }
+  ctx.restore();
+}
+
+function loadKept(): boolean[] {
+  const defaults = FRAMES.map((f) => f.keep);
+  try {
+    const raw = window.localStorage.getItem(STORE);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return defaults;
+    const set = new Set(parsed.filter((v): v is string => typeof v === "string"));
+    return FRAMES.map((f) => set.has(f.no));
+  } catch {
+    return defaults;
+  }
+}
+
+function saveKept(kept: readonly boolean[]): void {
+  try {
+    const list = FRAMES.filter((_, i) => kept[i]).map((f) => f.no);
+    window.localStorage.setItem(STORE, JSON.stringify(list));
+  } catch {
+    /* private mode or storage full */
+  }
+}
+
 export const contactSheet: Maker = (host) => {
-  let prints: HTMLCanvasElement[] = [];
-  /** Frame at the centre of the strip; it only ever grows. */
+  const prints: Array<HTMLCanvasElement | null> = Array(N).fill(null);
+  let waxBoxes: WaxBox[] = [];
+  let waxPx = 0;
+  let disposed = false;
+
+  const kept = loadKept();
+  /** Frame at the centre of the strip; steps forward (+1) or backward (-1). */
   let pos = 0;
   let goal = 0;
   let wound = 0;
+  let hover = false;
+  let hoverStrip = false;
   // The frame the shutter was released for, and when.
   let shot = { frame: 0, at: -1 };
-  const wobble = Array.from({ length: 24 }, (_, i) => rng(77 + i)());
+  // In-flight draw-on / wipe-off animation for a reader-toggled wax mark.
+  let markAnim: MarkAnim | null = null;
+  // Last rendered strip geometry (logical units) for accurate hit-testing.
+  let geom = { stripTop: 28, stripBottom: 178, centerLeft: 90, centerRight: 250 };
+  let downPt: Point | null = null;
+
+  // Preload all five 3:2 monochrome prints immediately so they are ready before Page 03 opens.
+  FRAMES.forEach((f, i) => {
+    const img = new Image();
+    img.decoding = "async";
+    const finish = () => {
+      if (disposed || !img.naturalWidth) return;
+      prints[i] = tonePrint(img, 9001 + i * 131);
+      host.wake();
+    };
+    img.onload = finish;
+    img.src = f.src;
+    if (img.complete && img.naturalWidth) finish();
+  });
 
   function build({ px }: Draw): void {
-    prints = SCENES.map((scene, i) => halftone(scene, 9001 + i * 131, px * MAX_SCALE));
+    const nextPx = Math.max(1, px * MAX_SCALE);
+    if (waxBoxes.length === N && Math.abs(nextPx - waxPx) < 0.05) return;
+    waxPx = nextPx;
+    waxBoxes = FRAMES.map((_, i) => bakeWaxBox(i, nextPx));
   }
 
-  function advance(byHand: boolean): void {
-    goal = Math.round(goal) + 1;
+  function step(delta: number, byHand: boolean): void {
+    goal = Math.round(goal) + delta;
     wound = host.now();
     if (host.reduced()) pos = goal;
     if (byHand) {
       shot = { frame: goal, at: host.now() };
-      sound.play("shutter");
+      if (host.audible()) sound.play("shutter");
     }
     host.wake();
   }
 
-  /**
-   * A keeper, ringed in wax pencil by an unsteady hand. The ring goes round
-   * the picture between the two rows of perforations: sideways the hand
-   * wanders in the gaps between frames, but up and down it has under a
-   * millimetre of film, and what unsteadiness it has there leans in over the
-   * picture, never out over the holes.
-   */
-  function ring(ctx: CanvasRenderingContext2D, x: number, y: number, seed: number): void {
-    ctx.strokeStyle = WAX;
-    ctx.lineWidth = 1.5;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    const w = (k: number) => wobble[(seed * 5 + k) % wobble.length];
-    const j = (k: number) => (w(k) - 0.5) * 5;
-    const v = (k: number) => 0.35 + w(k) * 1.25;
-    const l = x - 4;
-    const t = y - 2.0;
-    const r = x + FRAME_W + 4;
-    const b = y + FRAME_H + 2.0;
-    const third = (r - l) / 3;
-    const x0 = l + 8 + j(0);
-    const y0 = t + v(1);
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.bezierCurveTo(l + third, t + v(2) * 0.5, r - third, t + v(11) * 0.5, r - 6, t + v(3));
-    ctx.quadraticCurveTo(r + 3 + j(4), (t + b) / 2, r - 3 + j(5), b - v(12));
-    ctx.bezierCurveTo(r - third, b - v(6) * 0.5, l + third, b - v(13) * 0.5, l + 6, b - v(7));
-    ctx.quadraticCurveTo(l - 4 + j(8), (t + b) / 2, l + 1.5 + j(9) * 0.35, t + v(10) + 3.5);
-    ctx.quadraticCurveTo(l + 1.5, y0, x0, y0);
-    ctx.closePath();
-    ctx.stroke();
+  function toggleKeep(index: number): void {
+    const adding = !kept[index];
+    kept[index] = adding;
+    saveKept(kept);
+    wound = host.now();
+    markAnim = host.reduced() ? null : { index, adding, at: host.now() };
+    if (host.audible()) sound.play("petal");
+    host.wake();
+  }
+
+  function inStrip(p: Point): boolean {
+    return p.y >= geom.stripTop - 4 && p.y <= geom.stripBottom + 4;
   }
 
   return {
@@ -362,14 +372,33 @@ export const contactSheet: Maker = (host) => {
     frame({ ctx, w: width, h }, t, dt) {
       let w = width;
       const still = host.reduced();
-      if (!still && t - wound > HOLD && Math.abs(goal - pos) < 0.001) advance(false);
+      if (hover) {
+        // Hold the current frame while the reader inspects it; resume cleanly after leaving.
+        wound = t;
+      } else if (!still && t - wound > HOLD && Math.abs(goal - pos) < 0.001) {
+        step(1, false);
+      }
+
       if (pos !== goal) {
         pos += (goal - pos) * Math.min(1, dt * 9);
         if (Math.abs(goal - pos) < 0.0015) pos = goal;
       }
+
+      if (markAnim) {
+        const dur = markAnim.adding ? DRAW_DUR : WIPE_DUR;
+        if (still || t - markAnim.at >= dur) markAnim = null;
+      }
+
       const k = clamp((h - 96) / FILM, 0.8, MAX_SCALE);
       const stripTop = 20 + Math.max(8, (h - 62 - FILM * k) / 2);
       const centre = ((Math.round(pos) % N) + N) % N;
+
+      geom = {
+        stripTop,
+        stripBottom: stripTop + FILM * k,
+        centerLeft: width / 2 - (FRAME_W * k) / 2,
+        centerRight: width / 2 + (FRAME_W * k) / 2,
+      };
 
       ctx.textBaseline = "alphabetic";
       ctx.font = typeFont(8.5);
@@ -379,26 +408,37 @@ export const contactSheet: Maker = (host) => {
       ctx.textAlign = "right";
       ctx.fillText(site.instagram.stock, w, 10);
 
-      // The strip, with the soft shadow of film lying on paper. From here on
-      // the drawing is in film units: the top of the strip is y = 0.
+      // Soft static drop shadow beneath the film strip (zero shadowBlur during winding).
+      const shH = 8 * k;
+      const drop = ctx.createLinearGradient(0, stripTop + FILM * k, 0, stripTop + FILM * k + shH);
+      drop.addColorStop(0, "rgba(40, 26, 12, 0.22)");
+      drop.addColorStop(0.45, "rgba(40, 26, 12, 0.08)");
+      drop.addColorStop(1, "rgba(40, 26, 12, 0)");
+      ctx.fillStyle = drop;
+      ctx.fillRect(0, stripTop + FILM * k, w, shH);
+
+      // Subtle top contact hairline so the strip rests firmly on cotton paper.
+      const topLine = ctx.createLinearGradient(0, stripTop - 2.5 * k, 0, stripTop);
+      topLine.addColorStop(0, "rgba(40, 26, 12, 0)");
+      topLine.addColorStop(1, "rgba(40, 26, 12, 0.08)");
+      ctx.fillStyle = topLine;
+      ctx.fillRect(0, stripTop - 2.5 * k, w, 2.5 * k);
+
+      // From here on, draw in film units (top of the strip is y = 0).
       const full = w;
       ctx.save();
       ctx.translate(0, stripTop);
       ctx.scale(k, k);
       w = full / k;
       const top = 0;
-      ctx.save();
-      ctx.shadowColor = "rgba(40, 26, 12, 0.34)";
-      ctx.shadowBlur = 5 * (ctx.getTransform().a || 1);
-      ctx.shadowOffsetX = 1.2 * ctx.getTransform().a;
-      ctx.shadowOffsetY = 1.8 * ctx.getTransform().a;
+
       ctx.fillStyle = BASE;
       ctx.fillRect(0, top, w, FILM);
-      ctx.restore();
+
       const sheen = ctx.createLinearGradient(0, top, 0, top + FILM);
-      sheen.addColorStop(0, "rgba(255, 240, 220, 0.07)");
-      sheen.addColorStop(0.5, "rgba(255, 240, 220, 0)");
-      sheen.addColorStop(1, "rgba(0, 0, 0, 0.12)");
+      sheen.addColorStop(0, "rgba(255, 240, 220, 0.075)");
+      sheen.addColorStop(0.48, "rgba(255, 240, 220, 0)");
+      sheen.addColorStop(1, "rgba(0, 0, 0, 0.13)");
       ctx.fillStyle = sheen;
       ctx.fillRect(0, top, w, FILM);
 
@@ -406,21 +446,36 @@ export const contactSheet: Maker = (host) => {
       ctx.beginPath();
       ctx.rect(0, top, w, FILM);
       ctx.clip();
+
       const x0 = w / 2 - FRAME_W / 2 - pos * PITCH;
       const first = Math.floor((-x0 - FRAME_W) / PITCH);
+      const last = first + Math.ceil(w / PITCH) + 1;
       const fy = top + (FILM - FRAME_H) / 2;
-      // A frame just exposed settles from a shade lighter. The light is on
-      // the frame itself and winds on with it.
+
+      // A frame just advanced settles from a whisper of shutter light.
       const settle = shot.at < 0 || still ? 1 : (t - shot.at) / 0.34;
-      for (let i = first; i <= first + Math.ceil(w / PITCH) + 1; i++) {
+
+      for (let i = first; i <= last; i++) {
         const n = ((i % N) + N) % N;
         const x = x0 + i * PITCH;
-        if (prints[n]) ctx.drawImage(prints[n], x, fy, FRAME_W, FRAME_H);
+        const print = prints[n];
+        if (print) {
+          ctx.drawImage(print, x, fy, FRAME_W, FRAME_H);
+        } else {
+          ctx.fillStyle = "#241e19";
+          ctx.fillRect(x, fy, FRAME_W, FRAME_H);
+        }
+        // Subtle exposed film-gate hairline separates dark corners cleanly from film base.
+        ctx.strokeStyle = "rgba(255, 244, 228, 0.07)";
+        ctx.lineWidth = 0.6;
+        ctx.strokeRect(x + 0.3, fy + 0.3, FRAME_W - 0.6, FRAME_H - 0.6);
+
         if (i === shot.frame && settle < 1) {
           ctx.fillStyle = `rgba(255, 246, 232, ${0.1 * (1 - settle) * (1 - settle)})`;
           ctx.fillRect(x, fy, FRAME_W, FRAME_H);
         }
-        // Edge print: the frame number above, the stock below.
+
+        // Edge print: frame number above, film stock and number below.
         ctx.font = typeFont(6.2, "bold");
         ctx.fillStyle = EDGE_PRINT;
         ctx.textAlign = "left";
@@ -434,9 +489,9 @@ export const contactSheet: Maker = (host) => {
         ctx.fillText(site.instagram.edge, x + 4, top + FILM - 2.6);
         ctx.textAlign = "right";
         ctx.fillText(FRAMES[n].no.replace(/\D/g, ""), x + FRAME_W - 4, top + FILM - 2.6);
-        if (FRAMES[n].keep) ring(ctx, x, fy, n);
       }
-      // Perforations: the paper shows through.
+
+      // Perforations: paper shows through before wax pencil marks sit on top.
       ctx.globalCompositeOperation = "destination-out";
       ctx.fillStyle = "#000";
       const p0 = x0 - Math.ceil(x0 / PERF_PITCH + 2) * PERF_PITCH + (PERF_PITCH - PERF_W) / 2;
@@ -447,6 +502,26 @@ export const contactSheet: Maker = (host) => {
       }
       ctx.fill();
       ctx.globalCompositeOperation = "source-over";
+
+      // Four-stroke terracotta wax pencil boxes sit on top of the contact print surface.
+      for (let i = first; i <= last; i++) {
+        const n = ((i % N) + N) % N;
+        const box = waxBoxes[n];
+        if (!box) continue;
+        const x = x0 + i * PITCH;
+        if (markAnim && markAnim.index === n) {
+          const elapsed = Math.max(0, t - markAnim.at);
+          if (markAnim.adding) {
+            drawWaxBox(ctx, box, x, fy, clamp(elapsed / DRAW_DUR, 0, 1), 1);
+          } else {
+            const fade = 1 - clamp(elapsed / WIPE_DUR, 0, 1);
+            drawWaxBox(ctx, box, x, fy, 1, fade * fade);
+          }
+        } else if (kept[n]) {
+          drawWaxBox(ctx, box, x, fy, 1, 1);
+        }
+      }
+
       ctx.restore();
       ctx.restore();
       w = full;
@@ -462,14 +537,78 @@ export const contactSheet: Maker = (host) => {
       ctx.textAlign = "right";
       ctx.fillText(`${centre + 1} / ${N}`, w, base);
 
-      if (pos !== goal || settle < 1) return 0;
-      return still ? null : Math.max(30, (HOLD - (t - wound)) * 1000);
+      if (pos !== goal || settle < 1 || markAnim) return 0;
+      if (still || hover) return null;
+      return Math.max(30, (HOLD - (t - wound)) * 1000);
     },
-    pointer(kind) {
-      if (kind === "down") advance(true);
+    pointer(kind, p, e) {
+      if (kind === "enter" || kind === "move") {
+        const over = inStrip(p);
+        if (over !== hoverStrip) {
+          hoverStrip = over;
+          host.canvas.style.cursor = over ? "pointer" : "";
+        }
+        if (e.pointerType !== "touch") {
+          const was = hover;
+          hover = over;
+          if (was && !hover) {
+            wound = host.now();
+            host.wake();
+          }
+        }
+        return;
+      }
+      if (kind === "leave") {
+        hoverStrip = false;
+        host.canvas.style.cursor = "";
+        if (hover) {
+          hover = false;
+          wound = host.now();
+          host.wake();
+        }
+        downPt = null;
+        return;
+      }
+      if (kind === "down") {
+        downPt = inStrip(p) ? { x: p.x, y: p.y } : null;
+        return;
+      }
+      if (kind === "up" && downPt) {
+        const moved = Math.hypot(p.x - downPt.x, p.y - downPt.y);
+        downPt = null;
+        if (moved > 10 || !inStrip(p)) return;
+        if (p.x < geom.centerLeft) {
+          step(-1, true);
+        } else if (p.x > geom.centerRight) {
+          step(1, true);
+        } else {
+          const centre = ((Math.round(goal) % N) + N) % N;
+          toggleKeep(centre);
+        }
+      }
     },
     act(name) {
-      if (name === "shutter") advance(true);
+      if (name === "shutter") step(1, true);
+    },
+    rest() {
+      let changed = false;
+      if (pos !== goal) {
+        pos = goal;
+        changed = true;
+      }
+      if (markAnim) {
+        markAnim = null;
+        changed = true;
+      }
+      hover = false;
+      hoverStrip = false;
+      downPt = null;
+      host.canvas.style.cursor = "";
+      return changed;
+    },
+    dispose() {
+      disposed = true;
+      host.canvas.style.cursor = "";
     },
   };
 };

@@ -583,12 +583,13 @@
         },
         "frames": {
           "type": "array",
-          "description": "Captions of the five frames. The pictures themselves are drawn in lib/widgets/contact-sheet.ts, in this order.",
+          "description": "The five frames of the 35mm contact sheet: frame number, caption, monochrome print under public/film/, and default wax mark.",
           "items": {
             "type": "object",
             "required": [
               "no",
               "caption",
+              "src",
               "keep"
             ],
             "additionalProperties": false,
@@ -604,9 +605,17 @@
               "caption": {
                 "$ref": "#/definitions/text"
               },
+              "src": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/text"
+                  }
+                ],
+                "description": "Path to the 3:2 grayscale frame image under public/, e.g. \"/film/34a.jpg\"."
+              },
               "keep": {
                 "type": "boolean",
-                "description": "Ring the frame in wax pencil."
+                "description": "Box the frame in terracotta wax pencil by default."
               }
             }
           },

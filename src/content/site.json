@@ -86,17 +86,17 @@
     "handle": "@haor233",
     "note": "Frames I keep — a new one every three seconds.",
     "link": { "label": "Open Instagram", "href": "https://www.instagram.com/haor233/" },
-    "label": "A strip of 35mm film as a contact print, five frames in one ink",
+    "label": "A strip of 35mm film as a contact print, five frames marked in wax pencil",
     "action": "next frame →",
     "head": "contact sheet · no. 03",
     "stock": "35mm · iso 400",
     "edge": "KISSA 400",
     "frames": [
-      { "no": "34A", "caption": "window light, blinds", "keep": false },
-      { "no": "35A", "caption": "rain on the glass", "keep": true },
-      { "no": "36A", "caption": "hand-drip, steam", "keep": false },
-      { "no": "37A", "caption": "desk, late", "keep": true },
-      { "no": "38A", "caption": "skyline in mist", "keep": false }
+      { "no": "34A", "caption": "fuji, low cloud", "src": "/film/34a.jpg", "keep": false },
+      { "no": "35A", "caption": "crows over tokyo", "src": "/film/35a.jpg", "keep": true },
+      { "no": "36A", "caption": "nara, two deer", "src": "/film/36a.jpg", "keep": false },
+      { "no": "37A", "caption": "pigeons, mid-flight", "src": "/film/37a.jpg", "keep": true },
+      { "no": "38A", "caption": "morning latte", "src": "/film/38a.jpg", "keep": false }
     ],
     "prev": "← Prev",
     "page": "03",

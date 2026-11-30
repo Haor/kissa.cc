@@ -53,7 +53,7 @@
     "prev", "page", "next"
   },
   //   x            wire / clock / held、feed: [{ "time", "text" }]（循环打出，每条不超过 30 个字符）
-  //   instagram    action（next frame →）、head / stock / edge、frames: [{ "no", "caption", "keep" }]（固定 5 帧）
+  //   instagram    action（next frame →）、head / stock / edge、frames: [{ "no", "caption", "src", "keep" }]（5 帧胶片图在 public/film/）
   //   github       head / hint、total（{n} 会替换成墨点数）、quiet / stamped、legend: [两端文字]
   //   huggingface  action（run pass →）、head / shape、guess / thinking / pass、guesses: [...]
   //   steam        score / wave / auto / playing / cleared
