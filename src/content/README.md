@@ -81,7 +81,7 @@
   "contact": {                                        // Page 10
     "folio", "intro",
     "postmarkLabel",                                  // 邮票的无障碍说明
-    "postmark": { "head", "foot", "hint", "ring", "ringFoot" },   // 邮票的票头、票脚，盖戳前的提示小字，圆戳上下两行弧形字
+    "postmark": { "head", "foot", "hint", "ring", "ringFoot": { "morning", "afternoon", "evening", "night" } },   // 邮票的票头、票脚，盖戳前的提示小字，圆戳上行字及按访问者本地时段切换的下行字
     "contactLabel",
     "contacts": [{ "key", "value", "href", "copy" }], // href 非空：整行是链接；href 为空：行尾是 Copy 按钮，复制 copy
     "copyLabel", "copiedLabel",

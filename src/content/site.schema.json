@@ -1602,13 +1602,34 @@
             "description": "Lettering along the top of the postmark ring, e.g. \"KISSA\". At most 8 characters."
           },
             "ringFoot": {
-            "allOf": [
-              {
-                "$ref": "#/definitions/text"
+              "type": "object",
+              "description": "Lettering along the foot of the postmark ring, chosen from the visitor's local time when postmarked. Each at most 10 characters.",
+              "required": [
+                "morning",
+                "afternoon",
+                "evening",
+                "night"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "morning": {
+                  "$ref": "#/definitions/text",
+                  "description": "05:00–11:59 local time."
+                },
+                "afternoon": {
+                  "$ref": "#/definitions/text",
+                  "description": "12:00–17:59 local time."
+                },
+                "evening": {
+                  "$ref": "#/definitions/text",
+                  "description": "18:00–21:59 local time."
+                },
+                "night": {
+                  "$ref": "#/definitions/text",
+                  "description": "22:00–04:59 local time."
+                }
               }
-            ],
-            "description": "Lettering along the foot of the postmark ring. At most 10 characters."
-          }
+            }
           }
         },
         "contactLabel": {

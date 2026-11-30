@@ -37,13 +37,22 @@ const CURL = 15;
 const LEAN = 0.74;
 const PRESS = 0.4;
 
-type Kept = { date: string; seed: number };
+type Kept = { date: string; seed: number; foot?: string };
+
+function period(d = new Date()): string {
+  const h = d.getHours();
+  if (h >= 5 && h < 12) return ringFoot.morning;
+  if (h >= 12 && h < 18) return ringFoot.afternoon;
+  if (h >= 18 && h < 22) return ringFoot.evening;
+  return ringFoot.night;
+}
 
 function load(): Kept | null {
   try {
     const raw = JSON.parse(window.localStorage.getItem(STORE) ?? "null") as Partial<Kept> | null;
     if (raw && typeof raw.date === "string" && /^\d{4}\.\d{2}\.\d{2}$/.test(raw.date) && Number.isFinite(raw.seed)) {
-      return { date: raw.date, seed: Number(raw.seed) };
+      const foot = typeof raw.foot === "string" && raw.foot.length > 0 && raw.foot.length <= 10 ? raw.foot : undefined;
+      return foot ? { date: raw.date, seed: Number(raw.seed), foot } : { date: raw.date, seed: Number(raw.seed) };
     }
   } catch {
     /* no storage, or not ours */
@@ -51,8 +60,7 @@ function load(): Kept | null {
   return null;
 }
 
-function today(): string {
-  const d = new Date();
+function today(d = new Date()): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`;
 }
@@ -188,7 +196,8 @@ export const postmark: Maker = (host) => {
   const pressing = () => host.now() - at < PRESS;
 
   function strike(): void {
-    kept = { date: today(), seed: (Math.floor(Math.random() * 1e6) + 1) | 0 };
+    const now = new Date();
+    kept = { date: today(now), foot: period(now), seed: (Math.floor(Math.random() * 1e6) + 1) | 0 };
     try {
       window.localStorage.setItem(STORE, JSON.stringify(kept));
     } catch {
@@ -232,7 +241,8 @@ export const postmark: Maker = (host) => {
 
   /** The postmark as this hand left it, worn, on a sheet of its own. */
   function struck(k: Kept, w: number, h: number, px: number): HTMLCanvasElement {
-    const key = `${k.date}/${k.seed}/${w}/${px}`;
+    const footLabel = k.foot ?? period();
+    const key = `${k.date}/${footLabel}/${k.seed}/${w}/${px}`;
     if (mark && markFor === key) return mark;
     const r = rng(k.seed);
     const [c, ctx] = sheet(w, h, px);
@@ -264,7 +274,8 @@ export const postmark: Maker = (host) => {
     ctx.font = typeFont(5.8, "bold");
     arced(ctx, ring, 13.4, 1.1);
     ctx.font = typeFont(4.5, "bold");
-    arced(ctx, ringFoot, 17.4, 0.75, true);
+    const footGap = footLabel.length <= 5 ? 1.15 : footLabel.length <= 7 ? 0.9 : 0.75;
+    arced(ctx, footLabel, 17.4, footGap, true);
     // Four wavy lines run out of the ring, off the stamp and over the page.
     ctx.lineWidth = 1.2;
     const from = RING.r + 2.6;

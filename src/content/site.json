@@ -273,7 +273,12 @@
       "foot": "00 · KISSA.CC",
       "hint": "press to postmark",
       "ring": "KISSA",
-      "ringFoot": "AFTERNOON"
+      "ringFoot": {
+        "morning": "MORNING",
+        "afternoon": "AFTERNOON",
+        "evening": "EVENING",
+        "night": "NIGHT"
+      }
     },
     "contactLabel": "direct contact",
     "contacts": [
