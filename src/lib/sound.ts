@@ -13,7 +13,7 @@
  *   chain (-5.5 dB @ 3.1 kHz, 4.6 kHz roll-off, 165 ms warm wood room IR).
  */
 
-export type SoundName = "page" | "riffle" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
+export type SoundName = "page" | "riffle" | "cup" | "drip" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
 
 type Listener = (on: boolean) => void;
 type Mode = readonly [freq: number, amp: number, decay: number, phase?: number];
@@ -310,6 +310,25 @@ function buildModal(ac: AudioContext, durSec: number, modes: readonly Mode[], cl
   return buf;
 }
 
+/** Tiny hot coffee droplet landing on cotton paper: hushed rising liquid plip. */
+function buildDrip(ac: AudioContext): AudioBuffer {
+  const sr = ac.sampleRate;
+  const dur = 0.048;
+  const len = Math.ceil(sr * dur);
+  const buf = ac.createBuffer(1, len, sr);
+  const d = buf.getChannelData(0);
+  let phase = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const k = t / dur;
+    const f = 520 + 560 * Math.pow(k, 0.72);
+    phase += (2 * Math.PI * f) / sr;
+    const att = t < 0.0028 ? 0.5 - 0.5 * Math.cos((Math.PI * t) / 0.0028) : 1;
+    d[i] = Math.sin(phase) * att * Math.exp(-t / 0.011) * 0.34;
+  }
+  return buf;
+}
+
 /** Lazy-load real CC0 studio foley samples once when sound is enabled. */
 function loadRealSamples(ac: AudioContext): void {
   if (samplesRequested) return;
@@ -484,6 +503,8 @@ function ensure(): AudioContext | null {
     ),
     // Ultra-soft minimal warm woodblock breath for HF & Steam.
     pop: buildModal(ctx, 0.06, [[510, 0.32, 0.012, 0], [890, 0.11, 0.006, 0.7]], { dur: 0.0028, amp: 0.12, alpha: 0.3 }, 0.0025),
+    // Soft hot coffee droplet landing on cotton paper.
+    drip: buildDrip(ctx),
   };
 
   loadRealSamples(ctx);
@@ -583,6 +604,7 @@ const PAGE_VARIANTS: ReadonlyArray<readonly [rate: number, tiltDb: number, gain:
 const GAP: Record<SoundName, number> = {
   pen: 240,
   cup: 180,
+  drip: 110,
   petal: 180,
   shutter: 140,
   stamp: 70,
@@ -636,6 +658,11 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
   // Thick matte hand-thrown ceramic coffee cup on linen coaster.
   cup(ac, v) {
     playModal(ac, "cup", 0.24, v);
+  },
+  // Warm coffee droplet splashing and soaking quietly into heavy cotton paper.
+  drip(ac, v) {
+    playModal(ac, "drip", 0.22, v * (0.94 + Math.random() * 0.14));
+    playPaper(ac, { at: 0.006, dur: 0.055, attack: 0.01, gain: 0.075, hp: 900, from: 1450 * v, to: 920 * v, q: 0.65 });
   },
   // Heavy solid brushed brass pen laid onto oiled oak (warm two-point settle).
   pen(ac, v) {

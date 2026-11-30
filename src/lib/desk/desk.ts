@@ -18,6 +18,7 @@
 import site from "@/content/site.json";
 import { nib } from "../folio/bus";
 import { sound } from "../sound";
+import { createSpill } from "./spill";
 
 export type DeskLayout = {
   vw: number;
@@ -76,6 +77,15 @@ const CUP_R = 53;
 const COFFEE_R = 44;
 /** Canvas of the cup, wide enough for its shadow and its steam. */
 const CUP_SPRITE = 400;
+/** Canvas of the resting linen coaster when the ceramic mug is lifted off it. */
+const COASTER_SPRITE = 240;
+/** Radius of the unglazed stoneware foot ring that imprints onto paper (logical units). */
+const CUP_FOOT_R = 41;
+/** Past the coaster's book-side stop (units), continuing left lifts the mug off its coaster onto the book. */
+const CUP_DETACH_PULL = 22;
+/** ASCII-only status notes when hot coffee splashes or leaves a ring on the cotton pages. */
+const SPILL_NOTES = ["careful, hot hand-drip", "a drop on the page", "easy with the pour"] as const;
+const RING_NOTES = ["a little coffee on the page", "warm ring on the cotton", "left a mark on the sheet"] as const;
 /** Oak kept clear between the book and the coaster, and how far the coaster may run off the table's edge. */
 const CUP_GAP = 16;
 const CUP_BLEED = 20;
@@ -240,8 +250,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /* ------------------------------------------------------------------ cup */
 
+  const coasterSprite = sprite(COASTER_SPRITE, "coaster");
+  coasterSprite.canvas.style.display = "none";
   const cupSprite = sprite(CUP_SPRITE, "cup");
   const cupStill = document.createElement("canvas");
+  const coasterStill = document.createElement("canvas");
+  const mugStill = document.createElement("canvas");
+  const mugShadowRest = document.createElement("canvas");
+  const mugShadowLift = document.createElement("canvas");
   const note = document.createElement("p");
   note.className = "desk-note";
   host.appendChild(note);
@@ -250,6 +266,32 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     y: 0,
     tx: 0,
     ty: 0,
+    // Where the linen coaster rests on the oak table (tracks cup.x/y while docked).
+    coasterX: 0,
+    coasterY: 0,
+    // True once the ceramic mug has lifted off its coaster to travel over the book.
+    detached: false,
+    // 0 resting flat (on coaster or page) .. 1 lifted in the hand.
+    lift: 0,
+    // Damped 2D coffee slosh inside the mug (logical units).
+    sloshX: 0,
+    sloshY: 0,
+    sloshVx: 0,
+    sloshVy: 0,
+    // Previous frame mug velocity (cup-scaled logical units/sec) for inertial slosh impulse.
+    vx: 0,
+    vy: 0,
+    lastSloshRipple: -10,
+    nextSplash: 0,
+    spillNoteAt: -10,
+    spillFlavour: 0,
+    ringFlavour: 0,
+    // Release lifecycle while detached from the coaster.
+    action: null as
+      | null
+      | { kind: "landing"; t: number; dur: number; fromX: number; fromY: number; x: number; y: number; lift0: number; angle: number }
+      | { kind: "pause"; t: number; dur: number; x: number; y: number }
+      | { kind: "returning"; t: number; dur: number; fromX: number; fromY: number; lift0: number },
     placed: false,
     // Life size where the table has room for it, smaller beside a book that leaves less.
     k: 1,
@@ -266,12 +308,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   // What the folio is told of the cup (see Desk.cup): one object, filled in each time it asks.
   const cupLight = { x: 0, y: 0, amount: 0, radius: 1 };
 
+  const spill = createSpill(root, host, api.live, (kind) => {
+    if (kind === "drop") {
+      sound.play("drip");
+      if (clock - cup.spillNoteAt > 3.2) {
+        cup.spillNoteAt = clock;
+        showCupNote(SPILL_NOTES[cup.spillFlavour++ % SPILL_NOTES.length], 2400);
+      }
+    }
+  });
+
   /** The cup's canvas, addressed in the cup's own units whatever its scale. */
   const cupArt = (canvas: HTMLCanvasElement): Sprite => ({
     canvas,
     ctx: canvas.getContext("2d")!,
     size: CUP_SPRITE,
     px: cupSprite.px * cup.k,
+  });
+
+  /** The resting coaster canvas, addressed in its own units whatever the cup scale. */
+  const coasterArt = (canvas: HTMLCanvasElement): Sprite => ({
+    canvas,
+    ctx: canvas.getContext("2d")!,
+    size: COASTER_SPRITE,
+    px: coasterSprite.px * cup.k,
   });
 
   /**
@@ -287,22 +347,39 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     return { x0, x1: Math.max(x0, L.vw + CUP_BLEED * L.u - r), y0, y1: Math.max(y0, L.vh - r - 10) };
   }
 
-  function paintCupStill(): void {
-    cupStill.width = cupSprite.canvas.width;
-    cupStill.height = cupSprite.canvas.height;
-    const still = cupArt(cupStill);
-    const ctx = begin(still);
+  function showCupNote(text: string, ms = 2400): void {
+    note.textContent = text;
+    placeNote();
+    note.dataset.on = "1";
+    clearTimeout(cup.noteTimer);
+    cup.noteTimer = window.setTimeout(() => delete note.dataset.on, ms);
+  }
+
+  function syncCoasterVisual(): void {
+    coasterSprite.canvas.style.display = cup.detached ? "" : "none";
+    cupSprite.canvas.style.zIndex = cup.detached || cup.lift > 0 ? "2" : "";
+    if (cup.detached) place(coasterSprite, cup.coasterX, cup.coasterY);
+  }
+
+  function startCupReturn(): void {
+    const dist = Math.hypot(cup.coasterX - cup.x, cup.coasterY - cup.y);
+    const dur = api.reduced() ? 0.01 : clamp(0.38 + dist / (1400 * Math.max(0.5, L.u)), 0.4, 0.62);
+    cup.action = { kind: "returning", t: 0, dur, fromX: cup.x, fromY: cup.y, lift0: cup.lift };
+  }
+
+  function drawCoasterInto(target: Sprite, withMugRing: boolean): void {
+    const ctx = begin(target);
     const circle = (r: number, x = 0, y = 0) => {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
     };
 
     // Linen coaster: a low disc with a hemmed edge, and the weave of the cloth.
-    castShadow(still, `rgba(${SHADOW}, 0.13)`, 11, SX * 5.5, SY * 5.5, () => {
+    castShadow(target, `rgba(${SHADOW}, 0.13)`, 11, SX * 5.5, SY * 5.5, () => {
       circle(COASTER_R);
       ctx.fill();
     });
-    castShadow(still, `rgba(${SHADOW}, 0.34)`, 3.2, SX * 2.2, SY * 2.2, () => {
+    castShadow(target, `rgba(${SHADOW}, 0.34)`, 3.2, SX * 2.2, SY * 2.2, () => {
       circle(COASTER_R);
       ctx.fill();
     });
@@ -350,6 +427,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.lineTo(x + (along ? len : 0), y + (along ? 0 : len));
       ctx.stroke();
     }
+    if (withMugRing) {
+      // Subtle lived-in warm mug ring on the linen, revealed only when the mug is lifted away.
+      ctx.lineCap = "round";
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = "rgba(132, 88, 46, 0.11)";
+      ctx.beginPath();
+      ctx.arc(0.8, 0.6, CUP_FOOT_R - 0.5, 0.15, Math.PI * 1.48);
+      ctx.stroke();
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = "rgba(116, 74, 36, 0.12)";
+      ctx.beginPath();
+      ctx.arc(0.8, 0.6, CUP_FOOT_R + 0.3, 0.35, Math.PI * 1.25);
+      ctx.stroke();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "rgba(132, 88, 46, 0.08)";
+      ctx.beginPath();
+      ctx.arc(-0.5, 0.4, CUP_FOOT_R - 0.8, Math.PI * 1.68, Math.PI * 2.04);
+      ctx.stroke();
+    }
     // The cloth falls off a little towards its far edge.
     const fall = ctx.createLinearGradient(-SX * COASTER_R, -SY * COASTER_R, SX * COASTER_R, SY * COASTER_R);
     fall.addColorStop(0, "rgba(255, 250, 240, 0.1)");
@@ -372,29 +468,83 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.beginPath();
     ctx.arc(0, 0, COASTER_R - 1.1, Math.PI * 0.95, Math.PI * 1.6);
     ctx.stroke();
+  }
 
+  function drawRestingMugShadow(target: Sprite, withHandle: boolean): void {
+    const { ctx } = target;
     // The cup stands tall: a long soft shadow down the light, a darker one at its foot.
     ctx.lineCap = "round";
-    castShadow(still, `rgba(${SHADOW}, 0.19)`, 15, 0, 0, () => {
+    castShadow(target, `rgba(${SHADOW}, 0.19)`, 15, 0, 0, () => {
       ctx.lineWidth = CUP_R * 1.86;
       ctx.beginPath();
       ctx.moveTo(SX * 14, SY * 14);
       ctx.lineTo(SX * 66, SY * 66);
       ctx.stroke();
     });
-    castShadow(still, `rgba(${SHADOW}, 0.3)`, 6.5, 0, 0, () => {
+    castShadow(target, `rgba(${SHADOW}, 0.3)`, 6.5, 0, 0, () => {
       ctx.lineWidth = CUP_R * 1.96;
       ctx.beginPath();
       ctx.moveTo(SX * 3.4, SY * 3.4);
       ctx.lineTo(SX * 21, SY * 21);
       ctx.stroke();
     });
+    if (withHandle) {
+      const handle = () => {
+        ctx.beginPath();
+        ctx.roundRect(CUP_R - 7, -7.5, 34, 15, 7.2);
+      };
+      ctx.save();
+      ctx.rotate(1.02);
+      castShadow(target, `rgba(${SHADOW}, 0.18)`, 7, SX * 7, SY * 7, () => {
+        handle();
+        ctx.fill();
+      });
+      castShadow(target, `rgba(${SHADOW}, 0.28)`, 2.6, SX * 2.6, SY * 2.6, () => {
+        handle();
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+  }
+
+  function drawLiftedMugShadow(target: Sprite): void {
+    const ctx = begin(target);
+    const circle = (r: number) => {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+    };
+    const handle = () => {
+      ctx.beginPath();
+      ctx.roundRect(CUP_R - 7, -7.5, 34, 15, 7.2);
+    };
+    // Pre-baked soft shadow for the mug held aloft above the pages (shifted down the light when drawn).
+    castShadow(target, `rgba(${SHADOW}, 0.16)`, 20, SX * 12, SY * 12, () => {
+      circle(CUP_R * 1.01);
+      ctx.fill();
+      ctx.save();
+      ctx.rotate(1.02);
+      handle();
+      ctx.fill();
+      ctx.restore();
+    });
+    castShadow(target, `rgba(${SHADOW}, 0.13)`, 11, SX * 4, SY * 4, () => {
+      circle(CUP_R * 0.96);
+      ctx.fill();
+    });
+  }
+
+  function drawMugInto(target: Sprite, includeHandleShadow: boolean): void {
+    const { ctx } = target;
+    const circle = (r: number, x = 0, y = 0) => {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    };
 
     // Stoneware: cream glaze over a clay that shows through it in specks,
     // thinner and warmer where it breaks over an edge.
-    const speckle = (seed: number, count: number, place: (i: number) => [number, number]) => {
+    const speckle = (seed: number, count: number, placePt: (i: number) => [number, number]) => {
       for (let i = 0; i < count; i++) {
-        const [x, y] = place(i);
+        const [x, y] = placePt(i);
         const pale = hash(i + seed + 0.5) > 0.82;
         const r = pale ? 0.3 + 0.5 * hash(i + seed + 1.5) : 0.16 + 0.42 * Math.pow(hash(i + seed + 2.5), 2.2);
         ctx.fillStyle = pale
@@ -428,14 +578,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.save();
     // Turned down the table, away from the book, so it stays on the coaster and in the window.
     ctx.rotate(1.02);
-    castShadow(still, `rgba(${SHADOW}, 0.18)`, 7, SX * 7, SY * 7, () => {
-      handle();
-      ctx.fill();
-    });
-    castShadow(still, `rgba(${SHADOW}, 0.28)`, 2.6, SX * 2.6, SY * 2.6, () => {
-      handle();
-      ctx.fill();
-    });
+    if (includeHandleShadow) {
+      castShadow(target, `rgba(${SHADOW}, 0.18)`, 7, SX * 7, SY * 7, () => {
+        handle();
+        ctx.fill();
+      });
+      castShadow(target, `rgba(${SHADOW}, 0.28)`, 2.6, SX * 2.6, SY * 2.6, () => {
+        handle();
+        ctx.fill();
+      });
+    }
     const bar = ctx.createLinearGradient(0, -7.5, 0, 7.5);
     bar.addColorStop(0, "#f4eee3");
     bar.addColorStop(0.5, "#e3d9c9");
@@ -524,7 +676,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       [-3.4, 0.12],
       [11.8, 0.085],
     ]) {
-      castShadow(still, `rgba(255, 236, 208, ${alpha})`, 5.2, 0, 0, () => {
+      castShadow(target, `rgba(255, 236, 208, ${alpha})`, 5.2, 0, 0, () => {
         ctx.beginPath();
         ctx.roundRect(x + 4.4, -1, 8.2, 20, 4);
         ctx.fill();
@@ -550,14 +702,97 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.stroke();
   }
 
-  function paintCup(t: number): void {
-    const s = cupArt(cupSprite.canvas);
-    const ctx = begin(s);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (cupStill.width > 1) ctx.drawImage(cupStill, 0, 0);
-    ctx.setTransform(s.px, 0, 0, s.px, (s.size / 2) * s.px, (s.size / 2) * s.px);
+  function paintCupStill(): void {
+    const cw = cupSprite.canvas.width;
+    const ch = cupSprite.canvas.height;
+    // 1. Combined resting cup + coaster (zero-overhead idle sprite).
+    cupStill.width = cw;
+    cupStill.height = ch;
+    const still = cupArt(cupStill);
+    drawCoasterInto(still, false);
+    drawRestingMugShadow(still, false);
+    drawMugInto(still, true);
 
-    // Rings spreading over the coffee from where it was touched.
+    // 2. Resting linen coaster alone (with subtle warm mug ring on the cloth).
+    coasterStill.width = coasterSprite.canvas.width;
+    coasterStill.height = coasterSprite.canvas.height;
+    drawCoasterInto(coasterArt(coasterStill), true);
+    coasterSprite.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    coasterSprite.ctx.clearRect(0, 0, coasterSprite.canvas.width, coasterSprite.canvas.height);
+    if (coasterStill.width > 1) coasterSprite.ctx.drawImage(coasterStill, 0, 0);
+
+    // 3. Stoneware mug alone + pre-baked resting and lifted shadows (zero per-frame shadowBlur).
+    mugStill.width = cw;
+    mugStill.height = ch;
+    const mugOnly = cupArt(mugStill);
+    begin(mugOnly);
+    drawMugInto(mugOnly, false);
+
+    mugShadowRest.width = cw;
+    mugShadowRest.height = ch;
+    const restShade = cupArt(mugShadowRest);
+    begin(restShade);
+    drawRestingMugShadow(restShade, true);
+
+    mugShadowLift.width = cw;
+    mugShadowLift.height = ch;
+    drawLiftedMugShadow(cupArt(mugShadowLift));
+  }
+
+  function paintCupSlosh(ctx: CanvasRenderingContext2D): void {
+    const mag = Math.hypot(cup.sloshX, cup.sloshY);
+    if (mag < 0.06) return;
+    const k = clamp(mag / 7.5, 0, 1);
+    const ang = Math.atan2(cup.sloshY, cup.sloshX);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, COFFEE_R - 0.5, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Tilting surface: warm amber climbs the rim toward the slosh vector, deep espresso in the trough.
+    const tilt = ctx.createLinearGradient(
+      -Math.cos(ang) * COFFEE_R,
+      -Math.sin(ang) * COFFEE_R,
+      Math.cos(ang) * COFFEE_R,
+      Math.sin(ang) * COFFEE_R,
+    );
+    tilt.addColorStop(0, `rgba(14, 7, 3, ${(0.24 * k).toFixed(3)})`);
+    tilt.addColorStop(0.45, "rgba(36, 20, 10, 0)");
+    tilt.addColorStop(0.84, `rgba(128, 76, 36, ${(0.18 * k).toFixed(3)})`);
+    tilt.addColorStop(1, `rgba(186, 124, 66, ${(0.34 * k).toFixed(3)})`);
+    ctx.fillStyle = tilt;
+    ctx.fillRect(-COFFEE_R, -COFFEE_R, COFFEE_R * 2, COFFEE_R * 2);
+
+    // Shifted warm sky sheen moving across the dark coffee mirror.
+    const gx = 5 + cup.sloshX * 1.15;
+    const gy = 2 + cup.sloshY * 1.15;
+    const sheenR = 18 + 6 * k;
+    const sheen = ctx.createRadialGradient(gx, gy, 1, gx, gy, sheenR);
+    sheen.addColorStop(0, `rgba(255, 236, 208, ${(0.12 * k).toFixed(3)})`);
+    sheen.addColorStop(1, "rgba(255, 236, 208, 0)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(gx - sheenR, gy - sheenR, sheenR * 2, sheenR * 2);
+
+    // Climbing caramel meniscus crest against the stoneware glaze.
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.1 + 1.5 * k;
+    ctx.strokeStyle = `rgba(196, 134, 72, ${(0.44 * k).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, COFFEE_R - 1.1, ang - 0.95, ang + 0.95);
+    ctx.stroke();
+
+    ctx.lineWidth = 0.65 + 0.55 * k;
+    ctx.strokeStyle = `rgba(255, 228, 188, ${(0.36 * k).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, COFFEE_R - 2.1, ang - 0.55, ang + 0.55);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function paintCupSurface(ctx: CanvasRenderingContext2D, t: number): void {
+    paintCupSlosh(ctx);
+
+    // Rings spreading over the coffee from where it was touched or sloshed.
     if (cup.ripples.length) {
       ctx.save();
       ctx.beginPath();
@@ -603,6 +838,44 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
   }
 
+  function paintCup(t: number): void {
+    const s = cupArt(cupSprite.canvas);
+    const ctx = begin(s);
+    if (!cup.detached && cup.lift === 0) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (cupStill.width > 1) ctx.drawImage(cupStill, 0, 0);
+      ctx.setTransform(s.px, 0, 0, s.px, (s.size / 2) * s.px, (s.size / 2) * s.px);
+      paintCupSurface(ctx, t);
+      return;
+    }
+
+    // Detached mug: composite pre-baked resting/lifted shadow, then elevated ceramic mug.
+    const lift = clamp(cup.lift, 0, 1);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (lift < 0.99 && mugShadowRest.width > 1) {
+      ctx.save();
+      ctx.globalAlpha = 1 - lift;
+      ctx.drawImage(mugShadowRest, 0, 0);
+      ctx.restore();
+    }
+    if (lift > 0.01 && mugShadowLift.width > 1) {
+      ctx.save();
+      ctx.globalAlpha = lift;
+      ctx.drawImage(mugShadowLift, SX * 20 * lift * s.px, SY * 20 * lift * s.px);
+      ctx.restore();
+    }
+    ctx.setTransform(s.px, 0, 0, s.px, (s.size / 2) * s.px, (s.size / 2) * s.px);
+    ctx.save();
+    const sc = 1 + 0.036 * lift;
+    ctx.translate(-SX * 2.4 * lift, -SY * 2.4 * lift);
+    ctx.scale(sc, sc);
+    if (mugStill.width > 1) {
+      ctx.drawImage(mugStill, -CUP_SPRITE / 2, -CUP_SPRITE / 2, CUP_SPRITE, CUP_SPRITE);
+    }
+    paintCupSurface(ctx, t);
+    ctx.restore();
+  }
+
   function puff(now: number, strong: boolean): void {
     const ang = Math.random() * Math.PI * 2;
     const dist = Math.random() * 20;
@@ -628,10 +901,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     note.style.maxWidth = `${Math.max(60, hi - lo).toFixed(0)}px`;
     const half = note.offsetWidth / 2;
     const tall = note.offsetHeight;
-    const x = clamp(cup.x, lo + half, Math.max(lo + half, hi - half));
+    const anchorX = cup.detached ? cup.coasterX : cup.x;
+    const anchorY = cup.detached ? cup.coasterY : cup.y;
+    const x = clamp(anchorX, lo + half, Math.max(lo + half, hi - half));
     const reach = (COASTER_R * cup.k + 9) * L.u;
-    const under = cup.y + reach;
-    const over = cup.y - reach - tall;
+    const under = anchorY + reach;
+    const over = anchorY - reach - tall;
     const slip = slipBox();
     const onSlip = (y: number) => !!slip && x + half > slip.x0 && x - half < slip.x1 && y + tall > slip.y0 && y < slip.y1;
     const fits = (y: number) => y >= 4 && y + tall <= L.vh - 12;
@@ -678,11 +953,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (!api.reduced()) for (let i = 0; i < 3; i++) puff(clock + i * 0.12, true);
     sound.play("cup");
     const notes = site.desk.cup.notes;
-    note.textContent = notes[cup.flavour++ % notes.length];
-    placeNote();
-    note.dataset.on = "1";
-    clearTimeout(cup.noteTimer);
-    cup.noteTimer = window.setTimeout(() => delete note.dataset.on, 2400);
+    showCupNote(notes[cup.flavour++ % notes.length], 2400);
     wake();
   }
 
@@ -2133,8 +2404,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     drawn: NaN,
     shade: null as HTMLCanvasElement | null,
   }));
-  // Petals lie flat on the wood, under the tall ceramic cup and the pen.
-  for (const p of petals) host.insertBefore(p.sprite.canvas, cupSprite.canvas);
+  // Petals lie flat on the wood, under the coaster, the tall ceramic cup and the pen.
+  for (const p of petals) host.insertBefore(p.sprite.canvas, coasterSprite.canvas);
   let petalsPlaced = false;
 
   const petalShape = (ctx: CanvasRenderingContext2D, len: number, wide: number) => {
@@ -2367,7 +2638,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const across = (-dx * Math.sin(pen.a) + dy * Math.cos(pen.a)) / L.u;
     return Math.abs(along) <= PEN_LEN / 2 + 4 && Math.abs(across) <= 10 ? along : null;
   }
-  const onCup = (x: number, y: number) => Math.hypot(x - cup.x, y - cup.y) <= COASTER_R * cup.k * L.u;
+  const onCup = (x: number, y: number) =>
+    Math.hypot(x - cup.x, y - cup.y) <= (cup.detached ? CUP_R + 10 : COASTER_R) * cup.k * L.u;
   const onAudio = (x: number, y: number) => {
     const at = audioLocal(x, y);
     const { w, h } = AUDIO_BOX;
@@ -2431,6 +2703,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     } else if (onAudio(x, y)) {
       grab = { kind: "audio", id: e.pointerId, dx: audio.x - x, dy: audio.y - y, x0: x, y0: y, moved: false };
     } else if (onCup(x, y)) {
+      cup.action = null;
       grab = { kind: "cup", id: e.pointerId, dx: cup.x - x, dy: cup.y - y, x0: x, y0: y, moved: false };
     } else {
       return;
@@ -2481,9 +2754,24 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       e.stopPropagation();
       if (grab.kind !== "ink" && !grab.moved && Math.hypot(x - grab.x0, y - grab.y0) > 4) grab.moved = true;
       if (grab.kind === "cup") {
+        const wantX = x + grab.dx;
+        const wantY = y + grab.dy;
         const b = cupBounds();
-        cup.tx = clamp(x + grab.dx, b.x0, b.x1);
-        cup.ty = clamp(y + grab.dy, b.y0, b.y1);
+        if (!cup.detached && wantX < b.x0 - CUP_DETACH_PULL * L.u) {
+          // Leave the linen coaster resting on the oak edge and lift the mug onto the folio.
+          cup.coasterX = clamp(cup.x, b.x0, b.x1);
+          cup.coasterY = clamp(cup.y, b.y0, b.y1);
+          cup.detached = true;
+          syncCoasterVisual();
+        }
+        if (cup.detached) {
+          const pad = (CUP_R * cup.k + 8) * L.u;
+          cup.tx = clamp(wantX, pad, Math.max(pad, L.vw - pad));
+          cup.ty = clamp(wantY, pad, Math.max(pad, L.vh - pad));
+        } else {
+          cup.tx = clamp(wantX, b.x0, b.x1);
+          cup.ty = clamp(wantY, b.y0, b.y1);
+        }
       } else if (grab.kind === "audio") {
         const b = audioBounds();
         audio.tx = clamp(x + grab.dx, b.x0, b.x1);
@@ -2529,6 +2817,29 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       return;
     }
     delete root.dataset.deskCursor;
+    if (g.kind === "cup" && cup.detached) {
+      const footPx = CUP_FOOT_R * cup.k * L.u;
+      const landX = cup.tx;
+      const landY = cup.ty;
+      if (g.moved && spill.hitsLiveFace(landX, landY, footPx)) {
+        const angle = Math.hypot(cup.sloshX, cup.sloshY) > 0.6 ? Math.atan2(cup.sloshY, cup.sloshX) : Math.random() * Math.PI * 2;
+        if (api.reduced()) {
+          cup.x = cup.tx = landX;
+          cup.y = cup.ty = landY;
+          cup.lift = 0;
+          const stamped = spill.stampRing(landX, landY, CUP_FOOT_R * cup.k, angle, true);
+          sound.play("cup");
+          if (stamped) showCupNote(RING_NOTES[cup.ringFlavour++ % RING_NOTES.length], 2800);
+          cup.action = { kind: "pause", t: 0, dur: 0.35, x: landX, y: landY };
+        } else {
+          cup.action = { kind: "landing", t: 0, dur: 0.14, fromX: cup.x, fromY: cup.y, x: landX, y: landY, lift0: cup.lift, angle };
+        }
+      } else {
+        startCupReturn();
+      }
+      wake();
+      return;
+    }
     if (g.kind === "pen" && g.moved) {
       penUp();
       if (pen.carried) {
@@ -2624,12 +2935,24 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     if (!swept || !L.show) return swept;
     const cb = cupBounds();
-    cup.tx = clamp(cup.tx, cb.x0, cb.x1);
-    if (cup.x < cb.x0) {
-      cup.x = cb.x0;
-      place(cupSprite, cup.x, cup.y);
-      if (note.dataset.on) placeNote();
-      api.requestFrame();
+    if (cup.detached) {
+      const prevCx = cup.coasterX;
+      cup.coasterX = clamp(cup.coasterX, cb.x0, cb.x1);
+      cup.coasterY = clamp(cup.coasterY, cb.y0, cb.y1);
+      if (cup.coasterX !== prevCx) {
+        place(coasterSprite, cup.coasterX, cup.coasterY);
+        if (note.dataset.on) placeNote();
+      }
+    } else {
+      cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+      if (cup.x < cb.x0) {
+        cup.x = cb.x0;
+        cup.coasterX = cup.x;
+        cup.coasterY = cup.y;
+        place(cupSprite, cup.x, cup.y);
+        if (note.dataset.on) placeNote();
+        api.requestFrame();
+      }
     }
     const ab = audioBounds();
     audio.tx = clamp(audio.tx, ab.x0, ab.x1);
@@ -2695,30 +3018,183 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // An edge of the book still on its way (see sweepBook) goes on.
     const swept = sweepBook(now);
 
-    // Cup: follows the hand with the drag of the cloth on the wood, and
-    // gives way to the book: its edge is a wall, and the cup is never under it.
+    // Cup: follows the hand with the drag of the cloth on the wood, or lifts off
+    // its linen coaster to travel over the folio with sloshing coffee inside.
     const k = 1 - Math.exp(-dt * 13);
     const cx0 = cup.x;
     const cy0 = cup.y;
+    const lift0 = cup.lift;
     const cb = cupBounds();
-    cup.tx = clamp(cup.tx, cb.x0, cb.x1);
-    cup.ty = clamp(cup.ty, cb.y0, cb.y1);
-    cup.x += (cup.tx - cup.x) * k;
-    cup.y += (cup.ty - cup.y) * k;
-    if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05) {
-      cup.x = cup.tx;
-      cup.y = cup.ty;
+    let cupPosMoving = false;
+    if (cup.detached) {
+      cup.coasterX = clamp(cup.coasterX, cb.x0, cb.x1);
+      cup.coasterY = clamp(cup.coasterY, cb.y0, cb.y1);
+      if (cup.action) {
+        const a = cup.action;
+        cupPosMoving = true;
+        if (a.kind === "landing") {
+          a.t = Math.min(1, a.t + dt / a.dur);
+          const e = smooth(0, 1, a.t);
+          cup.x = cup.tx = mix(a.fromX, a.x, e);
+          cup.y = cup.ty = mix(a.fromY, a.y, e);
+          cup.lift = mix(a.lift0, 0, e);
+          if (a.t >= 1) {
+            cup.lift = 0;
+            const stamped = spill.stampRing(a.x, a.y, CUP_FOOT_R * cup.k, a.angle, calm);
+            sound.play("cup");
+            cup.ripples.push({ x: 0, y: 0, at: clock });
+            if (!calm) {
+              puff(clock, true);
+              puff(clock + 0.14, true);
+            }
+            if (stamped) showCupNote(RING_NOTES[cup.ringFlavour++ % RING_NOTES.length], 2800);
+            cup.action = { kind: "pause", t: 0, dur: 0.36, x: a.x, y: a.y };
+          }
+        } else if (a.kind === "pause") {
+          a.t += dt;
+          if (a.t >= a.dur) startCupReturn();
+        } else {
+          a.t = Math.min(1, a.t + dt / a.dur);
+          const e = a.t < 0.5 ? 4 * a.t * a.t * a.t : 1 - Math.pow(-2 * a.t + 2, 3) / 2;
+          cup.x = cup.tx = mix(a.fromX, cup.coasterX, e);
+          cup.y = cup.ty = mix(a.fromY, cup.coasterY, e);
+          cup.lift = calm ? 0 : mix(a.lift0, 0.85, smooth(0, 0.25, a.t)) * (1 - smooth(0.68, 1, a.t));
+          if (a.t >= 1) {
+            cup.x = cup.tx = cup.coasterX;
+            cup.y = cup.ty = cup.coasterY;
+            cup.lift = 0;
+            cup.detached = false;
+            cup.action = null;
+            cup.drawn = -1;
+            syncCoasterVisual();
+            sound.play("cup");
+            cup.ripples.push({ x: 0, y: 0, at: clock });
+          }
+        }
+      } else {
+        const kLift = 1 - Math.exp(-dt * 20);
+        cup.x += (cup.tx - cup.x) * kLift;
+        cup.y += (cup.ty - cup.y) * kLift;
+        if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05) {
+          cup.x = cup.tx;
+          cup.y = cup.ty;
+        } else {
+          cupPosMoving = true;
+        }
+        const liftTarget = 1;
+        cup.lift += (liftTarget - cup.lift) * (1 - Math.exp(-dt * 16));
+        if (Math.abs(liftTarget - cup.lift) < 0.005) cup.lift = liftTarget;
+        else cupPosMoving = true;
+      }
     } else {
-      moving = true;
+      cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+      cup.ty = clamp(cup.ty, cb.y0, cb.y1);
+      cup.x += (cup.tx - cup.x) * k;
+      cup.y += (cup.ty - cup.y) * k;
+      if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05) {
+        cup.x = cup.tx;
+        cup.y = cup.ty;
+      } else {
+        cupPosMoving = true;
+      }
+      cup.x = Math.max(cup.x, cb.x0);
+      cup.coasterX = cup.x;
+      cup.coasterY = cup.y;
     }
-    cup.x = Math.max(cup.x, cb.x0);
+
+    // Damped 2D liquid slosh spring driven by mug velocity changes (framerate-independent impulse).
+    const unitScale = Math.max(0.001, L.u * cup.k * Math.max(dt, 1 / 240));
+    const rawVx = (cup.x - cx0) / unitScale;
+    const rawVy = (cup.y - cy0) / unitScale;
+    const dvx = rawVx - cup.vx;
+    const dvy = rawVy - cup.vy;
+    cup.vx = rawVx;
+    cup.vy = rawVy;
+    if (Math.abs(dvx) > 0.5 || Math.abs(dvy) > 0.5) {
+      const gain = cup.detached ? 0.19 : 0.09;
+      cup.sloshVx += clamp(-dvx * gain, -240, 240);
+      cup.sloshVy += clamp(-dvy * gain, -240, 240);
+    }
+    let sloshActive =
+      Math.abs(cup.sloshX) > 0.015 ||
+      Math.abs(cup.sloshY) > 0.015 ||
+      Math.abs(cup.sloshVx) > 0.2 ||
+      Math.abs(cup.sloshVy) > 0.2;
+    if (sloshActive) {
+      if (calm) {
+        // Reduced motion: damp rapidly while still reading impulse magnitude for splashes.
+        const mag = Math.hypot(cup.sloshVx, cup.sloshVy) / 18;
+        if (cup.detached && !cup.action && mag >= 4.6 && clock >= cup.nextSplash && spill.hitsLiveFace(cup.x, cup.y, 90 * L.u)) {
+          const vlen = Math.max(1, Math.hypot(cup.sloshVx, cup.sloshVy));
+          const dx = cup.sloshVx / vlen;
+          const dy = cup.sloshVy / vlen;
+          spill.splash(
+            cup.x + dx * COFFEE_R * cup.k * L.u,
+            cup.y + dy * COFFEE_R * cup.k * L.u,
+            dx,
+            dy,
+            clamp((mag - 4.6) / 6, 0.15, 1),
+            cup.k,
+            true,
+          );
+          cup.nextSplash = clock + 0.22;
+        }
+        cup.sloshX = cup.sloshY = cup.sloshVx = cup.sloshVy = 0;
+        sloshActive = false;
+      } else {
+        const steps = 2;
+        const h = dt / steps;
+        for (let i = 0; i < steps; i++) {
+          cup.sloshVx += (-300 * cup.sloshX - 6.4 * cup.sloshVx) * h;
+          cup.sloshVy += (-300 * cup.sloshY - 6.4 * cup.sloshVy) * h;
+          cup.sloshX += cup.sloshVx * h;
+          cup.sloshY += cup.sloshVy * h;
+        }
+        const mag = Math.hypot(cup.sloshX, cup.sloshY);
+        if (mag > 11.5) {
+          cup.sloshX *= 11.5 / mag;
+          cup.sloshY *= 11.5 / mag;
+          cup.sloshVx *= 0.72;
+          cup.sloshVy *= 0.72;
+        }
+        if (mag > 2.4 && clock - cup.lastSloshRipple > 0.24) {
+          cup.ripples.push({
+            x: clamp(cup.sloshX * 2.4, -COFFEE_R + 6, COFFEE_R - 6),
+            y: clamp(cup.sloshY * 2.4, -COFFEE_R + 6, COFFEE_R - 6),
+            at: clock,
+          });
+          cup.lastSloshRipple = clock;
+        }
+        // Momentum splash while carried over the notebook.
+        if (cup.detached && !cup.action && mag >= 4.6 && clock >= cup.nextSplash && spill.hitsLiveFace(cup.x, cup.y, 90 * L.u)) {
+          const dx = cup.sloshX / mag;
+          const dy = cup.sloshY / mag;
+          const ox = cup.x + dx * COFFEE_R * cup.k * L.u;
+          const oy = cup.y + dy * COFFEE_R * cup.k * L.u;
+          const energy = clamp((mag - 4.6) / 6, 0.15, 1);
+          spill.splash(ox, oy, dx, dy, energy, cup.k, false);
+          cup.sloshVx *= 0.74;
+          cup.sloshVy *= 0.74;
+          cup.nextSplash = clock + 0.19 + Math.random() * 0.08;
+          puff(clock, true);
+        }
+        if (mag < 0.015 && Math.hypot(cup.sloshVx, cup.sloshVy) < 0.2) {
+          cup.sloshX = cup.sloshY = cup.sloshVx = cup.sloshVy = 0;
+          sloshActive = false;
+          cup.drawn = -1;
+        }
+      }
+    }
+
+    if (cupPosMoving) moving = true;
     if (cup.noteSide !== cup.noteTo) {
       const step = dt * 5;
       cup.noteSide = Math.abs(cup.noteTo - cup.noteSide) <= step ? cup.noteTo : cup.noteSide + Math.sign(cup.noteTo - cup.noteSide) * step;
     }
     const noteMoving = cup.noteSide !== cup.noteTo;
-    if (cup.x !== cx0 || cup.y !== cy0) {
+    if (cup.x !== cx0 || cup.y !== cy0 || cup.lift !== lift0) {
       place(cupSprite, cup.x, cup.y);
+      if (cup.detached) place(coasterSprite, cup.coasterX, cup.coasterY);
       placeNote();
       api.requestFrame();
     } else if (noteMoving || (swept && note.dataset.on)) {
@@ -2731,17 +3207,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cup.nextPuff = clock + 0.55 + Math.random() * 0.5;
     }
     // Steam is slow: about twenty frames a second are plenty for it.
-    const cupBusy = cup.ripples.length > 0 || cup.puffs.length > 0;
-    if (cupBusy && (cup.ripples.length > 0 || clock - cup.drawn > 0.045)) {
+    const cupDynamic = cup.ripples.length > 0 || cup.detached || cup.lift > 0 || sloshActive;
+    const cupBusy = cupDynamic || cup.puffs.length > 0;
+    if (cupBusy && (cupDynamic || cup.drawn < 0 || clock - cup.drawn > 0.045)) {
       paintCup(clock);
       cup.drawn = clock;
     } else if (!cupBusy && cup.drawn !== 0) {
       paintCup(clock);
       cup.drawn = 0;
     }
-    if (cupBusy) moving = true;
-    let onlySteam = !moving || (cup.ripples.length === 0 && cup.x === cup.tx && cup.y === cup.ty);
-    if (swept || noteMoving) {
+    const spillBusy = spill.tick(now, dt);
+    if (cupBusy || spillBusy) moving = true;
+    let onlySteam = !moving || (!cupDynamic && !cupPosMoving && !spillBusy && cup.x === cup.tx && cup.y === cup.ty);
+    if (swept || noteMoving || spillBusy || cup.detached || cup.action || sloshActive) {
       moving = true;
       onlySteam = false;
     }
@@ -3062,7 +3540,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       book.right = book.to.right = l.book.right;
       slipState.right = l.book.slipRight;
       padRect = null;
+      spill.layout(l.vw, l.vh, l.u);
       if (!l.show) {
+        spill.clearAirborne();
+        if (cup.detached || cup.action) {
+          cup.detached = false;
+          cup.lift = 0;
+          cup.action = null;
+          cup.sloshX = cup.sloshY = cup.sloshVx = cup.sloshVy = cup.vx = cup.vy = 0;
+          syncCoasterVisual();
+        }
         cancelAnimationFrame(raf);
         clearTimeout(steamTimer);
         steamTimer = 0;
@@ -3076,7 +3563,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // The cup at life size needs its coaster's width of table; with less, it is a smaller cup.
       cup.k = clamp((margin / l.u - RIM - CUP_GAP + CUP_BLEED) / (2 * COASTER_R), 0.6, 1);
       cupSprite.size = CUP_SPRITE * cup.k;
-      for (const s of [cupSprite, penSprite, ...petals.map((p) => p.sprite)]) fit(s);
+      coasterSprite.size = COASTER_SPRITE * cup.k;
+      for (const s of [coasterSprite, cupSprite, penSprite, ...petals.map((p) => p.sprite)]) fit(s);
 
       if (!audio.placed) {
         // Above the pen, in the middle of the table left of the open spread: across the book from the cup.
@@ -3093,11 +3581,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         cup.ty = l.top + 62 * l.u;
         cup.placed = true;
       }
+      if (cup.detached || cup.action) {
+        cup.tx = cup.coasterX;
+        cup.ty = cup.coasterY;
+        cup.detached = false;
+        cup.lift = 0;
+        cup.action = null;
+        cup.sloshX = cup.sloshY = cup.sloshVx = cup.sloshVy = cup.vx = cup.vy = 0;
+      }
       cup.tx = clamp(cup.tx, cb.x0, cb.x1);
       cup.ty = clamp(cup.ty, cb.y0, cb.y1);
-      cup.x = cup.tx;
-      cup.y = cup.ty;
+      cup.x = cup.coasterX = cup.tx;
+      cup.y = cup.coasterY = cup.ty;
+      syncCoasterVisual();
       place(cupSprite, cup.x, cup.y);
+      place(coasterSprite, cup.coasterX, cup.coasterY);
       placeNote();
       paintCupStill();
       paintCup(clock);
@@ -3136,6 +3634,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     },
     book(left, right, slipRight, turning) {
       if (turning && slipState.out) setSlip(false);
+      if (turning && cup.action && cup.action.kind !== "returning") {
+        if (cup.action.kind === "landing") {
+          spill.stampRing(cup.action.x, cup.action.y, CUP_FOOT_R * cup.k, cup.action.angle, api.reduced());
+        }
+        startCupReturn();
+        wake();
+      }
       // Picked up to write on a page that is no longer open: the pen goes back to the table.
       if (pen.poised && !sketchPad()) putBack();
       if (slipRight !== slipState.right) {
@@ -3156,12 +3661,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     cup() {
       cupLight.x = cup.x;
       cupLight.y = cup.y;
-      cupLight.amount = L.show ? 1 : 0;
+      cupLight.amount = L.show ? mix(1, 0.35, clamp(cup.lift, 0, 1)) : 0;
       cupLight.radius = COASTER_R * cup.k;
       return cupLight;
     },
     dispose() {
       disposed = true;
+      spill.dispose();
       document.removeEventListener("visibilitychange", onVisibility);
       cancelAnimationFrame(raf);
       clearTimeout(steamTimer);

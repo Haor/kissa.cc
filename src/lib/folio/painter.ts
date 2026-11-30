@@ -92,6 +92,7 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
 
   // Shadows, fills and rules, in document order.
   const far = box.width + 4096;
+  const multiplyCanvases: Array<{ el: HTMLCanvasElement; r: DOMRect }> = [];
   for (const el of Array.from(face.querySelectorAll<HTMLElement>("*"))) {
     if (skip(el)) continue;
     const cs = getComputedStyle(el);
@@ -100,7 +101,10 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     if (r.width === 0 && r.height === 0) continue;
 
     if (el instanceof HTMLCanvasElement) {
-      if (el.width > 0 && el.height > 0) ctx.drawImage(el, r.left, r.top, r.width, r.height);
+      if (el.width > 0 && el.height > 0) {
+        if (cs.mixBlendMode === "multiply") multiplyCanvases.push({ el, r });
+        else ctx.drawImage(el, r.left, r.top, r.width, r.height);
+      }
       continue;
     }
 
@@ -187,6 +191,14 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     }
   }
   range.detach();
+  if (multiplyCanvases.length) {
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    for (const { el, r } of multiplyCanvases) {
+      ctx.drawImage(el, r.left, r.top, r.width, r.height);
+    }
+    ctx.restore();
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return out;
 }
