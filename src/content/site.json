@@ -84,7 +84,7 @@
     "folio": "03 · instagram",
     "title": "Instagram",
     "handle": "@haor233",
-    "note": "Frames I keep — one frame every three seconds.",
+    "note": "Frames I keep — a new one every three seconds.",
     "link": { "label": "Open Instagram", "href": "https://www.instagram.com/haor233/" },
     "label": "A strip of 35mm film as a contact print, five frames in one ink",
     "action": "next frame →",
@@ -132,7 +132,7 @@
     "guess": "guess",
     "thinking": "thinking ...",
     "pass": "pass",
-    "guesses": ["daydream", "pour-over", "late_night_fix", "quiet_tool", "afternoon_light", "half_a_thought", "one_more_draft"],
+    "guesses": ["daydream", "hand_drip", "late_night_fix", "quiet_tool", "afternoon_light", "half_a_thought", "one_more_draft"],
     "prev": "← Prev",
     "page": "05",
     "next": "Next →"
@@ -141,7 +141,7 @@
     "folio": "06 · steam",
     "title": "Steam",
     "handle": "haor233",
-    "note": "What I'm playing — move the cursor to play.",
+    "note": "What I'm playing — move the pointer to jump in.",
     "link": { "label": "Open Steam", "href": "https://steamcommunity.com/id/haor233/" },
     "label": "A small shooting game printed in ink; move the pointer over it to play",
     "score": "SCORE",
@@ -164,7 +164,7 @@
       },
       {
         "title": "Nexus",
-        "note": "VRChat friends activity feed.",
+        "note": "Activity feed for VRChat friends.",
         "links": [
           { "label": "Live", "href": "https://nexus.114514.pro/" },
           { "label": "Source", "href": "https://github.com/Haor/vrc_nexus" }
@@ -184,7 +184,7 @@
         "links": [{ "label": "Source", "href": "https://github.com/Haor/avatar-publisher-frontend" }]
       }
     ],
-    "vellumLabel": "A slip of vellum taped to the page along one edge; turn it back to read the note under it",
+    "vellumLabel": "A proof slip taped to the page along one edge; fold it back to read the note underneath",
     "vellum": {
       "print": "specimen · 07",
       "count": "note {n} / {of}",
@@ -201,7 +201,7 @@
   },
   "gear": {
     "folio": "08 · gear",
-    "intro": "The hardware bridging the desk, the lens and the virtual world.",
+    "intro": "Hardware across the desk, the lens, and the virtual world.",
     "tagLabel": "A two-sided kraft equipment tag on a cotton string; brush it to make it swing, press it to flip it over",
     "tag": {
       "head": "GEAR",
@@ -244,7 +244,7 @@
   },
   "notes": {
     "folio": "09 · notes",
-    "intro": "A blank page for the afternoon — sketch something, or just pause.",
+    "intro": "A quiet page for the afternoon — sketch something, or just pause.",
     "label": "A dot-grid page to draw on with the mouse or a finger; a small cat is already sketched in its lower corner",
     "undo": "Undo",
     "save": "Save",
@@ -256,7 +256,7 @@
   },
   "contact": {
     "folio": "10 · contact",
-    "intro": "Until next afternoon — always happy to hear from a passerby.",
+    "intro": "Until another afternoon — always happy to hear from a passerby.",
     "postmarkLabel": "A perforated postage stamp with a coffee cup on it; press it to postmark it with today's date",
     "postmark": {
       "head": "KISSA POST",
@@ -287,7 +287,7 @@
   "back": {
     "mark": "喫茶",
     "site": "KISSA.CC · NO. 03",
-    "restart": "↺ Open from start"
+    "restart": "↺ Open from the start"
   },
   "desk": {
     "cup": {
