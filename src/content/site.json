@@ -184,6 +184,12 @@
         "links": [{ "label": "Source", "href": "https://github.com/Haor/avatar-publisher-frontend" }]
       }
     ],
+    "vellumLabel": "A slip of vellum taped to the page along one edge; turn it back to read the note under it",
+    "vellum": {
+      "print": "specimen · 07",
+      "count": "note {n} / {of}",
+      "notes": ["built slowly, by hand", "small tools, kept quiet", "first draft, still running", "made for an afternoon"]
+    },
     "moreLabel": "Friends & Archive",
     "more": [
       { "title": "MC Localizer", "by": "by triturbo", "byIsHandle": false, "href": "https://mc-localizer.triturbo.dev/" },
@@ -196,6 +202,8 @@
   "gear": {
     "folio": "08 · gear",
     "intro": "The hardware bridging the desk, the lens and the virtual world.",
+    "tagLabel": "A kraft inspection tag on a cotton string; brush it to make it swing, press it to stamp it",
+    "tag": { "head": "GEAR", "line": "INSPECTED", "stamp": "OK ✓" },
     "groups": [
       {
         "label": "Workstation",
@@ -230,7 +238,7 @@
   "notes": {
     "folio": "09 · notes",
     "intro": "A blank page for the afternoon — sketch something, or just pause.",
-    "label": "A dot-grid page to draw on with the mouse or a finger",
+    "label": "A dot-grid page to draw on with the mouse or a finger; a small cat is already sketched in its lower corner",
     "undo": "Undo",
     "clear": "Clear",
     "prev": "← Prev",
@@ -240,6 +248,14 @@
   "contact": {
     "folio": "10 · contact",
     "intro": "Until next afternoon — always happy to hear from a passerby.",
+    "postmarkLabel": "A perforated postage stamp with a coffee cup on it; press it to postmark it with today's date",
+    "postmark": {
+      "head": "KISSA POST",
+      "foot": "00 · KISSA.CC",
+      "hint": "press to postmark",
+      "ring": "KISSA",
+      "ringFoot": "AFTERNOON"
+    },
     "contactLabel": "direct contact",
     "contacts": [
       { "key": "email", "value": "i@haor.cc", "href": "mailto:i@haor.cc", "copy": "" },

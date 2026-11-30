@@ -4,6 +4,11 @@
  * the visit (leave the page and they are still there on return), and "Undo"
  * and "Clear" under the page take them back.
  *
+ * The page is not found empty: a cat is already sketched in its lower right
+ * corner, by the same nib (see cat.ts). The reader's lines are kept apart
+ * from it. "Undo" takes back the reader's last line; with none left, it takes
+ * the cat away whole. "Clear" leaves a blank sheet.
+ *
  * The page is drawn on with the pointer, or with the brass pen from the
  * table: its point writes here too (folio:nib). Pressed to the paper, the
  * pen begins as the pointer does, with a little pool of ink; carried in from
@@ -12,6 +17,7 @@
 
 import type { Nib } from "../folio/bus";
 import { sound } from "../sound";
+import { catStrokes } from "./cat";
 import { clamp, ink, lerp, smooth, type Draw, type Maker, type Point } from "./runtime";
 
 const GRID = 11; // dot pitch, logical units
@@ -22,11 +28,16 @@ const FINE = 0.75;
 /** How far a line that began in passing runs before it has its full width, logical units. */
 const ONSET = 16;
 
-type Dab = { x: number; y: number; w: number };
+/** One touch of the nib: where, and how wide the line is there. */
+export type Dab = { x: number; y: number; w: number };
 type Stroke = Dab[];
 
 export const sketchpad: Maker = (host) => {
+  /** The reader's lines. */
   const strokes: Stroke[] = [];
+  /** The cat is still on the page; its strokes at the present size. */
+  let sitting = true;
+  let cat: Stroke[] = [];
   let current: Stroke | null = null;
   let grid: HTMLCanvasElement | null = null;
   let page: HTMLCanvasElement | null = null;
@@ -109,7 +120,7 @@ export const sketchpad: Maker = (host) => {
     const [c] = layer(d, page);
     page = c;
     const ctx = penOn(d);
-    for (const s of strokes) {
+    for (const s of [...cat, ...strokes]) {
       for (let i = 0; i < s.length; i++) span(ctx, s, i);
       finish(ctx, s);
     }
@@ -184,6 +195,8 @@ export const sketchpad: Maker = (host) => {
         for (const s of strokes) for (const dab of s) Object.assign(dab, { x: dab.x * k, y: dab.y * k, w: dab.w * Math.sqrt(k) });
       }
       size = d;
+      // The cat is drawn afresh for the page as it is now.
+      cat = sitting ? catStrokes(d.w, d.h) : [];
       rule(d);
       replay(d);
     },
@@ -220,9 +233,17 @@ export const sketchpad: Maker = (host) => {
     },
     act(name) {
       if (!size) return;
-      if (name === "undo") strokes.pop();
-      else if (name === "clear") strokes.length = 0;
-      else return;
+      if (name === "undo") {
+        // The reader's own lines go first, one at a time; then the cat, whole.
+        if (strokes.length) strokes.pop();
+        else sitting = false;
+      } else if (name === "clear") {
+        strokes.length = 0;
+        sitting = false;
+      } else {
+        return;
+      }
+      if (!sitting) cat = [];
       current = null;
       sound.strokeEnd();
       replay(size);

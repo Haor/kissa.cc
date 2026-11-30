@@ -23,10 +23,10 @@
 | 04 GitHub | `@Haor` | 52 周 × 7 天的炭褐墨点（分两行各 26 周）；悬停读出当天，点击盖一枚新墨点（存入 `localStorage`） |
 | 05 Hugging Face | `@haor` | 六层网络的前向传播线图；悬停输入节点、点击或 `run pass →` 触发一轮并打出结果 |
 | 06 Steam | `haor233` | 纸上的小射击游戏：无人时自动演示，指针移入（或手指触碰）即接管，翻走自动暂停 |
-| 07 Works | 四个项目与两行附注 | — |
-| 08 Gear | 设备清单 | — |
-| 09 Notes | 点阵涂鸦页 | 可用鼠标或手指作画，也可把桌上的黄铜笔拿过来用笔尖画；笔速决定粗细；`Undo` / `Clear`；本次访问期间保留 |
-| 10 Contact | 联络方式与落款 | — |
+| 07 Works | 四个项目与两行附注 | 一张硫酸纸样张片，左缘用纸胶带粘在页上；指针靠近右下角，纸角微微翘起；点一下把它折翻过去，露出纸下的一行铅笔小注（四句轮换），再点一下放平 |
+| 08 Gear | 设备清单 | 右上角一枚系棉绳的牛皮纸检定吊牌；指针扫过它会绕绳结摆动，影子跟着移动；点一下在签核框里盖上赤陶色 `OK ✓`，再点一下揭掉（存入 `localStorage`） |
+| 09 Notes | 点阵涂鸦页 | 右下角已有一只钢笔速写的咖啡馆小猫，用的是同一支笔尖；可用鼠标或手指在旁边作画，也可把桌上的黄铜笔拿过来用笔尖画；笔速决定粗细；`Undo` 先逐笔撤回访客的线，撤完后把猫整只拿掉，`Clear` 清成白纸；本次访问期间保留 |
+| 10 Contact | 联络方式与落款 | 一枚齿孔邮票（细线咖啡杯）；指针移上去，右下角卷起；点一下手盖邮戳：带当天日期的圆戳和四道波浪线，从邮票压到纸上，每次角度不同（存入 `localStorage`） |
 
 ## 桌面上的物件
 
@@ -140,7 +140,7 @@ page → Folio
 | [`src/lib/folio/painter.ts`](src/lib/folio/painter.ts) | DOM 页面 → Canvas2D 纹理（文字、纯色背景、实线与点线边框、外投影、`<canvas>`；不绘制伪元素） |
 | [`src/lib/folio/model.ts`](src/lib/folio/model.ts) | 纸叶与页面的对应关系、窄屏的取景页、封面卡外檐的宽度 |
 | [`src/lib/folio/bus.ts`](src/lib/folio/bus.ts) | 手帖、页内小图、桌面物件之间的几个事件 |
-| [`src/lib/widgets/`](src/lib/widgets/) | 页内小图：`runtime.ts` 是共用的尺寸、时钟与指针换算，其余每个文件一幅 |
+| [`src/lib/widgets/`](src/lib/widgets/) | 页内小图：`runtime.ts` 是共用的尺寸、时钟与指针换算，`paper.ts` 是 07 / 08 / 10 三张纸片共用的折痕、投影、弹簧与印泥磨损，`cat.ts` 是 Page 09 那只猫的笔画，其余每个文件一幅 |
 | [`src/lib/desk/desk.ts`](src/lib/desk/desk.ts) | 咖啡杯、黄铜笔、花瓣、小票 |
 | [`src/lib/sound.ts`](src/lib/sound.ts) | Web Audio 合成音效 |
 

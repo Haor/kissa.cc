@@ -6,11 +6,14 @@ import { contactSheet } from "@/lib/widgets/contact-sheet";
 import { forwardPass } from "@/lib/widgets/forward-pass";
 import { invaders } from "@/lib/widgets/invaders";
 import { petal } from "@/lib/widgets/petal";
+import { postmark } from "@/lib/widgets/postmark";
 import { mountWidget, type Maker } from "@/lib/widgets/runtime";
 import { sketchpad } from "@/lib/widgets/sketchpad";
+import { tag } from "@/lib/widgets/tag";
 import { telegraph } from "@/lib/widgets/telegraph";
+import { vellum } from "@/lib/widgets/vellum";
 
-const MAKERS = { telegraph, contactSheet, commitGrid, forwardPass, invaders, sketchpad, petal } satisfies Record<string, Maker>;
+const MAKERS = { telegraph, contactSheet, commitGrid, forwardPass, invaders, sketchpad, petal, vellum, tag, postmark } satisfies Record<string, Maker>;
 
 type Props = {
   kind: keyof typeof MAKERS;

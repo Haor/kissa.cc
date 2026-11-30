@@ -1078,6 +1078,8 @@
         "folio",
         "intro",
         "projects",
+        "vellumLabel",
+        "vellum",
         "moreLabel",
         "more",
         "prev",
@@ -1140,6 +1142,50 @@
           },
           "minItems": 1,
           "maxItems": 4
+        },
+        "vellumLabel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the vellum slip is (aria-label of the drawing)."
+        },
+        "vellum": {
+          "type": "object",
+          "description": "The slip of vellum taped into the page, and the pencil note under it.",
+          "required": [
+            "print",
+            "count",
+            "notes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "print": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Small print on the vellum, e.g. \"specimen · 07\"."
+          },
+            "count": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Line under the note; {n} is the number of the note, {of} how many there are."
+          },
+            "notes": {
+            "type": "array",
+            "description": "Pencil notes under the vellum, one for each time it is turned back. At most 26 characters each.",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/definitions/text"
+            }
+          }
+          }
         },
         "moreLabel": {
           "$ref": "#/definitions/text"
@@ -1206,6 +1252,8 @@
       "required": [
         "folio",
         "intro",
+        "tagLabel",
+        "tag",
         "groups",
         "prev",
         "page",
@@ -1218,6 +1266,50 @@
         },
         "intro": {
           "$ref": "#/definitions/text"
+        },
+        "tagLabel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the hanging tag is (aria-label of the drawing)."
+        },
+        "tag": {
+          "type": "object",
+          "description": "The inspection tag hung in the upper corner of the page.",
+          "required": [
+            "head",
+            "line",
+            "stamp"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "head": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Large line on the tag, e.g. \"GEAR\". Capitals; at most 6 characters."
+          },
+            "line": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Small line under it, e.g. \"INSPECTED\". At most 10 characters."
+          },
+            "stamp": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "What the stamp prints in the sign-off box, e.g. \"OK ✓\". At most 5 characters."
+          }
+          }
         },
         "groups": {
           "type": "array",
@@ -1337,6 +1429,8 @@
       "required": [
         "folio",
         "intro",
+        "postmarkLabel",
+        "postmark",
         "contactLabel",
         "contacts",
         "copyLabel",
@@ -1353,6 +1447,68 @@
         },
         "intro": {
           "$ref": "#/definitions/text"
+        },
+        "postmarkLabel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "What the postage stamp is (aria-label of the drawing)."
+        },
+        "postmark": {
+          "type": "object",
+          "description": "The postage stamp above the contact rows, and its postmark.",
+          "required": [
+            "head",
+            "foot",
+            "hint",
+            "ring",
+            "ringFoot"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "head": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Line at the head of the stamp, e.g. \"KISSA POST\". At most 12 characters."
+          },
+            "foot": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Line at the foot of the stamp, e.g. \"00 · KISSA.CC\". At most 14 characters."
+          },
+            "hint": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Faint caption beside the stamp until it is postmarked."
+          },
+            "ring": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Lettering along the top of the postmark ring, e.g. \"KISSA\". At most 8 characters."
+          },
+            "ringFoot": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/text"
+              }
+            ],
+            "description": "Lettering along the foot of the postmark ring. At most 10 characters."
+          }
+          }
         },
         "contactLabel": {
           "$ref": "#/definitions/text"

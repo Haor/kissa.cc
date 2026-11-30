@@ -917,6 +917,17 @@ html.js .face[data-face="cover"] {
   padding-bottom: calc(var(--u) * 24);
 }
 
+/* The vellum slip: in the middle of the open paper between the works and the rows below. */
+.viz--vellum {
+  height: calc(var(--u) * 96);
+  margin: auto 0;
+  cursor: pointer;
+}
+
+.viz--vellum + .more {
+  margin-top: 0;
+}
+
 .short-rule {
   display: block;
   width: calc(var(--u) * 24);
@@ -976,6 +987,20 @@ html.js .face[data-face="cover"] {
 }
 
 /* ----------------------------------------------------------- page 08 */
+
+/* The inspection tag hangs in the upper outer corner; the opening lines keep clear of it. */
+.face .viz--tag {
+  position: absolute;
+  top: calc(var(--u) * 14);
+  right: calc(var(--u) * 20);
+  width: calc(var(--u) * 96);
+  height: calc(var(--u) * 92);
+  cursor: pointer;
+}
+
+.face--gear .intro {
+  max-width: calc(var(--u) * 240);
+}
 
 .spec + .spec {
   margin-top: calc(var(--u) * 28);
@@ -1057,6 +1082,21 @@ html.js .face[data-face="cover"] {
 
 .contact + .closing {
   margin-top: 0 !important;
+}
+
+/* The postage stamp: alone in the open paper between the greeting and the rows. */
+.viz--postmark {
+  position: relative;
+  /* The greeting above carries its own margin: lifted, the stamp has the same air above and below. */
+  top: calc(var(--u) * -12);
+  width: calc(var(--u) * 256);
+  height: calc(var(--u) * 146);
+  margin: auto;
+  cursor: pointer;
+}
+
+.viz--postmark + .contact {
+  margin-top: 0;
 }
 
 .closing {
@@ -1425,6 +1465,14 @@ html.js .face[data-face="cover"] {
 
   .face .viz--petal {
     right: calc(var(--u) * 10);
+  }
+
+  .face .viz--tag {
+    right: calc(var(--u) * 12);
+  }
+
+  .face--gear .intro {
+    max-width: calc(var(--u) * 196);
   }
 
   /* One page at a time: both links take the foot, the sound switch a line of its own above it. */

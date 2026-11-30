@@ -61,6 +61,8 @@
   "works": {                                          // Page 07
     "folio", "intro",
     "projects": [{ "title", "note", "links": [{ "label", "href" }] }],   // 最多 4 个，label 后自动加 ↗
+    "vellumLabel",                                    // 硫酸纸样张片的无障碍说明
+    "vellum": { "print", "count", "notes": [] },      // 片上的小字、小注下的编号（{n} / {of} 会被替换）、纸下轮换的铅笔小注（每句不超过 26 个字符）
     "moreLabel",
     "more": [{ "title", "by", "byIsHandle", "href" }],                   // 最多 2 行；byIsHandle 为 false 时 by 用更浅的墨色
     "prev", "page", "next"
@@ -68,6 +70,8 @@
 
   "gear": {                                           // Page 08
     "folio", "intro",
+    "tagLabel",                                       // 检定吊牌的无障碍说明
+    "tag": { "head", "line", "stamp" },               // 吊牌上的大字、小字，签核框里盖的章（OK ✓）
     "groups": [{ "label", "rows": [{ "key", "value" }] }],
     "prev", "page", "next"
   },
@@ -75,7 +79,10 @@
   "notes": { "folio", "intro", "label", "undo", "clear", "prev", "page", "next" },   // Page 09 涂鸦页
 
   "contact": {                                        // Page 10
-    "folio", "intro", "contactLabel",
+    "folio", "intro",
+    "postmarkLabel",                                  // 邮票的无障碍说明
+    "postmark": { "head", "foot", "hint", "ring", "ringFoot" },   // 邮票的票头、票脚，盖戳前的提示小字，圆戳上下两行弧形字
+    "contactLabel",
     "contacts": [{ "key", "value", "href", "copy" }], // href 非空：整行是链接；href 为空：行尾是 Copy 按钮，复制 copy
     "copyLabel", "copiedLabel",
     "closing",                                        // 页尾一行落款

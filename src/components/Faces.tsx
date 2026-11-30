@@ -200,6 +200,7 @@ function Works() {
           </li>
         ))}
       </ol>
+      <Widget kind="vellum" face="p7" label={works.vellumLabel} />
       <div className="more">
         <span className="short-rule" aria-hidden="true" />
         <h2 className="subhead">{works.moreLabel}</h2>
@@ -228,8 +229,9 @@ function Works() {
 function Gear() {
   const { gear } = site;
   return (
-    <section className="face" data-face="p8" data-paper="ivory" data-side="right" id="p8" aria-label="Page 08, gear">
+    <section className="face face--gear" data-face="p8" data-paper="ivory" data-side="right" id="p8" aria-label="Page 08, gear">
       <p className="pagehead">{gear.folio}</p>
+      <Widget kind="tag" face="p8" label={gear.tagLabel} />
       <p className="intro">{gear.intro}</p>
       {gear.groups.map((g) => (
         <div className="spec" key={g.label}>
@@ -278,6 +280,7 @@ function Contact() {
     <section className="face" data-face="p10" data-paper="oat" data-side="right" id="p10" aria-label="Page 10, contact">
       <p className="pagehead">{contact.folio}</p>
       <p className="intro intro--lead">{contact.intro}</p>
+      <Widget kind="postmark" face="p10" label={contact.postmarkLabel} />
       <div className="contact">
         <p className="section">
           <span className="section-rule" aria-hidden="true" />
