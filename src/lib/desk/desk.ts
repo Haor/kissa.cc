@@ -1,8 +1,9 @@
 /**
  * Things on the table beside the folio: a cup of coffee on a linen coaster,
- * a thin brass pen, a few fallen petals, and a receipt tucked under the
- * right-hand pages. They lie between the table and the light, so the same
- * leaf shadows cross them.
+ * a thin brass pen, the sound switch (a pocket tape player, or a case of
+ * earbuds), a few fallen petals, and a receipt tucked under the right-hand
+ * pages. They lie between the table and the light, so the same leaf shadows
+ * cross them.
  *
  * Each object is its own small canvas, moved by a CSS transform and redrawn
  * only when its own look changes. The objects sit in a layer that takes no
@@ -82,18 +83,57 @@ const PETAL_GAP = 16;
 const SWEEP = 1800;
 const PEN_LEN = 270;
 const PEN_R = 5.2;
-/** Table kept in the pen's canvas around it, wide enough for the standing pen's cast shadow. */
+/** Table kept in the pen's canvas around it, wide enough for the standing pen's cast shadow at any angle. */
 const PEN_ROOM = 90;
-/** How a right-handed writer holds a pen: nib pointing up-left (~10:10), barrel extending down-right. */
-const PEN_WRITE = -2.52;
-/** Upright pitch (radians, ~55°) when held in the hand to write, and overhead camera height (units). */
-const PEN_PITCH_MAX = 0.96;
-const PEN_EYE = 1150;
+/**
+ * How a right-handed writer holds a pen: its point to the upper left (about
+ * ten o'clock), the barrel running down to the right at some 24°. The light
+ * falls at 52°, so the shadow of the raised barrel leaves it at a clear angle.
+ */
+const PEN_WRITE = -2.73;
+/**
+ * In the hand the pen stands at this pitch off the paper (radians, about
+ * 45°: an ordinary writing hold), and is seen from this height above its
+ * point (units). From there the raised cap is drawn about 1.3 times as wide
+ * as the point end, the rings round the barrel bend a little, and the end of
+ * the cap, seen well from the side, is a narrow ellipse about half as deep
+ * as it is wide. A steeper pitch turns that end to the eye as a near circle,
+ * which a barrel this slender does not bear out.
+ */
+const PEN_PITCH_MAX = 0.79;
+const PEN_EYE = 800;
+/** How far above the paper the point waits while the pen is in the hand and not writing. */
+const PEN_HOVER = 10;
+/** The bevel round the end of the cap: how far along the pen it runs, and how far in from the barrel. */
+const PEN_BEVEL = { along: 1.4, inward: 0.9 };
 /** How far the cover card stands out past the pages of the open book. */
 const RIM = 2.5;
 /** How far into the page the point of a pen carried in from the table goes before it writes, and the hand speed (units a second) under which it comes down. */
 const NIB_INSET = 12;
 const NIB_SPEED = 900;
+/**
+ * The two sound switches (units): how much table each covers, and how far it
+ * lies turned from square on it.
+ */
+const AUDIO_SHAPE = {
+  player: { w: 64, h: 94, turn: -0.11 },
+  airpods: { w: 82, h: 60, turn: 0.08 },
+} as const;
+type AudioModel = keyof typeof AUDIO_SHAPE;
+/** Where the reader's choice between the two is kept. */
+const AUDIO_KEY = "kissa:audio-prop";
+/** Canvas of the switch, wide enough for its shadow. */
+const AUDIO_SPRITE = 200;
+/** Oak kept clear between the book and the switch. */
+const AUDIO_GAP = 12;
+/**
+ * The case of earbuds. seam: where the lid meets the case, from the middle
+ * (the lid is under a third of its height). depth: the case from front to
+ * back, which is how deep the hollow of the lid is seen when it lies open.
+ * swing: how far the lid turns back on its hinge (radians, about 100°).
+ * rise: how much farther up the table the open lid reaches than the shut case.
+ */
+const AIRPODS = { seam: -11, depth: 29.4, swing: 1.75, rise: 10 };
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
@@ -669,7 +709,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     hintTimer: 0,
     // 0 nib touching oak/paper .. 1 nib hovering above the page ready to write.
     lift: 0,
-    // 0 lying flat on the oak .. 1 pitched upright (~55°) in the writer's hand.
+    // 0 lying flat on the oak .. 1 pitched upright (PEN_PITCH_MAX) in the writer's hand.
     pitch: 0,
     // Carried over the book: it no longer slides on the table, its point follows the hand.
     carried: false,
@@ -687,19 +727,26 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   };
 
   type Stops = Array<[number, string]>;
-  /** Shading across a cylinder lying on the table at angle a, as gradient stops from one side to the other. */
-  function cylinder(a: number, dark: number[], base: number[], bright: number[], gloss: number): Stops {
-    // Across the pen, n = (−sin a, cos a); how far the light leans to that side.
+  /**
+   * Shading across the pen, as gradient stops from one side to the other.
+   * a: its angle on the table. theta: how far it is pitched up off the table;
+   * the side of the barrel turned to the eye then faces along the pen as well
+   * as up, and takes the light from there.
+   */
+  function cylinder(a: number, theta: number, dark: number[], base: number[], bright: number[], gloss: number): Stops {
+    // The light in the frame of the pen: along it towards the point, and across it, n = (−sin a, cos a).
+    const along = LIGHT.x * Math.cos(a) + LIGHT.y * Math.sin(a);
     const lean = LIGHT.x * -Math.sin(a) + LIGHT.y * Math.cos(a);
+    const top = along * Math.sin(theta) + LIGHT.z * Math.cos(theta);
     const hx = lean;
-    const hz = LIGHT.z + 1;
+    const hz = top + Math.cos(theta);
     const hl = Math.hypot(hx, hz);
     const stops: Stops = [];
     for (let i = 0; i <= 10; i++) {
       const t = i / 10;
       const y = t * 2 - 1;
       const z = Math.sqrt(Math.max(0, 1 - y * y));
-      const diffuse = clamp(y * lean + z * LIGHT.z, 0, 1);
+      const diffuse = clamp(y * lean + z * top, 0, 1);
       const spec = Math.pow(clamp((y * hx + z * hz) / hl, 0, 1), 60) * gloss;
       const rim = 0.12 * Math.pow(1 - z, 2) * (y * lean < 0 ? 1 : 0.3);
       const c = [0, 1, 2].map((k) => {
@@ -716,6 +763,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
    * barrel of aged champagne brass with a satin, brushed finish, a grip of
    * dark oiled walnut, a brass cone and a fine steel point, and a slim brass
    * clip along the cap.
+   *
+   * It is a turned piece: every line across it is a ring round its axis.
+   * Lying on the table a ring is seen edge on, as a straight line. In the
+   * hand the pen is pitched up from its point and seen from above the point:
+   * each ring is then a circle in space, and every point of it is carried to
+   * the page through that one eye. So the rings open into ellipses, wider
+   * and a little flatter the nearer they are to the eye, the barrel shortens,
+   * and the end of the cap shows as much of its face as that pitch allows,
+   * all by the one rule. What stands between two rings is the band between
+   * their near halves.
    */
   const PEN_GRIP = 44;
   const PEN_CONE = 26;
@@ -733,59 +790,108 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const theta = pitch * PEN_PITCH_MAX;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
-    // Nib height above paper: 0 when touching paper (drawing or resting), ~11u when poised hovering.
-    const zNib = up * 11;
+    // Height of the point above the paper: none while it writes or rests, PEN_HOVER while it waits.
+    const zNib = up * PEN_HOVER;
 
-    // Half-width of the pen at a point along its true 3D length (-half cap .. +half nib).
+    // Half-width of the pen at a point along its true length (−half cap .. +half point).
     const radius = (x: number) =>
       x <= cone0 ? PEN_R : x <= half - PEN_POINT ? mix(PEN_R, 1.7, (x - cone0) / PEN_CONE) : mix(1.7, 0.45, (x - (half - PEN_POINT)) / PEN_POINT);
-    // Overhead pinhole projection anchored at the nib (+half stays pinned at +half for any pitch).
-    const zAt = (x: number) => zNib + (half - x) * sinT;
-    const perspAt = (x: number) => PEN_EYE / (PEN_EYE - zAt(x));
-    const pxAt = (x: number) => half - (half - x) * cosT * perspAt(x);
+    /**
+     * Where a point of the pen is seen, and how much larger than life. x:
+     * along its length. r: how far from its axis. phi: where round it, 0 at
+     * one edge of the barrel as it is seen, π/2 on its ridge, π at the other
+     * edge, and on round its far side.
+     *
+     * The eye is PEN_EYE above the point of the pen, which so stays at +half
+     * at every pitch; what is higher than the point is nearer the eye, and
+     * larger. Lying flat the pen is seen square on, like everything else on
+     * the table: the round of the barrel counts as height only as the pen is
+     * raised. Lifted off the paper, all of it is nearer by the same amount.
+     */
+    const nearer = PEN_EYE / (PEN_EYE - zNib);
+    const see = (x: number, r: number, phi: number): [number, number, number] => {
+      const d = half - x;
+      const out = r * Math.sin(phi);
+      const k = (PEN_EYE / (PEN_EYE - (d * sinT + out * cosT * pitch))) * nearer;
+      return [half - (d * cosT - out * sinT) * k, -r * Math.cos(phi) * k, k];
+    };
+    // The axis and the edge of the barrel there.
+    const perspAt = (x: number) => see(x, 0, 0)[2];
+    const pxAt = (x: number) => see(x, 0, 0)[0];
     const rAt = (x: number) => radius(x) * perspAt(x);
+    // How long an axis unit is on the canvas there, and by how much a fine line is widened to stay a line.
+    const foreAt = (x: number) => cosT * perspAt(x);
+    const thick = (x: number, least: number) => Math.max(1, least / foreAt(x));
+    const ARC = 12;
+    /** The near half of the ring round the pen at x, from one edge of the barrel over its ridge to the other. */
+    const nearArc = (x: number, back: boolean): void => {
+      const r = radius(x);
+      for (let i = 0; i <= ARC; i++) {
+        const [px, py] = see(x, r, ((back ? ARC - i : i) / ARC) * Math.PI);
+        ctx.lineTo(px, py);
+      }
+    };
+    /** The surface between the rings at x0 and x1 (x1 nearer the point). */
+    const band = (x0: number, x1: number): void => {
+      ctx.beginPath();
+      nearArc(x1, false);
+      nearArc(x0, true);
+      ctx.closePath();
+    };
 
-    const brass = cylinder(a, [124, 106, 78], [186, 166, 132], [224, 211, 184], 0.36);
-    const walnut = cylinder(a, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
-    const steel = cylinder(a, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
+    const brass = cylinder(a, theta, [124, 106, 78], [186, 166, 132], [224, 211, 184], 0.36);
+    const walnut = cylinder(a, theta, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
+    const steel = cylinder(a, theta, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
+    const clipBrass = cylinder(a, theta, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42);
     const grad = (stops: Stops, r: number) => {
       const g = ctx.createLinearGradient(0, -r, 0, r);
       for (const [t, c] of stops) g.addColorStop(t, c);
       return g;
     };
 
+    // Lying flat, the end of the cap shows its rounded corners. Raised, the
+    // corners are a bevel seen in the round: the barrel ends where the bevel
+    // begins, and the bevel runs in to the flat end of the cap.
+    const raised = smooth(0, 0.35, pitch);
+    const corner = 2.6 * (1 - raised);
+    const xEnd = -half + PEN_BEVEL.along * raised;
+    const endR = PEN_R - PEN_BEVEL.inward * raised;
+    const xCap = pxAt(xEnd);
+    const rCap = rAt(xEnd);
     const outline = () => {
-      const pts: Array<[number, number]> = [];
       const steps = 28;
-      for (let i = 0; i <= steps; i++) {
-        const x = mix(-half, cone0, i / steps);
-        pts.push([pxAt(x), rAt(x)]);
-      }
-      pts.push([pxAt(half - PEN_POINT), rAt(half - PEN_POINT)]);
-      pts.push([half, rAt(half)]);
-      const xCap = pxAt(-half);
-      const rCap = rAt(-half);
-      const capRx = Math.max(2.6 * (1 - pitch), rCap * sinT * 0.92);
+      const edge = (i: number, phi: number) => {
+        const x = mix(xEnd, cone0, i / steps);
+        const [px, py] = see(x, radius(x), phi);
+        ctx.lineTo(px, py);
+      };
       ctx.beginPath();
-      ctx.moveTo(xCap + capRx * (1 - pitch), -rCap);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], -pts[i][1]);
-      for (let i = pts.length - 1; i >= 1; i--) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.lineTo(xCap + capRx * (1 - pitch), rCap);
-      if (pitch > 0.04) {
-        ctx.ellipse(xCap, 0, capRx, rCap, 0, Math.PI * 0.5, Math.PI * 1.5);
-      } else {
-        ctx.quadraticCurveTo(xCap, rCap, xCap, rCap - 2.6);
-        ctx.lineTo(xCap, -rCap + 2.6);
-        ctx.quadraticCurveTo(xCap, -rCap, xCap + 2.6, -rCap);
+      ctx.moveTo(xCap + corner, -rCap);
+      for (let i = 1; i <= steps; i++) edge(i, 0);
+      const neck = half - PEN_POINT;
+      ctx.lineTo(...(see(neck, radius(neck), 0).slice(0, 2) as [number, number]));
+      nearArc(half, false);
+      ctx.lineTo(...(see(neck, radius(neck), Math.PI).slice(0, 2) as [number, number]));
+      for (let i = steps; i >= 1; i--) edge(i, Math.PI);
+      ctx.lineTo(xCap + corner, rCap);
+      // The far half of the ring where the barrel ends.
+      const turns = 18;
+      for (let i = 0; i <= turns; i++) {
+        const [px, py] = see(xEnd, PEN_R, Math.PI * (1 + i / turns));
+        const into = Math.abs(py) - (rCap - corner);
+        const cut = into > 0 ? corner - Math.sqrt(Math.max(0, corner * corner - into * into)) : 0;
+        ctx.lineTo(px + cut, py);
       }
       ctx.closePath();
     };
 
-    // 1. Cast shadow on the oak / paper:
-    // Flat on the table -> warm 3-layer barrel shadow.
-    // Pitched upright in the hand -> true V-shaped tapered shadow anchored right at the
-    // steel nib (razor-tight contact when drawing) and fanning/softening under the raised cap.
-    if (pitch < 0.02) {
+    // 1. Its shadow. Lying on the table: three soft layers close under the
+    // barrel. In the hand: the shadow of a rod that stands on its point, cast
+    // down the light. It starts sharp and dark at the point and leaves the
+    // barrel at an angle, wider and softer the higher the pen is above it.
+    const lying = 1 - smooth(0, 0.3, pitch);
+    const standing = smooth(0.02, 0.3, pitch);
+    if (lying > 0) {
       ctx.save();
       ctx.rotate(a);
       for (const [alpha, blur, reach] of [
@@ -793,13 +899,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         [0.27 - 0.14 * up, 2.2 + 4.2 * up, 2.3 + 9 * up],
         [0.32 * (1 - up), 0.85 + 1.5 * up, 0.65 + 6 * up],
       ]) {
-        castShadow(s, `rgba(${SHADOW}, ${alpha})`, blur, SX * reach, SY * reach, () => {
+        castShadow(s, `rgba(${SHADOW}, ${(alpha * lying).toFixed(3)})`, blur, SX * reach, SY * reach, () => {
           outline();
           ctx.fill();
         });
       }
       ctx.restore();
-    } else {
+    }
+    if (standing > 0) {
       const sunX = -LIGHT.x / LIGHT.z;
       const sunY = -LIGHT.y / LIGHT.z;
       const cosA = Math.cos(a);
@@ -812,23 +919,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           x: gx * cosA + sunX * z,
           y: gx * sinA + sunY * z,
           z,
-          r: radius(x0) * (1 + 0.011 * z),
+          r: radius(x0) * (1 + 0.008 * z),
         };
       };
-      const slices = 14;
+      const slices = 18;
       for (let i = slices - 1; i >= 0; i--) {
-        const d0 = (i / slices) * PEN_LEN;
-        const d1 = ((i + 1) / slices) * PEN_LEN;
-        const p0 = shadowPt(d0);
-        const p1 = shadowPt(d1);
+        const p0 = shadowPt((i / slices) * PEN_LEN);
+        const p1 = shadowPt(((i + 1) / slices) * PEN_LEN);
         const zm = (p0.z + p1.z) * 0.5;
         const dx = p1.x - p0.x;
         const dy = p1.y - p0.y;
         const len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len;
         const ny = dx / len;
-        const blur = 0.85 + 0.072 * zm;
-        const alpha = (0.31 / (1 + 0.018 * zm)) * (0.85 + 0.15 * pitch);
+        const blur = 0.8 + 0.05 * zm;
+        const alpha = (0.34 / (1 + 0.011 * zm)) * standing;
         castShadow(s, `rgba(${SHADOW}, ${alpha.toFixed(3)})`, blur, 0, 0, () => {
           ctx.beginPath();
           ctx.moveTo(p0.x + nx * p0.r, p0.y + ny * p0.r);
@@ -839,10 +944,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           ctx.fill();
         });
       }
-      // Crisp contact shade right where the steel nib kisses the paper while writing.
+      // Where the steel point touches the paper, the shadow is a dark speck under it.
       if (zNib < 5) {
         const tip = shadowPt(0);
-        const contact = 1 - zNib / 5;
+        const contact = (1 - zNib / 5) * standing;
         castShadow(s, `rgba(${SHADOW}, ${(0.36 * contact).toFixed(3)})`, 1.1 + zNib * 0.4, 0, 0, () => {
           ctx.beginPath();
           ctx.arc(tip.x, tip.y, 1.35 + zNib * 0.15, 0, Math.PI * 2);
@@ -856,38 +961,44 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     outline();
     ctx.clip();
 
-    // 2. Barrel, walnut grip, brass cone and steel point drawn in perspective slices.
-    for (let x = -half; x < half; x += 1) {
+    // 2. Steel point, brass cone, walnut grip and brass barrel: band after
+    // band from the point back to the cap, each laid over the back of the last.
+    const lap = mix(0.15, 0.9, pitch);
+    for (let x = half - 1; x >= -half; x -= 1) {
       const xm = x + 0.5;
-      const x0 = pxAt(x);
-      const x1 = pxAt(Math.min(half, x + 1.15));
-      const r = rAt(xm);
       const stops = xm < grip0 ? brass : xm < cone0 ? walnut : xm < half - PEN_POINT ? brass : steel;
-      ctx.fillStyle = grad(stops, r);
-      ctx.fillRect(x0, -r, Math.max(0.6, x1 - x0), r * 2);
+      ctx.fillStyle = grad(stops, rAt(xm));
+      band(Math.max(-half, x - lap), x + 1);
+      ctx.fill();
     }
 
     // Brushed along its length: many fine short lines, lighter and darker than the metal.
     for (let i = 0; i < 64; i++) {
       const xStart = -half + 3 + hash(i + 90) * (grip0 + half - 30);
       const xEnd = Math.min(grip0 - 1, xStart + 14 + 60 * hash(i + 160));
-      const xm = (xStart + xEnd) * 0.5;
-      const p0 = pxAt(xStart);
-      const p1 = pxAt(xEnd);
-      const y = (hash(i + 20) * 2 - 1) * rAt(xm) * 0.9;
+      // Where round the barrel the line runs, from one edge over the ridge to the other.
+      const phi = Math.acos(-(hash(i + 20) * 2 - 1) * 0.9);
+      const [p0, y0] = see(xStart, radius(xStart), phi);
+      const [far, y1, k1] = see(xEnd, radius(xEnd), phi);
+      const p1 = Math.max(p0 + 0.5, far);
+      const wide = 0.26 * k1;
       ctx.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
-      ctx.fillRect(p0, y, Math.max(0.5, p1 - p0), 0.26 * perspAt(xm));
+      ctx.beginPath();
+      ctx.moveTo(p0, y0);
+      ctx.lineTo(p1, y1);
+      ctx.lineTo(p1, y1 + wide);
+      ctx.lineTo(p0, y0 + wide);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // Patina: where a hand has held it the brass has gone a shade deeper, in soft patches.
     for (let i = 0; i < 12; i++) {
       const x = -half + 8 + hash(i + 400) * (grip0 + half - 16);
-      const px = pxAt(x);
-      const sc = perspAt(x);
-      const y = (hash(i + 410) * 2 - 1) * rAt(x) * 0.6;
+      const [px, py, sc] = see(x, radius(x), Math.acos(-(hash(i + 410) * 2 - 1) * 0.6));
       const reach = (9 + 16 * hash(i + 420)) * Math.max(0.5, cosT) * sc;
       ctx.save();
-      ctx.translate(px, y);
+      ctx.translate(px, py);
       ctx.scale(1, 0.34 / Math.max(0.55, cosT));
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
       const deep = hash(i + 430) > 0.4;
@@ -898,87 +1009,144 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.restore();
     }
 
-    // Fine knurling on the walnut: close rings, each with a hair of light on its near side.
+    // Fine knurling on the walnut: close rings, each with a hair of light on
+    // its near side. Seen along the pen they close up, and every second one is drawn.
+    const every = Math.max(1, Math.round(0.8 / foreAt(grip0)));
+    let groove = 0;
     for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
-      const px = pxAt(x);
-      const r = rAt(x);
-      const k = Math.max(0.55, cosT * perspAt(x));
-      ctx.fillStyle = "rgba(20, 14, 9, 0.2)";
-      ctx.fillRect(px, -r, 0.36 * k, r * 2);
-      ctx.fillStyle = "rgba(190, 168, 142, 0.07)";
-      ctx.fillRect(px + 0.42 * k, -r, 0.3 * k, r * 2);
+      if (groove++ % every) continue;
+      const k = thick(x, 0.55);
+      ctx.fillStyle = `rgba(20, 14, 9, ${every > 1 ? 0.3 : 0.2})`;
+      band(x, x + 0.36 * k);
+      ctx.fill();
+      ctx.fillStyle = `rgba(190, 168, 142, ${every > 1 ? 0.11 : 0.07})`;
+      band(x + 0.42 * k, x + 0.72 * k);
+      ctx.fill();
     }
 
     // Seams: the end of the cap, where the cap meets the barrel, and the brass rings that hold the grip.
     const seam = (x: number, strength: number) => {
-      const px = pxAt(x);
-      const r = rAt(x);
-      const k = Math.max(0.6, cosT * perspAt(x));
+      const k = thick(x, 0.6);
       ctx.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
-      ctx.fillRect(px, -r, 0.44 * k, r * 2);
+      band(x, x + 0.44 * k);
+      ctx.fill();
       ctx.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
-      ctx.fillRect(px + 0.48 * k, -r, 0.36 * k, r * 2);
+      band(x + 0.48 * k, x + 0.84 * k);
+      ctx.fill();
     };
     seam(-half + 5.6, 0.8);
     seam(-half + 104, 1);
     seam(-half + 106.4, 0.55);
     for (const x of [grip0 - 2.6, cone0]) {
-      const p0 = pxAt(x);
-      const p1 = pxAt(x + 2.6);
-      const r = rAt(x + 1.3);
-      ctx.fillStyle = grad(brass, r);
-      ctx.fillRect(p0, -r, Math.max(0.8, p1 - p0), r * 2);
+      ctx.fillStyle = grad(brass, rAt(x + 1.3));
+      band(x, x + 2.6);
+      ctx.fill();
       seam(x - 0.2, 0.9);
       seam(x + 2.4, 0.6);
     }
     seam(half - PEN_POINT - 0.3, 0.7);
-    ctx.restore();
 
-    // 3. The clip: a slim bar of the same brass, sprung from the end of the cap, foreshortened with the barrel.
-    const clip0 = pxAt(-half + 7.2);
-    const clip1 = pxAt(-half + 77.2);
-    const clipScale = perspAt(-half + 42);
-    const clipH = 2.9 * clipScale;
+    // 3. The clip: a slim bar of the same brass, sprung from the end of the
+    // cap. It stands a little off the barrel along its ridge, and is
+    // foreshortened with it; its shadow lies on the cap under it.
+    const onRidge = (x: number) => see(x, radius(x) + 1.1 * pitch, Math.PI / 2);
+    const [ridge0, , k0] = onRidge(-half + 7.2);
+    const [ridge1, , k1] = onRidge(-half + 77.2);
+    const w0 = 1.45 * k0;
+    const w1 = 1.45 * k1;
+    const round = Math.max(0.35, cosT);
+    const c0 = ridge0 + w0 * round;
+    const c1 = Math.max(c0 + 1, ridge1 - w1 * round);
     const clip = () => {
       ctx.beginPath();
-      ctx.roundRect(clip0, -clipH / 2, Math.max(2, clip1 - clip0), clipH, clipH / 2);
+      ctx.moveTo(c0, -w0);
+      ctx.lineTo(c1, -w1);
+      ctx.ellipse(c1, 0, w1 * round, w1, 0, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(c0, w0);
+      ctx.ellipse(c0, 0, w0 * round, w0, 0, Math.PI / 2, Math.PI * 1.5);
+      ctx.closePath();
     };
-    castShadow(s, `rgba(${SHADOW}, 0.3)`, 1.1, SX * 1.3, SY * 1.3, () => {
+    castShadow(s, `rgba(${SHADOW}, ${0.3 + 0.08 * pitch})`, 1.1 + 0.5 * pitch, SX * (1.3 + 0.9 * pitch), SY * (1.3 + 0.9 * pitch), () => {
       clip();
       ctx.fill();
     });
+    ctx.restore();
     clip();
-    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), clipH / 2);
+    ctx.fillStyle = grad(clipBrass, Math.max(w0, w1));
     ctx.fill();
+    const [markX, , markK] = onRidge(-half + 12.4);
     ctx.fillStyle = "rgba(84, 64, 34, 0.3)";
-    ctx.fillRect(pxAt(-half + 12.4), -clipH / 2, 0.4, clipH);
+    ctx.fillRect(markX, -1.45 * markK, 0.4, 2.9 * markK);
+    const [bossX, , bossK] = onRidge(-half + 74.4);
     ctx.beginPath();
-    const bossR = 1.9 * perspAt(-half + 74.4);
-    ctx.arc(pxAt(-half + 74.4), 0, bossR, 0, Math.PI * 2);
-    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), bossR);
+    ctx.arc(bossX, 0, 1.9 * bossK, 0, Math.PI * 2);
+    ctx.fillStyle = grad(clipBrass, 1.9 * bossK);
     ctx.fill();
 
-    // 4. Raised circular brass cap end-face: invisible when lying flat, turning toward the camera as the pen stands up.
-    if (sinT > 0.04) {
-      const xCap = pxAt(-half);
-      const rCap = rAt(-half);
-      const capRx = rCap * sinT * 0.92;
-      const capFace = ctx.createRadialGradient(xCap - capRx * 0.32, -rCap * 0.32, rCap * 0.1, xCap, 0, rCap * 1.15);
-      capFace.addColorStop(0, "#ede2cb");
-      capFace.addColorStop(0.55, "#cbb892");
-      capFace.addColorStop(1, "#907b58");
+    // 4. The end of the cap: a bevel round a flat end, both turned from the
+    // same brass. They are edge on while the pen lies flat, and come into
+    // sight as it stands up. The bevel is a short cone from the end of the
+    // barrel in to the flat end, drawn facet by facet, each lit as it faces
+    // the window; the flat end, nearest the eye, is laid over it, so that
+    // on its far side it runs out to the edge and hides the bevel there.
+    // A flat face takes the light evenly, and this one is turned from the
+    // window: it is a tone darker than the ridge of the barrel.
+    if (sinT > 0.03) {
+      const along = LIGHT.x * Math.cos(a) + LIGHT.y * Math.sin(a);
+      const lean = LIGHT.x * -Math.sin(a) + LIGHT.y * Math.cos(a);
+      const top = along * sinT + LIGHT.z * cosT;
+      const facing = LIGHT.z * sinT - along * cosT;
+      const lit = (diffuse: number, gloss = 0) => {
+        const d = clamp(diffuse, 0, 1);
+        return `rgb(${[
+          [124, 186, 224],
+          [106, 166, 211],
+          [78, 132, 184],
+        ]
+          .map(([dark, base, bright]) => {
+            const v = d < 0.55 ? mix(dark, base, d / 0.55) : mix(base, bright, (d - 0.55) / 0.45);
+            return Math.round(clamp(v + (255 - v) * gloss, 0, 255));
+          })
+          .join(", ")})`;
+      };
+      ctx.save();
+      ctx.globalAlpha = smooth(0.03, 0.16, sinT);
+      ctx.lineJoin = "round";
+      const slope = Math.hypot(PEN_BEVEL.along, PEN_BEVEL.inward);
+      const facets = 36;
+      for (let i = 0; i < facets; i++) {
+        const p0 = (i / facets) * Math.PI * 2;
+        const p1 = ((i + 1) / facets) * Math.PI * 2;
+        const pm = (p0 + p1) / 2;
+        // A facet faces out from the pen and, by the slope of the bevel, along it towards the end.
+        const out = -Math.cos(pm) * lean + Math.sin(pm) * top;
+        const diffuse = (out * PEN_BEVEL.along + facing * PEN_BEVEL.inward) / slope;
+        const tone = lit(diffuse, 0.3 * Math.pow(clamp(diffuse, 0, 1), 8));
+        ctx.beginPath();
+        ctx.lineTo(...(see(xEnd, PEN_R, p0).slice(0, 2) as [number, number]));
+        ctx.lineTo(...(see(xEnd, PEN_R, p1).slice(0, 2) as [number, number]));
+        ctx.lineTo(...(see(-half, endR, p1).slice(0, 2) as [number, number]));
+        ctx.lineTo(...(see(-half, endR, p0).slice(0, 2) as [number, number]));
+        ctx.closePath();
+        ctx.fillStyle = tone;
+        ctx.fill();
+        ctx.lineWidth = 0.12;
+        ctx.strokeStyle = tone;
+        ctx.stroke();
+      }
+      // The flat end: darkest towards its far edge, where it turns under.
+      const turn = Math.atan2(top, -lean);
+      const [nx, ny] = see(-half, endR, turn);
+      const [fx, fy] = see(-half, endR, turn + Math.PI);
+      const face = ctx.createLinearGradient(nx, ny, fx, fy);
+      face.addColorStop(0, lit(facing + 0.05));
+      face.addColorStop(1, lit(facing - 0.05));
       ctx.beginPath();
-      ctx.ellipse(xCap, 0, capRx, rCap, 0, 0, Math.PI * 2);
-      ctx.fillStyle = capFace;
+      for (let i = 0; i <= 40; i++) ctx.lineTo(...(see(-half, endR, (i / 40) * Math.PI * 2).slice(0, 2) as [number, number]));
+      ctx.closePath();
+      ctx.fillStyle = face;
       ctx.fill();
-      ctx.lineWidth = 0.65;
-      ctx.strokeStyle = "rgba(74, 56, 30, 0.34)";
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(xCap, 0, Math.max(0.5, capRx - 0.8), Math.max(0.5, rCap - 0.8), 0, Math.PI * 0.85, Math.PI * 1.8);
-      ctx.lineWidth = 0.55;
-      ctx.strokeStyle = "rgba(255, 249, 236, 0.55)";
-      ctx.stroke();
+      ctx.restore();
     }
 
     pen.drawn = a;
@@ -990,7 +1158,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /**
    * Keep both ends of the pen on its table: left of the book, inside the
-   * window. Let go, it meets each edge with a soft bounce and one muted
+   * window, and clear of the sound switch. Let go, it meets each edge with a soft bounce and one muted
    * knock. In the hand it has no wall at the book (it is carried over it),
    * stops dead at the edges of the window, and makes no sound.
    */
@@ -1024,6 +1192,44 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           body.va += (cross * j) / inertia;
           if (!held && vn < -150) sound.play("pen");
         }
+      }
+    }
+    // The sound switch stands in its way like a wall, wherever it has been
+    // put: three rounds along its length, which the barrel may not enter.
+    if (!audio.placed) return;
+    const { w, h, turn } = AUDIO_SHAPE[audio.model];
+    const scale = audio.k * L.u;
+    const reach = (Math.min(w, h) / 2) * scale + (PEN_R + 1) * L.u;
+    const spread = (Math.abs(w - h) / 2) * scale;
+    const ax = w > h ? Math.cos(turn) : -Math.sin(turn);
+    const ay = w > h ? Math.sin(turn) : Math.cos(turn);
+    for (const t of [-1, 0, 1]) {
+      const cx = audio.x + ax * spread * t;
+      const cy = audio.y + ay * spread * t;
+      const ux = Math.cos(body.a);
+      const uy = Math.sin(body.a);
+      const at = clamp((cx - body.x) * ux + (cy - body.y) * uy, (-PEN_LEN / 2) * L.u, (PEN_LEN / 2) * L.u);
+      const rx = ux * at;
+      const ry = uy * at;
+      let nx = body.x + rx - cx;
+      let ny = body.y + ry - cy;
+      const d = Math.hypot(nx, ny);
+      if (d >= reach || d === 0) continue;
+      nx /= d;
+      ny /= d;
+      const depth = reach - d;
+      const cross = rx * ny - ry * nx;
+      const k = 1 / (1 + (cross * cross) / inertia);
+      body.x += nx * depth * k;
+      body.y += ny * depth * k;
+      body.a += (cross * depth * k) / inertia;
+      const vn = (body.vx - body.va * ry) * nx + (body.vy + body.va * rx) * ny;
+      if (vn < 0) {
+        const j = -(held ? 1 : 1.35) * vn * k;
+        body.vx += nx * j;
+        body.vy += ny * j;
+        body.va += (cross * j) / inertia;
+        if (!held && vn < -150) sound.play("pen");
       }
     }
   }
@@ -1095,6 +1301,1023 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     wake();
   }
 
+  /* ---------------------------------------------------------------- audio */
+
+  /*
+   * The sound switch: a small thing on the table left of the book, above the
+   * pen. A tap turns the sound on or off; it is slid about like the cup, and
+   * the book moves it out of its way. It is one of two objects, a pocket tape
+   * player or a case of earbuds, and the small type under it changes which.
+   * Both are drawn from straight above, like the cup.
+   */
+  const isModel = (v: unknown): v is AudioModel => v === "player" || v === "airpods";
+  /** The object asked for in the address (?audio=), or the one this reader chose before, or the one the site starts with. */
+  function firstModel(): AudioModel {
+    const asked = new URLSearchParams(window.location.search).get("audio");
+    if (isModel(asked)) return asked;
+    try {
+      const kept = window.localStorage.getItem(AUDIO_KEY);
+      if (isModel(kept)) return kept;
+    } catch {
+      /* storage is closed to this page */
+    }
+    const first = site.desk.audio.default;
+    return isModel(first) ? first : "player";
+  }
+
+  const audioSprite = sprite(AUDIO_SPRITE, "audio");
+  // On the table under the pen in the hand, over the petals.
+  host.insertBefore(audioSprite.canvas, penSprite.canvas);
+  const audioStill = document.createElement("canvas");
+  const said = document.createElement("p");
+  said.className = "desk-note";
+  const swap = document.createElement("button");
+  swap.type = "button";
+  swap.className = "desk-swap";
+  swap.tabIndex = -1;
+  const swapNames = new Map<AudioModel, HTMLElement>();
+  for (const m of Object.keys(AUDIO_SHAPE) as AudioModel[]) {
+    if (swapNames.size) swap.append(site.desk.audio.between);
+    const el = document.createElement("span");
+    el.textContent = site.desk.audio.models[m];
+    swap.append(el);
+    swapNames.set(m, el);
+  }
+  host.append(said, swap);
+  const typeFamily = getComputedStyle(host).fontFamily;
+  const audio = {
+    model: firstModel(),
+    x: 0,
+    y: 0,
+    tx: 0,
+    ty: 0,
+    placed: false,
+    // Life size where the table has room for it, smaller beside a book that leaves less.
+    k: 1,
+    on: sound.on,
+    // 0 off .. 1 on: the switch across its slot, the lid off its seat. It is sprung, and runs a little past.
+    open: sound.on ? 1 : 0,
+    vel: 0,
+    // How long the tape has run (seconds).
+    spin: 0,
+    drawnOpen: NaN,
+    drawnSpin: NaN,
+    saidTimer: 0,
+    swapTimer: 0,
+    // The face of the player is lettered once its type has arrived.
+    lettered: false,
+  };
+  const stopListening = sound.subscribe((on) => {
+    audio.on = on;
+    wake();
+  });
+
+  /** The canvas of the switch, addressed in its own units whatever its scale. */
+  const audioArt = (canvas: HTMLCanvasElement): Sprite => ({
+    canvas,
+    ctx: canvas.getContext("2d")!,
+    size: AUDIO_SPRITE,
+    px: audioSprite.px * audio.k,
+  });
+
+  /** Half the width and the height of table the switch covers, as it lies turned (CSS px). */
+  function audioHalf(): { hw: number; hh: number } {
+    const { w, h, turn } = AUDIO_SHAPE[audio.model];
+    const c = Math.abs(Math.cos(turn));
+    const s = Math.abs(Math.sin(turn));
+    const k = (audio.k * L.u) / 2;
+    return { hw: (w * c + h * s) * k, hh: (w * s + h * c) * k };
+  }
+
+  /** The table it may stand on: left of the book by a strip of oak, and inside the window. */
+  function audioBounds(): { x0: number; x1: number; y0: number; y1: number } {
+    const { hw, hh } = audioHalf();
+    const x0 = 8 + hw;
+    // The lid of the case needs table beyond its head to lie open on.
+    const y0 = 8 + hh + (audio.model === "airpods" ? AIRPODS.rise * audio.k * L.u : 0);
+    return { x0, x1: Math.max(x0, bookLeft() - AUDIO_GAP * L.u - hw), y0, y1: Math.max(y0, L.vh - 8 - hh) };
+  }
+
+  /** A point of the window in the frame of the switch (units, from its middle). */
+  function audioLocal(x: number, y: number): { x: number; y: number } {
+    const { turn } = AUDIO_SHAPE[audio.model];
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const dx = (x - audio.x) / (audio.k * L.u);
+    const dy = (y - audio.y) / (audio.k * L.u);
+    return { x: dx * c + dy * s, y: -dx * s + dy * c };
+  }
+
+  /** The light as it falls on the table, in the frame of a thing turned by `turn`: a unit vector towards the window. */
+  const lightIn = (turn: number) => {
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const x = LIGHT.x * c + LIGHT.y * s;
+    const y = -LIGHT.x * s + LIGHT.y * c;
+    const n = Math.hypot(x, y);
+    return { x: x / n, y: y / n };
+  };
+  type Ramp = Array<[number, string]>;
+  /** A gradient down the light, from `reach` units towards the window of (cx, cy) to as far beyond it. */
+  const downLight = (ctx: CanvasRenderingContext2D, l: { x: number; y: number }, reach: number, ramp: Ramp, cx = 0, cy = 0) => {
+    const g = ctx.createLinearGradient(cx + l.x * reach, cy + l.y * reach, cx - l.x * reach, cy - l.y * reach);
+    for (const [t, c] of ramp) g.addColorStop(t, c);
+    return g;
+  };
+  const blend = (a: number[], b: number[], t: number) => `rgb(${a.map((v, k) => Math.round(mix(v, b[k], clamp(t, 0, 1)))).join(", ")})`;
+
+  /*
+   * Model A, the pocket tape player: a body of brushed aluminium with a
+   * chamfered edge, a window of smoked glass over the two reels, a slide
+   * switch and a lamp above it, the name and a speaker grille below, and a
+   * knurled volume wheel standing out of its right side.
+   */
+  const REEL_Y = -21.5;
+  const REELS: ReadonlyArray<readonly [x: number, pack: number, speed: number]> = [
+    [-11, 9.6, 1.25],
+    [11, 6.9, 1.74],
+  ];
+  const LAMP = { x: -24, y: -41.6 };
+  const SLOT = { x0: 4, x1: 23, y: -41.6, h: 5.6 };
+  const playerWindow = (ctx: CanvasRenderingContext2D, inset = 0) => {
+    ctx.beginPath();
+    ctx.roundRect(-23 + inset, -36 + inset, 46 - inset * 2, 30 - inset * 2, 4.5 - inset);
+  };
+
+  /** All of the player that does not change: drawn once, and kept. */
+  function paintPlayerStill(art: Sprite): void {
+    const { ctx } = art;
+    const { w, h, turn } = AUDIO_SHAPE.player;
+    const hw = w / 2;
+    const hh = h / 2;
+    const l = lightIn(turn);
+    const far = Math.atan2(-l.y, -l.x);
+    const body = (inset = 0) => {
+      ctx.beginPath();
+      ctx.roundRect(-hw + inset, -hh + inset, w - inset * 2, h - inset * 2, 8 - inset);
+    };
+    const line = (x0: number, y0: number, x1: number, y1: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    };
+    ctx.rotate(turn);
+    castShadow(art, `rgba(${SHADOW}, 0.17)`, 10, SX * 6.5, SY * 6.5, () => {
+      body();
+      ctx.fill();
+    });
+    castShadow(art, `rgba(${SHADOW}, 0.36)`, 2.6, SX * 2.3, SY * 2.3, () => {
+      body();
+      ctx.fill();
+    });
+
+    // The volume wheel: the knurled edge of a darker metal, out of the right side.
+    const wheel = () => {
+      ctx.beginPath();
+      ctx.roundRect(hw - 2.2, -17, 4.8, 17, 1.7);
+    };
+    castShadow(art, `rgba(${SHADOW}, 0.3)`, 1.6, SX * 1.6, SY * 1.6, () => {
+      wheel();
+      ctx.fill();
+    });
+    const knurl = ctx.createLinearGradient(hw, 0, hw + 2.6, 0);
+    knurl.addColorStop(0, "#8c8274");
+    knurl.addColorStop(1, "#5e554a");
+    wheel();
+    ctx.fillStyle = knurl;
+    ctx.fill();
+    for (let y = -16; y < -0.6; y += 1.25) {
+      ctx.lineWidth = 0.42;
+      ctx.strokeStyle = "rgba(34, 26, 18, 0.5)";
+      line(hw, y, hw + 2.6, y);
+      ctx.lineWidth = 0.3;
+      ctx.strokeStyle = "rgba(255, 246, 230, 0.24)";
+      line(hw, y + 0.45, hw + 2.5, y + 0.45);
+    }
+
+    // Aluminium, brushed across: warm silver in the afternoon light.
+    body();
+    ctx.fillStyle = downLight(ctx, l, 58, [
+      [0, "#f0eade"],
+      [0.5, "#dcd4c6"],
+      [1, "#c3b9a8"],
+    ]);
+    ctx.fill();
+    ctx.save();
+    body();
+    ctx.clip();
+    for (let i = 0; i * 0.55 < h; i++) {
+      const y = -hh + i * 0.55;
+      ctx.strokeStyle =
+        hash(i + 800) > 0.5 ? `rgba(255, 251, 242, ${0.05 + 0.12 * hash(i + 810)})` : `rgba(104, 86, 62, ${0.03 + 0.07 * hash(i + 820)})`;
+      ctx.lineWidth = 0.3 + 0.25 * hash(i + 830);
+      line(hash(i + 840) < 0.3 ? -hw + w * 0.6 * hash(i + 850) : -hw, y, hw, y);
+    }
+    ctx.restore();
+    // The chamfer round its edge: bright where it faces the window, in shade where it faces away.
+    body(0.8);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = downLight(ctx, l, 58, [
+      [0, "rgba(255, 253, 246, 0.95)"],
+      [0.42, "rgba(255, 253, 246, 0.1)"],
+      [0.58, "rgba(86, 68, 46, 0.08)"],
+      [1, "rgba(86, 68, 46, 0.5)"],
+    ]);
+    ctx.stroke();
+    body();
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = "rgba(98, 80, 58, 0.42)";
+    ctx.stroke();
+
+    // The window is let into the face: its near edge in shade, its far edge lit.
+    playerWindow(ctx, -0.7);
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = downLight(
+      ctx,
+      l,
+      28,
+      [
+        [0, "rgba(60, 44, 28, 0.6)"],
+        [0.5, "rgba(60, 44, 28, 0.22)"],
+        [1, "rgba(255, 252, 244, 0.9)"],
+      ],
+      0,
+      -21,
+    );
+    ctx.stroke();
+    playerWindow(ctx);
+    ctx.fillStyle = "#2b1d13";
+    ctx.fill();
+    ctx.save();
+    playerWindow(ctx);
+    ctx.clip();
+    // The tape: wound full on one reel and thin on the other, and led past two rollers between them.
+    for (const [x, pack] of REELS) {
+      const wound = ctx.createRadialGradient(x, REEL_Y, 4.4, x, REEL_Y, pack);
+      wound.addColorStop(0, "#5a3a20");
+      wound.addColorStop(1, "#3b2514");
+      ctx.beginPath();
+      ctx.arc(x, REEL_Y, pack, 0, Math.PI * 2);
+      ctx.fillStyle = wound;
+      ctx.fill();
+      ctx.lineWidth = 0.25;
+      ctx.strokeStyle = "rgba(176, 124, 74, 0.14)";
+      for (let r = 5.6; r < pack - 0.3; r += 1.05) {
+        ctx.beginPath();
+        ctx.arc(x, REEL_Y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 0.4;
+      ctx.strokeStyle = "rgba(216, 164, 108, 0.34)";
+      ctx.beginPath();
+      ctx.arc(x, REEL_Y, pack - 0.25, far + Math.PI - 0.9, far + Math.PI + 0.9);
+      ctx.stroke();
+    }
+    const [left, right] = REELS;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 0.55;
+    ctx.strokeStyle = "#5a3a20";
+    ctx.beginPath();
+    ctx.moveTo(left[0] + left[1] * Math.cos(2.62), REEL_Y + left[1] * Math.sin(2.62));
+    ctx.lineTo(-20.2, -9.9);
+    ctx.lineTo(-19, -8.4);
+    ctx.lineTo(19, -8.4);
+    ctx.lineTo(20.2, -9.9);
+    ctx.lineTo(right[0] + right[1] * Math.cos(0.52), REEL_Y + right[1] * Math.sin(0.52));
+    ctx.stroke();
+    for (const x of [-19, 19]) {
+      ctx.beginPath();
+      ctx.arc(x, -9.7, 1.25, 0, Math.PI * 2);
+      ctx.fillStyle = "#cbbfaa";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, -9.7, 0.45, 0, Math.PI * 2);
+      ctx.fillStyle = "#4a3a2c";
+      ctx.fill();
+    }
+    ctx.fillStyle = "#b79d6b";
+    ctx.fillRect(-3, -9.6, 6, 1.6);
+    ctx.restore();
+
+    // The slot of the slide switch; where the switch leaves it open, a mark of terracotta shows that it is on.
+    const slot = () => {
+      ctx.beginPath();
+      ctx.roundRect(SLOT.x0, SLOT.y - SLOT.h / 2, SLOT.x1 - SLOT.x0, SLOT.h, SLOT.h / 2);
+    };
+    slot();
+    ctx.fillStyle = "#34271c";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(SLOT.x0 + 1.3, SLOT.y - 1.5, 6.6, 3, 1.5);
+    ctx.fillStyle = "#c4623a";
+    ctx.fill();
+    slot();
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = downLight(
+      ctx,
+      l,
+      10,
+      [
+        [0, "rgba(24, 16, 9, 0.75)"],
+        [1, "rgba(255, 252, 244, 0.85)"],
+      ],
+      (SLOT.x0 + SLOT.x1) / 2,
+      SLOT.y,
+    );
+    ctx.stroke();
+    // The seat of the lamp.
+    ctx.beginPath();
+    ctx.arc(LAMP.x, LAMP.y, 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = downLight(
+      ctx,
+      l,
+      2.3,
+      [
+        [0, "#6f6253"],
+        [1, "#b5a996"],
+      ],
+      LAMP.x,
+      LAMP.y,
+    );
+    ctx.fill();
+
+    // The speaker: a round of small holes, each with a hair of light on its far wall.
+    for (let j = -5; j <= 5; j++) {
+      for (let i = -5; i <= 5; i++) {
+        const x = i * 3.5 + (j & 1 ? 1.75 : 0);
+        const y = j * 3.03;
+        if (Math.hypot(x, y) > 14.3) continue;
+        ctx.beginPath();
+        ctx.arc(x, 27 + y, 0.82, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(44, 32, 22, 0.86)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, 27 + y, 0.82, far - 1.1, far + 1.1);
+        ctx.lineWidth = 0.32;
+        ctx.strokeStyle = "rgba(255, 252, 244, 0.62)";
+        ctx.stroke();
+      }
+    }
+    // Two screws at its foot.
+    for (const [x, slotTurn] of [
+      [-25.5, 0.6],
+      [25.5, -0.9],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(x, 41, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = downLight(
+        ctx,
+        l,
+        1.5,
+        [
+          [0, "#e4dccd"],
+          [1, "#a39887"],
+        ],
+        x,
+        41,
+      );
+      ctx.fill();
+      ctx.lineWidth = 0.3;
+      ctx.strokeStyle = "rgba(80, 64, 44, 0.45)";
+      ctx.stroke();
+      ctx.lineWidth = 0.42;
+      ctx.strokeStyle = "rgba(60, 46, 30, 0.62)";
+      line(x - Math.cos(slotTurn) * 1.1, 41 - Math.sin(slotTurn) * 1.1, x + Math.cos(slotTurn) * 1.1, 41 + Math.sin(slotTurn) * 1.1);
+    }
+
+    // Its name, silkscreened under the window: set letter by letter, widely tracked.
+    const font = `700 4.5px ${typeFamily}`;
+    audio.lettered = document.fonts.check(font);
+    if (audio.lettered) {
+      const letters = Array.from(site.desk.audio.label);
+      ctx.font = font;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "rgba(72, 58, 44, 0.82)";
+      const step = ctx.measureText("M").width + 1;
+      letters.forEach((ch, i) => ctx.fillText(ch, (i - (letters.length - 1) / 2) * step, 5.2));
+    } else {
+      void document.fonts.load(font).then(() => {
+        if (disposed || audio.lettered || !L.show) return;
+        if (!document.fonts.check(font)) return;
+        paintAudioStill();
+        paintAudio();
+      });
+    }
+  }
+
+  /** What changes on the player: the hubs of the reels under the glass, the switch in its slot, the lamp. */
+  function paintPlayerLive(art: Sprite, on: number, spin: number): void {
+    const { ctx } = art;
+    const { turn } = AUDIO_SHAPE.player;
+    const l = lightIn(turn);
+    ctx.rotate(turn);
+    ctx.save();
+    playerWindow(ctx);
+    ctx.clip();
+    for (const [x, , speed] of REELS) {
+      ctx.save();
+      ctx.translate(x, REEL_Y);
+      ctx.rotate(spin * speed);
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#e6dccb";
+      ctx.fill();
+      ctx.lineWidth = 0.3;
+      ctx.strokeStyle = "rgba(112, 92, 68, 0.5)";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.75, 0, Math.PI * 2);
+      ctx.fillStyle = "#1f140c";
+      ctx.fill();
+      // Six teeth take the spindle; a mark on the hub shows it turning.
+      ctx.fillStyle = "#e6dccb";
+      for (let i = 0; i < 6; i++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.fillRect(-0.5, -2.85, 1, 1.05);
+      }
+      ctx.beginPath();
+      ctx.arc(3.6, 0, 0.42, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(122, 92, 60, 0.6)";
+      ctx.fill();
+      ctx.restore();
+    }
+    // Smoked glass: it darkens what lies under it, takes the shade of its own
+    // rim on the side of the window, and mirrors a streak of the sky.
+    ctx.fillStyle = "rgba(34, 20, 10, 0.28)";
+    ctx.fillRect(-24, -37, 48, 32);
+    ctx.fillStyle = downLight(
+      ctx,
+      l,
+      27,
+      [
+        [0, "rgba(8, 4, 2, 0.62)"],
+        [0.3, "rgba(8, 4, 2, 0)"],
+        [1, "rgba(8, 4, 2, 0)"],
+      ],
+      0,
+      -21,
+    );
+    ctx.fillRect(-24, -37, 48, 32);
+    ctx.translate(0, -21);
+    ctx.rotate(-0.5);
+    for (const [x, wide, alpha] of [
+      [-10, 9, 0.13],
+      [3.5, 3, 0.08],
+    ]) {
+      const streak = ctx.createLinearGradient(x, 0, x + wide, 0);
+      streak.addColorStop(0, "rgba(255, 240, 218, 0)");
+      streak.addColorStop(0.5, `rgba(255, 240, 218, ${alpha})`);
+      streak.addColorStop(1, "rgba(255, 240, 218, 0)");
+      ctx.fillStyle = streak;
+      ctx.fillRect(x, -40, wide, 80);
+    }
+    ctx.restore();
+    playerWindow(ctx);
+    ctx.lineWidth = 0.45;
+    ctx.strokeStyle = "rgba(30, 20, 12, 0.55)";
+    ctx.stroke();
+
+    // The switch: a ridged slide of brass, at the left of its slot when off and at the right when on.
+    const nubW = 9.4;
+    const nubX = mix(SLOT.x0 + 0.6, SLOT.x1 - 0.6 - nubW, on);
+    const nub = () => {
+      ctx.beginPath();
+      ctx.roundRect(nubX, SLOT.y - 2.3, nubW, 4.6, 1.7);
+    };
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(SLOT.x0, SLOT.y - SLOT.h / 2, SLOT.x1 - SLOT.x0, SLOT.h, SLOT.h / 2);
+    ctx.clip();
+    castShadow(art, "rgba(20, 12, 6, 0.55)", 0.9, SX * 0.9, SY * 0.9, () => {
+      nub();
+      ctx.fill();
+    });
+    ctx.restore();
+    nub();
+    ctx.fillStyle = downLight(
+      ctx,
+      l,
+      5,
+      [
+        [0, "#efe0bd"],
+        [1, "#b79e6e"],
+      ],
+      nubX + nubW / 2,
+      SLOT.y,
+    );
+    ctx.fill();
+    ctx.lineWidth = 0.35;
+    ctx.strokeStyle = "rgba(84, 64, 36, 0.55)";
+    ctx.stroke();
+    for (const dx of [-1.7, 0, 1.7]) {
+      const x = nubX + nubW / 2 + dx;
+      ctx.fillStyle = "rgba(92, 70, 40, 0.5)";
+      ctx.fillRect(x - 0.2, SLOT.y - 1.6, 0.4, 3.2);
+      ctx.fillStyle = "rgba(255, 250, 236, 0.6)";
+      ctx.fillRect(x + 0.25, SLOT.y - 1.6, 0.3, 3.2);
+    }
+
+    // The lamp: dark glass when off, a small warm amber when on.
+    const lit = clamp(on, 0, 1);
+    if (lit > 0) {
+      const halo = ctx.createRadialGradient(LAMP.x, LAMP.y, 0.8, LAMP.x, LAMP.y, 7.5);
+      halo.addColorStop(0, `rgba(255, 158, 72, ${0.5 * lit})`);
+      halo.addColorStop(1, "rgba(255, 140, 60, 0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(LAMP.x - 8, LAMP.y - 8, 16, 16);
+    }
+    const lens = ctx.createRadialGradient(LAMP.x - 0.3, LAMP.y - 0.3, 0.1, LAMP.x, LAMP.y, 1.5);
+    lens.addColorStop(0, blend([124, 106, 88], [255, 241, 214], lit));
+    lens.addColorStop(0.6, blend([92, 76, 62], [255, 176, 88], lit));
+    lens.addColorStop(1, blend([70, 58, 46], [234, 122, 50], lit));
+    ctx.beginPath();
+    ctx.arc(LAMP.x, LAMP.y, 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = lens;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(LAMP.x - 0.45, LAMP.y - 0.5, 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 250, 0.55)";
+    ctx.fill();
+  }
+
+  /*
+   * Model B, the case of earbuds: a pebble of matte warm-ivory lying on its
+   * back, the seam of its lid across it and a pinhole lamp under the seam.
+   * Turned on, the lid swings back on the hinge behind it, a little past a
+   * right angle. Seen from above, its front first shortens as it tips away;
+   * then its hollow comes round to the eye: an ivory lip, and within it the
+   * two shallow beds the earbuds lie in. The earbuds themselves reach out of
+   * the case over that hollow: two rounded heads, each with its dark vent,
+   * and between them the two soft tips, end to end.
+   */
+  function paintAirpods(art: Sprite, open: number, on: number): void {
+    const { ctx } = art;
+    const { w, h, turn } = AUDIO_SHAPE.airpods;
+    const hw = w / 2;
+    const hh = h / 2;
+    const { seam, depth, swing } = AIRPODS;
+    const round = 20;
+    const l = lightIn(turn);
+    const angle = clamp(open, 0, 1.12) * swing;
+    // What the eye has of the lid's front, and of its hollow, at this angle.
+    const front = Math.max(0, Math.cos(angle));
+    const mouth = depth * Math.sin(angle);
+    const lidTop = seam - mouth - (hh + seam) * front;
+    const shell = () => {
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, w, h, round);
+    };
+    const line = (x0: number, y: number, x1: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x1, y);
+      ctx.stroke();
+    };
+    /** The whole of it as it lies on the table: the case, and the lid as far as it reaches beyond. */
+    const lying = () => {
+      ctx.beginPath();
+      ctx.roundRect(-hw, lidTop, w, hh - lidTop, [14 + 6 * front, 14 + 6 * front, round, round]);
+    };
+    ctx.rotate(turn);
+    castShadow(art, `rgba(${SHADOW}, 0.18)`, 12, SX * 8, SY * 8, () => {
+      lying();
+      ctx.fill();
+    });
+    castShadow(art, `rgba(${SHADOW}, 0.38)`, 2.8, SX * 2.4, SY * 2.4, () => {
+      lying();
+      ctx.fill();
+    });
+
+    const pebble = () => {
+      shell();
+      ctx.fillStyle = downLight(ctx, l, 50, [
+        [0, "#fefcf8"],
+        [0.5, "#f6f1e7"],
+        [1, "#e0d7c7"],
+      ]);
+      ctx.fill();
+      ctx.save();
+      shell();
+      ctx.clip();
+      // It rounds away at its edge: darker there, and most on the side away from the window.
+      ctx.translate(l.x * 3, l.y * 3);
+      ctx.strokeStyle = "rgba(112, 90, 62, 0.024)";
+      for (let i = 1; i <= 7; i++) {
+        ctx.lineWidth = i * 2.6;
+        shell();
+        ctx.stroke();
+      }
+      ctx.translate(-l.x * 3, -l.y * 3);
+      // Matte: the window shows on it as a broad soft light, not as a glint.
+      const bx = l.x * 20;
+      const by = l.y * 14;
+      const bloom = ctx.createRadialGradient(bx, by, 0, bx, by, 24);
+      bloom.addColorStop(0, "rgba(255, 255, 252, 0.8)");
+      bloom.addColorStop(1, "rgba(255, 255, 252, 0)");
+      ctx.fillStyle = bloom;
+      ctx.fillRect(-hw, -hh, w, h);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.roundRect(-hw + 0.7, -hh + 0.7, w - 1.4, h - 1.4, round - 0.7);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = downLight(ctx, l, 50, [
+        [0, "rgba(255, 255, 253, 0.9)"],
+        [0.4, "rgba(255, 255, 253, 0)"],
+        [1, "rgba(255, 255, 253, 0)"],
+      ]);
+      ctx.stroke();
+      shell();
+      ctx.lineWidth = 0.45;
+      ctx.strokeStyle = "rgba(124, 102, 76, 0.36)";
+      ctx.stroke();
+    };
+
+    // The hollow of the lid, from its front edge (above) back to the hinge at
+    // the seam: drawn at its full depth, and seen as shallow as the angle makes it.
+    if (mouth > 0.3) {
+      ctx.save();
+      ctx.translate(0, seam - mouth);
+      ctx.scale(1, mouth / depth);
+      const lip = () => {
+        ctx.beginPath();
+        ctx.roundRect(-hw, 0, w, depth, 14);
+      };
+      lip();
+      ctx.fillStyle = downLight(
+        ctx,
+        l,
+        46,
+        [
+          [0, "#fdfbf6"],
+          [0.5, "#f3ede2"],
+          [1, "#dcd2c1"],
+        ],
+        0,
+        depth / 2,
+      );
+      ctx.fill();
+      ctx.lineWidth = 0.45;
+      ctx.strokeStyle = "rgba(124, 102, 76, 0.34)";
+      ctx.stroke();
+      // Within the lip the lid is hollow: its wall on the side of the window is in its own shade, the far wall lit.
+      const well = () => {
+        ctx.beginPath();
+        ctx.roundRect(-hw + 2.9, 2.7, w - 5.8, depth - 5.4, 11.4);
+      };
+      well();
+      ctx.fillStyle = downLight(
+        ctx,
+        l,
+        42,
+        [
+          [0, "#d9cfbf"],
+          [0.3, "#ece5d9"],
+          [1, "#f8f4ec"],
+        ],
+        0,
+        depth / 2,
+      );
+      ctx.fill();
+      ctx.lineWidth = 0.5;
+      ctx.strokeStyle = downLight(
+        ctx,
+        l,
+        42,
+        [
+          [0, "rgba(120, 98, 72, 0.4)"],
+          [0.5, "rgba(120, 98, 72, 0.08)"],
+          [1, "rgba(255, 255, 252, 0.9)"],
+        ],
+        0,
+        depth / 2,
+      );
+      ctx.stroke();
+      // The two beds: shallow ovals pressed into the floor of the lid.
+      for (const side of [-1, 1]) {
+        const cx = side * 19.4;
+        const cy = depth / 2 + 0.3;
+        const bed = () => {
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, 15, 9.3, 0, 0, Math.PI * 2);
+        };
+        bed();
+        ctx.fillStyle = downLight(
+          ctx,
+          l,
+          15,
+          [
+            [0, "#cfc4b3"],
+            [0.4, "#e6ded1"],
+            [1, "#f9f6ef"],
+          ],
+          cx,
+          cy,
+        );
+        ctx.fill();
+        ctx.lineWidth = 0.4;
+        ctx.strokeStyle = downLight(
+          ctx,
+          l,
+          15,
+          [
+            [0, "rgba(120, 98, 72, 0.3)"],
+            [1, "rgba(255, 255, 252, 0.7)"],
+          ],
+          cx,
+          cy,
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // The earbuds, reaching out of the case over the hollow: no farther than the lid has yet uncovered.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-hw + 2, seam - mouth, w - 4, mouth + 0.4);
+      ctx.clip();
+      for (const side of [-1, 1]) {
+        const head = () => {
+          ctx.beginPath();
+          ctx.ellipse(side * 21.6, seam - 4.2, 12.6, 10.4, side * -0.14, 0, Math.PI * 2);
+        };
+        // The soft tip, pointing at its fellow: a short stout round of matte silicone, a little narrower at its end.
+        const tipY = seam - 6.6;
+        const tip = () => {
+          ctx.beginPath();
+          ctx.moveTo(side * 12.5, tipY - 7);
+          ctx.lineTo(side * 4.6, tipY - 6.1);
+          ctx.bezierCurveTo(side * 0.5, tipY - 5.6, side * 0.5, tipY + 5.6, side * 4.6, tipY + 6.1);
+          ctx.lineTo(side * 12.5, tipY + 7);
+          ctx.closePath();
+        };
+        castShadow(art, `rgba(${SHADOW}, 0.3)`, 3, SX * 2.4, SY * 2.4, () => {
+          head();
+          ctx.fill();
+          tip();
+          ctx.fill();
+        });
+        // Round like a barrel lying on its side: light along its top, shade under it.
+        const barrel = ctx.createLinearGradient(0, tipY - 7, 0, tipY + 7);
+        barrel.addColorStop(0, "#f1eadf");
+        barrel.addColorStop(0.28, "#fdfbf7");
+        barrel.addColorStop(0.7, "#e6ddd0");
+        barrel.addColorStop(1, "#c6baa7");
+        tip();
+        ctx.fillStyle = barrel;
+        ctx.fill();
+        ctx.lineWidth = 0.4;
+        ctx.strokeStyle = "rgba(118, 98, 74, 0.42)";
+        ctx.stroke();
+        // The rolled rim at its end, seen from the side.
+        ctx.beginPath();
+        ctx.moveTo(side * 5, tipY - 5.4);
+        ctx.quadraticCurveTo(side * 3.3, tipY, side * 5, tipY + 5.4);
+        ctx.lineWidth = 0.45;
+        ctx.strokeStyle = "rgba(128, 108, 84, 0.36)";
+        ctx.stroke();
+        // The head: gloss white, round as a pebble, lit from the window.
+        const gx = side * 21.6 + l.x * 5;
+        const gy = seam - 5 + l.y * 5;
+        const skin = ctx.createRadialGradient(gx, gy, 0.5, side * 21.6, seam - 3.5, 15);
+        skin.addColorStop(0, "#ffffff");
+        skin.addColorStop(0.45, "#f6f2ea");
+        skin.addColorStop(1, "#cdc2b0");
+        head();
+        ctx.fillStyle = skin;
+        ctx.fill();
+        ctx.lineWidth = 0.35;
+        ctx.strokeStyle = "rgba(124, 102, 76, 0.34)";
+        ctx.stroke();
+        // Its vent: a dark oval set aslant, towards the outside.
+        ctx.beginPath();
+        ctx.ellipse(side * 24.4, seam - 9, 3.1, 1.6, side * -0.6, 0, Math.PI * 2);
+        ctx.fillStyle = "#2a1f18";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(side * 24.4 + l.x * 0.5, seam - 9 + l.y * 0.5, 1.5, 0.5, side * -0.6, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 244, 228, 0.16)";
+        ctx.fill();
+      }
+      // Where they go down into the case, its edge shades them.
+      const sunk = ctx.createLinearGradient(0, seam - 3.2, 0, seam);
+      sunk.addColorStop(0, "rgba(96, 76, 52, 0)");
+      sunk.addColorStop(1, "rgba(96, 76, 52, 0.3)");
+      ctx.fillStyle = sunk;
+      ctx.fillRect(-hw, seam - 3.2, w, 3.6);
+      ctx.restore();
+    }
+
+    // The front of the lid, above its hollow: the top of the pebble, shorter
+    // and in more shade the farther it tips away.
+    if (front > 0.02) {
+      ctx.save();
+      ctx.translate(0, seam - mouth);
+      ctx.scale(1, front);
+      ctx.translate(0, -seam);
+      ctx.beginPath();
+      ctx.rect(-hw - 2, -hh - 2, w + 4, hh + seam + 2);
+      ctx.clip();
+      pebble();
+      ctx.fillStyle = `rgba(112, 90, 62, ${0.3 * (1 - front)})`;
+      ctx.fillRect(-hw, -hh, w, hh + seam);
+      ctx.restore();
+    }
+    // The case below the seam.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-hw - 2, seam, w + 4, hh - seam + 2);
+    ctx.clip();
+    pebble();
+    ctx.restore();
+
+    const ends = (rgb: string, alpha: number) => {
+      const g = ctx.createLinearGradient(-hw, 0, hw, 0);
+      g.addColorStop(0, `rgba(${rgb}, 0)`);
+      g.addColorStop(0.07, `rgba(${rgb}, ${alpha})`);
+      g.addColorStop(0.93, `rgba(${rgb}, ${alpha})`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+      return g;
+    };
+    // Shut, the seam is a hairline with a hair of light under it. Open, the
+    // case ends there in a clean edge that catches the light.
+    const shut = clamp(1 - mouth / 1.2, 0, 1);
+    ctx.lineWidth = 0.45;
+    ctx.strokeStyle = shut > 0 ? ends("128, 106, 82", 0.58) : "rgba(124, 102, 76, 0.42)";
+    line(-hw + (shut > 0 ? 0 : 0.3), seam, hw - (shut > 0 ? 0 : 0.3));
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = ends("255, 255, 252", 0.85);
+    line(-hw, seam + 0.55, hw);
+    if (front > 0.02 && mouth > 0.3) {
+      // The lip at the front of the lid, between its face and its hollow.
+      ctx.lineWidth = 0.45;
+      ctx.strokeStyle = ends("255, 255, 252", 0.9 * front);
+      line(-hw, seam - mouth, hw);
+    }
+
+    // The pinhole lamp on the front of the case: a small warm amber while the sound is on.
+    const lit = clamp(on, 0, 1);
+    const lampY = seam + 12;
+    if (lit > 0) {
+      const halo = ctx.createRadialGradient(0, lampY, 0.5, 0, lampY, 6);
+      halo.addColorStop(0, `rgba(255, 160, 76, ${0.48 * lit})`);
+      halo.addColorStop(1, "rgba(255, 144, 64, 0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(-6, lampY - 6, 12, 12);
+    }
+    const lens = ctx.createRadialGradient(-0.2, lampY - 0.2, 0.1, 0, lampY, 1);
+    lens.addColorStop(0, blend([176, 160, 140], [255, 242, 216], lit));
+    lens.addColorStop(1, blend([150, 132, 110], [240, 138, 60], lit));
+    ctx.beginPath();
+    ctx.arc(0, lampY, 1, 0, Math.PI * 2);
+    ctx.fillStyle = lens;
+    ctx.fill();
+    ctx.lineWidth = 0.25;
+    ctx.strokeStyle = "rgba(110, 90, 66, 0.4)";
+    ctx.stroke();
+  }
+
+  function paintAudioStill(): void {
+    audioStill.width = audioSprite.canvas.width;
+    audioStill.height = audioSprite.canvas.height;
+    if (audio.model !== "player") return;
+    const still = audioArt(audioStill);
+    begin(still);
+    paintPlayerStill(still);
+  }
+
+  function paintAudio(): void {
+    const s = audioArt(audioSprite.canvas);
+    const ctx = begin(s);
+    if (audio.model === "player") {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (audioStill.width > 1) ctx.drawImage(audioStill, 0, 0);
+      ctx.setTransform(s.px, 0, 0, s.px, (s.size / 2) * s.px, (s.size / 2) * s.px);
+      paintPlayerLive(s, audio.open, audio.spin);
+    } else {
+      paintAirpods(s, audio.open, audio.open);
+    }
+    audio.drawnOpen = audio.open;
+    audio.drawnSpin = audio.spin;
+  }
+
+  /**
+   * The small type by the switch. The two names lie under it, or above it
+   * where the foot of the window leaves no room. The note of what a tap did
+   * takes the other side, or the next line where that side has no room either.
+   */
+  function placeAudioType(): void {
+    const { hh } = audioHalf();
+    const lo = 6;
+    const hi = Math.max(lo, bookLeft() - 6 * L.u);
+    const left = (el: HTMLElement) => {
+      const half = el.offsetWidth / 2;
+      return clamp(audio.x, lo + half, Math.max(lo + half, hi - half)) - half;
+    };
+    // The lid of the case lies open beyond its head.
+    const head = hh + (audio.model === "airpods" ? AIRPODS.rise * audio.k * L.u : 0);
+    const under = audio.y + hh + 2 * L.u;
+    const swapUnder = under + swap.offsetHeight <= L.vh - 4;
+    const swapY = swapUnder ? under : audio.y - head - 2 * L.u - swap.offsetHeight;
+    let saidY = swapUnder ? audio.y - head - 2 * L.u - said.offsetHeight : under;
+    if (swapUnder && saidY < 4) saidY = swapY + swap.offsetHeight - 4 * L.u;
+    swap.style.transform = `translate(${left(swap).toFixed(1)}px, ${swapY.toFixed(1)}px)`;
+    said.style.transform = `translate(${left(said).toFixed(1)}px, ${saidY.toFixed(1)}px)`;
+  }
+
+  function showSwap(ms = 1600): void {
+    swap.dataset.on = "1";
+    clearTimeout(audio.swapTimer);
+    audio.swapTimer = window.setTimeout(() => delete swap.dataset.on, ms);
+  }
+
+  /** A tap on the switch: the sound goes on or off, and a note says which. */
+  function tapAudio(): void {
+    sound.toggle();
+    said.textContent = sound.on ? site.profile.sound.on : site.profile.sound.off;
+    placeAudioType();
+    said.dataset.on = "1";
+    clearTimeout(audio.saidTimer);
+    audio.saidTimer = window.setTimeout(() => delete said.dataset.on, 2400);
+    showSwap(2600);
+    wake();
+  }
+
+  /** Size the switch to the table, keep it on the table, and draw it. */
+  function layAudio(): void {
+    const { w, h, turn } = AUDIO_SHAPE[audio.model];
+    const wide = w * Math.abs(Math.cos(turn)) + h * Math.abs(Math.sin(turn));
+    const room = (L.cx - L.W) / L.u - RIM - AUDIO_GAP - 8 / L.u;
+    audio.k = clamp(room / wide, 0.62, 1);
+    audioSprite.size = AUDIO_SPRITE * audio.k;
+    fit(audioSprite);
+    const b = audioBounds();
+    audio.tx = clamp(audio.tx, b.x0, b.x1);
+    audio.ty = clamp(audio.ty, b.y0, b.y1);
+    audio.x = audio.tx;
+    audio.y = audio.ty;
+    place(audioSprite, audio.x, audio.y);
+    paintAudioStill();
+    paintAudio();
+    placeAudioType();
+  }
+
+  /** The other object takes the place of this one on the table; the sound stays as it is. */
+  function setModel(model: AudioModel): void {
+    if (model === audio.model) return;
+    audio.model = model;
+    try {
+      window.localStorage.setItem(AUDIO_KEY, model);
+    } catch {
+      /* storage is closed to this page */
+    }
+    for (const [m, el] of swapNames) el.toggleAttribute("data-cur", m === model);
+    layAudio();
+    showSwap(2600);
+    wake();
+  }
+  for (const [m, el] of swapNames) el.toggleAttribute("data-cur", m === audio.model);
+  swap.addEventListener("click", () => setModel(audio.model === "player" ? "airpods" : "player"));
+  swap.addEventListener("pointerdown", (e) => e.stopPropagation());
+
+  /**
+   * A petal does not lie under the switch: it is moved off by the nearest
+   * side that leaves it on the table. Returns whether it was moved.
+   */
+  function petalOff(p: Petal): boolean {
+    if (!audio.placed) return false;
+    const { w, h, turn } = AUDIO_SHAPE[audio.model];
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const at = audioLocal(p.x, p.y);
+    const hw = w / 2 + 11 / audio.k;
+    const hh = h / 2 + 11 / audio.k;
+    if (Math.abs(at.x) >= hw || Math.abs(at.y) >= hh) return false;
+    const m = PETAL_GAP * L.u;
+    const ways: Array<[number, number, number]> = [
+      [-1, 0, hw + at.x],
+      [1, 0, hw - at.x],
+      [0, -1, hh + at.y],
+      [0, 1, hh - at.y],
+    ];
+    ways.sort((a, b) => a[2] - b[2]);
+    for (const [ux, uy, far] of ways) {
+      const wx = ux * c - uy * s;
+      const wy = ux * s + uy * c;
+      const x = p.x + wx * far * audio.k * L.u;
+      const y = p.y + wy * far * audio.k * L.u;
+      if (x < m || x > L.vw - m || y < m || y > L.vh - m || (x > bookLeft() - m && x < bookRight() + m)) continue;
+      // It is left lying against that side, with no more than a nudge away from it.
+      p.x = x;
+      p.y = y;
+      p.vx = wx * 6 * L.u;
+      p.vy = wy * 6 * L.u;
+      return true;
+    }
+    return false;
+  }
+
   /* --------------------------------------------------------------- petals */
 
   type Petal = {
@@ -1111,10 +2334,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     fx: number;
     fy: number;
   };
-  // Eight fallen cherry petals scattered across the sunlit oak beside the book.
+  // Eight fallen cherry petals scattered across the sunlit oak beside the book, clear of the sound switch and its small type.
   const petals: Petal[] = [
-    { fx: 0.24, fy: 0.11, a: 0.7, tone: 0, scale: 1.06 },
-    { fx: 0.6, fy: 0.2, a: 2.55, tone: 0.9, scale: 0.92 },
+    { fx: 0.13, fy: 0.08, a: 0.7, tone: 0, scale: 1.06 },
+    { fx: 0.78, fy: 0.4, a: 2.55, tone: 0.9, scale: 0.92 },
     { fx: 0.34, fy: 0.34, a: -1.15, tone: 0.4, scale: 0.85 },
     { fx: 0.2, fy: 0.6, a: 1.75, tone: 1, scale: 0.98 },
     { fx: 0.72, fy: 0.87, a: -2.4, tone: 0.3, scale: 0.88 },
@@ -1186,9 +2409,11 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   /**
    * Keep a petal on the table: inside the window, outside the book. One
    * that the book reaches is moved on by its edge, and drifts a little
-   * farther on the air the page pushes ahead of it. Returns whether it did.
+   * farther on the air the page pushes ahead of it. Nor does it lie under the
+   * sound switch. Returns whether it was moved.
    */
   function petalWalls(p: Petal): boolean {
+    const off = petalOff(p);
     const m = PETAL_GAP * L.u;
     if (p.x < m) (p.x = m), (p.vx = Math.abs(p.vx) * 0.3);
     if (p.x > L.vw - m) (p.x = L.vw - m), (p.vx = -Math.abs(p.vx) * 0.3);
@@ -1196,7 +2421,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (p.y > L.vh - m) (p.y = L.vh - m), (p.vy = -Math.abs(p.vy) * 0.3);
     const x0 = bookLeft() - m;
     const x1 = bookRight() + m;
-    if (p.x <= x0 || p.x >= x1) return false;
+    if (p.x <= x0 || p.x >= x1) return off;
     const toLeft = p.x - x0 < x1 - p.x;
     p.x = toLeft ? x0 : x1;
     p.vx = (toLeft ? -1 : 1) * Math.max(Math.abs(p.vx) * 0.3, 34 * L.u);
@@ -1312,6 +2537,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   type Grab =
     | { kind: "cup"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
+    | { kind: "audio"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
     | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number; home: Pose }
     // The pen that was picked up is pressed to the paper.
     | { kind: "ink"; id: number };
@@ -1328,6 +2554,11 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     return Math.abs(along) <= PEN_LEN / 2 + 4 && Math.abs(across) <= 10 ? along : null;
   }
   const onCup = (x: number, y: number) => Math.hypot(x - cup.x, y - cup.y) <= COASTER_R * cup.k * L.u;
+  const onAudio = (x: number, y: number) => {
+    const at = audioLocal(x, y);
+    const { w, h } = AUDIO_SHAPE[audio.model];
+    return Math.abs(at.x) <= w / 2 && Math.abs(at.y) <= h / 2;
+  };
   const onBook = (x: number, y: number) => x >= bookLeft() && x <= bookRight() && y >= L.top && y <= L.top + L.H;
   const inBox = (r: DOMRect, x: number, y: number, inset = 0) => x >= r.left + inset && x <= r.right - inset && y >= r.top + inset && y <= r.bottom - inset;
 
@@ -1383,6 +2614,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.glide = null;
       Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
       grab = { kind: "pen", id: e.pointerId, s, x0: x, y0: y, moved: false, px: x, py: y, home };
+    } else if (onAudio(x, y)) {
+      grab = { kind: "audio", id: e.pointerId, dx: audio.x - x, dy: audio.y - y, x0: x, y0: y, moved: false };
     } else if (onCup(x, y)) {
       grab = { kind: "cup", id: e.pointerId, dx: cup.x - x, dy: cup.y - y, x0: x, y0: y, moved: false };
     } else {
@@ -1437,6 +2670,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         const b = cupBounds();
         cup.tx = clamp(x + grab.dx, b.x0, b.x1);
         cup.ty = clamp(y + grab.dy, b.y0, b.y1);
+      } else if (grab.kind === "audio") {
+        const b = audioBounds();
+        audio.tx = clamp(x + grab.dx, b.x0, b.x1);
+        audio.ty = clamp(y + grab.dy, b.y0, b.y1);
       } else if (grab.kind === "pen") {
         grab.px = x;
         grab.py = y;
@@ -1457,12 +2694,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       return;
     }
     const overPen = onPen(x, y) !== null;
-    const want = overPen || onCup(x, y) ? "grab" : "";
+    const overAudio = !overPen && onAudio(x, y);
+    const want = overPen || overAudio || onCup(x, y) ? "grab" : "";
     if ((root.dataset.deskCursor ?? "") !== want) {
       if (want) root.dataset.deskCursor = want;
       else delete root.dataset.deskCursor;
     }
     if (overPen) showHint();
+    // The names stay while the pointer is on the switch, or on them.
+    if (overAudio || (e.target instanceof Node && swap.contains(e.target))) showSwap();
   }
 
   function onUp(e: PointerEvent): void {
@@ -1498,6 +2738,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       lastTap = { at: now, x: e.clientX, y: e.clientY, pen: g.kind === "pen" };
       if (g.kind === "cup") {
         tapCup(e.clientX, e.clientY);
+      } else if (g.kind === "audio") {
+        tapAudio();
       } else if (twice) {
         toSketch();
       } else if (sketchPad()) {
@@ -1551,8 +2793,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /**
    * Bring the edges of the book to where the folio has them, at SWEEP at
-   * most, and move what they reach out of their way: the cup, the pen where
-   * it lies, the petals. The folio calls this (through book()) in the frame
+   * most, and move what they reach out of their way: the cup, the sound
+   * switch, the pen where it lies, the petals. The folio calls this (through book()) in the frame
    * in which it draws the pages there, so nothing is a frame behind them.
    * Returns whether an edge moved.
    */
@@ -1575,6 +2817,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       place(cupSprite, cup.x, cup.y);
       if (note.dataset.on) placeNote();
       api.requestFrame();
+    }
+    const ab = audioBounds();
+    audio.tx = clamp(audio.tx, ab.x0, ab.x1);
+    if (audio.x > ab.x1) {
+      audio.x = ab.x1;
+      place(audioSprite, audio.x, audio.y);
+      placeAudioType();
     }
     // In the hand, or on its way down, the pen is not on the table (a glide ends beside the book: see tick).
     if (grab?.kind !== "pen" && !pen.poised && !pen.glide) {
@@ -1658,6 +2907,46 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (cupBusy) moving = true;
     let onlySteam = !moving || (cup.ripples.length === 0 && cup.x === cup.tx && cup.y === cup.ty);
     if (swept || noteMoving) {
+      moving = true;
+      onlySteam = false;
+    }
+
+    // The sound switch: slid like the cup, and never under the book. Its
+    // switch, or its lid, is sprung; the reels turn for as long as the sound is on.
+    const ax0 = audio.x;
+    const ay0 = audio.y;
+    const ab = audioBounds();
+    audio.tx = clamp(audio.tx, ab.x0, ab.x1);
+    audio.ty = clamp(audio.ty, ab.y0, ab.y1);
+    audio.x += (audio.tx - audio.x) * k;
+    audio.y += (audio.ty - audio.y) * k;
+    if (Math.hypot(audio.tx - audio.x, audio.ty - audio.y) < 0.05) {
+      audio.x = audio.tx;
+      audio.y = audio.ty;
+    }
+    audio.x = Math.min(audio.x, ab.x1);
+    if (audio.x !== ax0 || audio.y !== ay0) {
+      place(audioSprite, audio.x, audio.y);
+      placeAudioType();
+    } else if (swept && (swap.dataset.on || said.dataset.on)) {
+      placeAudioType();
+    }
+    const openTo = audio.on ? 1 : 0;
+    if (calm) {
+      audio.open = openTo;
+      audio.vel = 0;
+    } else if (audio.open !== openTo || audio.vel !== 0) {
+      audio.vel += (210 * (openTo - audio.open) - 19 * audio.vel) * dt;
+      audio.open += audio.vel * dt;
+      if (Math.abs(openTo - audio.open) < 0.002 && Math.abs(audio.vel) < 0.02) {
+        audio.open = openTo;
+        audio.vel = 0;
+      }
+    }
+    const turning = audio.model === "player" && audio.on && !calm;
+    if (turning) audio.spin += dt;
+    if (audio.open !== audio.drawnOpen || audio.spin !== audio.drawnSpin) paintAudio();
+    if (audio.x !== audio.tx || audio.y !== audio.ty || audio.open !== openTo || turning) {
       moving = true;
       onlySteam = false;
     }
@@ -1937,6 +3226,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cupSprite.size = CUP_SPRITE * cup.k;
       for (const s of [cupSprite, penSprite, ...petals.map((p) => p.sprite)]) fit(s);
 
+      if (!audio.placed) {
+        // Above the pen, in the middle of the table left of the open spread: across the book from the cup.
+        audio.tx = (l.cx - l.W) * 0.5;
+        audio.ty = l.top + 86 * l.u;
+        audio.placed = true;
+      }
+      layAudio();
+
       const cb = cupBounds();
       if (!cup.placed) {
         // Beside where the open spread ends, so that opening the book leaves it where it stands.
@@ -2006,6 +3303,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       clearTimeout(steamTimer);
       clearTimeout(cup.noteTimer);
       clearTimeout(pen.hintTimer);
+      clearTimeout(audio.saidTimer);
+      clearTimeout(audio.swapTimer);
+      stopListening();
       window.removeEventListener("keydown", onKey);
       root.removeEventListener("folio:breeze", onBreeze);
       root.removeEventListener("pointerdown", onDown, true);

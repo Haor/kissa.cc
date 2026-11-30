@@ -634,7 +634,11 @@ html.js .face[data-face="cover"] {
   background-color: var(--hover);
 }
 
-/* The only sound control: small type in the foot of page 01, off by default. */
+/*
+ * The sound control of a narrow window: small type in the foot of page 01,
+ * off by default. A wide window has the switch on the table instead (see
+ * .desk), and this one is not shown there.
+ */
 .sound {
   grid-column: 2;
   justify-self: center;
@@ -655,6 +659,10 @@ html.js .face[data-face="cover"] {
 
 .folio:not([data-painting]) .sound:hover {
   color: var(--ink);
+}
+
+.folio[data-gl="1"][data-desk="1"] .sound {
+  display: none;
 }
 
 /* ---------------------------------------------------- pages 02 to 06 */
@@ -1187,8 +1195,8 @@ html.js .face[data-face="cover"] {
 
 /*
  * Things on the table (lib/desk/desk.ts): between the table and the light.
- * The layer takes no pointer events of its own; only the receipt and the
- * small note by the pen are real controls.
+ * The layer takes no pointer events of its own; only the receipt, the small
+ * note by the pen and the two names under the sound switch are real controls.
  */
 .desk {
   position: absolute;
@@ -1242,9 +1250,10 @@ html.js .face[data-face="cover"] {
   z-index: 2;
 }
 
-/* The line of small type that comes and goes beside the cup, and beside the pen. */
+/* The line of small type that comes and goes beside the cup, beside the pen, and by the sound switch. */
 .desk-note,
-.desk-hint {
+.desk-hint,
+.desk-swap {
   position: absolute;
   left: 0;
   top: 0;
@@ -1263,7 +1272,8 @@ html.js .face[data-face="cover"] {
 }
 
 .desk-note[data-on],
-.desk-hint[data-on] {
+.desk-hint[data-on],
+.desk-swap[data-on] {
   opacity: 1;
   transition-duration: 0.25s;
 }
@@ -1274,12 +1284,28 @@ html.js .face[data-face="cover"] {
   text-align: center;
 }
 
-.desk-hint {
+.desk-hint,
+.desk-swap {
   cursor: pointer;
 }
 
-.desk-hint[data-on] {
+.desk-hint[data-on],
+.desk-swap[data-on] {
   pointer-events: auto;
+}
+
+/* The two sound switches by name: the one on the table in full ink, the other paler until the pointer is on it. */
+.desk-swap span {
+  color: rgba(90, 79, 68, 0.5);
+  transition: color 0.2s var(--ease);
+}
+
+.desk-swap span[data-cur] {
+  color: #5a4f44;
+}
+
+.desk-swap:hover span:not([data-cur]) {
+  color: #3d342b;
 }
 
 /*

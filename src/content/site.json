@@ -299,6 +299,12 @@
       ]
     },
     "pen": { "hint": "sketch ↗", "face": "p9" },
+    "audio": {
+      "default": "player",
+      "models": { "player": "player", "airpods": "airpods" },
+      "between": " · ",
+      "label": "KISSA · A1"
+    },
     "slip": {
       "tab": "REC.",
       "title": "KISSA · AFTERNOON SLIP",

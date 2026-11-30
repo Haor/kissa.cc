@@ -40,7 +40,7 @@
     "petalNotes": [],                                 // 点一下标本，小字依次换成这几句，再回到 petal；长度别超过 petal
     "indexLabel",
     "index": [{ "page", "title", "face" }],           // 目录，face 是 p2 … p10；两列，每列 5 行
-    "sound": { "off", "on" },                         // 页脚声音开关的两种文字，访问时总是 off
+    "sound": { "off", "on" },                         // 声音开关的两种文字（窄屏页脚的开关、宽屏桌上开关旁的提示），访问时总是 off
     "prev", "page", "next"
   },
 
@@ -94,6 +94,10 @@
   "desk": {                                           // 桌面上的物件（只在宽屏出现）
     "cup":  { "notes": [...] },                       // 点击咖啡杯时轮流出现的风味注；每条两行，用 \n 断行
     "pen":  { "hint", "face" },                       // 笔旁的小字；双击笔翻到 face 所在的页，在那一页上单击则把笔拿起来写
+    "audio": { "default", "models": { "player", "airpods" }, "between", "label" },
+                                                      // 桌上的声音开关：default 是初次访问时放在桌上的那一件；models 是物件下方
+                                                      // 那行小字里两件的名字，between 是夹在中间的分隔；label 是随身听面板上的丝印。
+                                                      // 点它时显示的 sound: on / off 用 profile.sound
     "slip": { "tab", "title", "arrived", "items": [...], "lines": [...], "total" }   // 小票；lines 每次访问随机取一句
   }
 }
@@ -103,7 +107,7 @@
 
 每页的空间是固定的（宽屏逻辑尺寸 420 × 588；窄屏每页约 340 个单位宽，等宽字体每个字符占字号的 0.55 倍，
 加长文案前按这个宽度估一下会不会折行）。增加条目前先确认页面还放得下：
-Page 07 保持 4 个项目和 2 行附注；封面主标只有一行；小票的 `title` 不超过 22 个字符、`total` 不超过 25 个字符。
+Page 07 保持 4 个项目和 2 行附注；封面主标只有一行；小票的 `title` 不超过 22 个字符、`total` 不超过 25 个字符、随身听的 `label` 不超过 12 个字符。
 
 Page 03 的五幅画面、Page 04 的墨点分布、Page 05 的网络和 Page 06 的游戏是程序绘制的，
 不在 `site.json` 里，对应文件在 [`src/lib/widgets/`](../lib/widgets/)。

@@ -994,6 +994,8 @@ export function mountFolio(root: HTMLElement): () => void {
         if (!glReady) {
           glReady = true;
           root.dataset.gl = "1";
+          // Page 01 prints its sound switch only where the table has none.
+          stale.add("p1");
         }
       }
     }
@@ -1325,48 +1327,99 @@ export function mountFolio(root: HTMLElement): () => void {
     hoverBtn = action === "next" ? 1 : action === "prev" ? -1 : null;
   }
 
+  /*
+   * One swipe of a trackpad turns one leaf. macOS goes on sending wheel
+   * events for a second or more after the fingers have left (inertia), and
+   * the tail is quantized: its deltas fall, but they jitter on the way down
+   * (3, 7, 3, 2, 5 ...). So after a turn the wheel is locked, and only one of
+   * these opens it again:
+   *   - a clean pause in the stream;
+   *   - a firm delta the other way (inertia never turns round);
+   *   - the same way, once the tail has died down to almost nothing: two
+   *     frames in a row far above it. One frame of jitter is not a swipe.
+   *
+   * A turn begins with work (two faces are printed), and while the page is
+   * busy it hears no wheel: the events wait, and may arrive late, at once, or
+   * merged into one. None of that is a pause or a swipe. So the stream is
+   * timed by the events' own time stamps, a merged event counts for what it
+   * carries a frame, and a gap is a pause only if a frame came that long
+   * after the last event and found none waiting (a browser hands the page
+   * the wheel events it holds before it runs a frame).
+   */
+  const WHEEL_PAUSE = 160;
+  const WHEEL_REVERSE = { delta: 8, after: 260 };
+  const WHEEL_AGAIN = { delta: 15, ratio: 4, low: 3, after: 520, frames: 2 };
+  /** Longer than any inertia: after this much silence the wheel is free whatever else is known. */
+  const WHEEL_STALE = 1500;
   let wheelAcc = 0;
   let wheelLast = 0;
   let wheelAt = 0;
   let wheelDir = 0;
   let wheelLow = Infinity;
+  let wheelSpike = 0;
   let wheelLocked = false;
+  // While the wheel is locked: when the page last ran a frame, having heard every wheel event made before it.
+  let wheelHeard = 0;
+  let wheelBeat = 0;
+
+  function wheelListen(): void {
+    wheelBeat = 0;
+    if (!wheelLocked || disposed) return;
+    wheelHeard = performance.now();
+    if (wheelHeard - wheelLast < WHEEL_STALE) wheelBeat = requestAnimationFrame(wheelListen);
+  }
+
   function onWheel(e: WheelEvent): void {
     if (e.ctrlKey) return;
     e.preventDefault();
     const now = performance.now();
+    // When the event was made, not when the page came round to it.
+    const at = Math.max(wheelLast, e.timeStamp > 0 && Math.abs(now - e.timeStamp) < 5000 ? e.timeStamp : now);
     const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * k;
-    const ad = Math.abs(d);
     const dir = Math.sign(d);
-
-    if (now - wheelLast > 130) {
-      // Clean pause between gestures.
+    const gap = at - wheelLast;
+    // What it carries a frame: an event that stands for several is no stronger than they were.
+    const ad = (Math.abs(d) * 16) / clamp(gap, 16, 400);
+    const unlock = () => {
       wheelAcc = 0;
       wheelLocked = false;
       wheelLow = Infinity;
-    } else if (wheelLocked) {
-      // macOS trackpads emit a long decaying inertia tail; unlock immediately if
-      // the reader reverses direction or starts a fresh swipe (sharp acceleration
-      // after the previous gesture decayed) without needing to move the pointer.
-      const reversed = dir !== 0 && dir !== wheelDir && ad >= 4 && now - wheelAt > 220;
-      const freshSwipe = now - wheelAt > 320 && wheelLow <= 6 && ad >= 7 && ad > wheelLow * 1.9;
-      if (reversed || freshSwipe) {
-        wheelAcc = 0;
-        wheelLocked = false;
-        wheelLow = Infinity;
-      } else if (ad > 0) {
-        wheelLow = Math.min(wheelLow, ad);
-      }
+      wheelSpike = 0;
+    };
+
+    if (!wheelLocked) {
+      if (gap > WHEEL_PAUSE) wheelAcc = 0;
+    } else if (gap > WHEEL_STALE || (gap > WHEEL_PAUSE && wheelHeard - wheelLast > WHEEL_PAUSE)) {
+      unlock();
+    } else {
+      const since = at - wheelAt;
+      const reversed = dir !== 0 && dir !== wheelDir && ad >= WHEEL_REVERSE.delta && since > WHEEL_REVERSE.after;
+      const strong =
+        dir === wheelDir &&
+        since > WHEEL_AGAIN.after &&
+        wheelLow <= WHEEL_AGAIN.low &&
+        ad >= WHEEL_AGAIN.delta &&
+        ad > wheelLow * WHEEL_AGAIN.ratio;
+      // A strong event that stands for three frames or more is that many strong frames.
+      wheelSpike = strong ? wheelSpike + (gap >= 44 ? Math.round(gap / 16) : 1) : 0;
+      if (reversed || wheelSpike >= WHEEL_AGAIN.frames) unlock();
+      else if (ad > 0) wheelLow = Math.min(wheelLow, ad);
     }
-    wheelLast = now;
-    if (wheelLocked || dragInfo || pan) return;
+    wheelLast = at;
+    if (wheelLocked) {
+      if (!wheelBeat) wheelBeat = requestAnimationFrame(wheelListen);
+      return;
+    }
+    if (dragInfo || pan) return;
     wheelAcc += d;
     if (Math.abs(wheelAcc) > 34) {
       wheelLocked = true;
-      wheelAt = now;
+      wheelAt = at;
       wheelDir = Math.sign(wheelAcc);
       wheelLow = Math.max(ad, 1);
+      wheelSpike = 0;
+      if (!wheelBeat) wheelBeat = requestAnimationFrame(wheelListen);
       step(wheelDir > 0 ? 1 : -1);
     }
   }
@@ -1598,6 +1651,7 @@ export function mountFolio(root: HTMLElement): () => void {
     root.removeEventListener("click", onClickCapture, true);
     root.removeEventListener("click", onClick);
     window.removeEventListener("wheel", onWheel, { capture: true });
+    cancelAnimationFrame(wheelBeat);
     root.removeEventListener("folio:ink", onInkChange);
     root.removeEventListener("folio:goto", onGoto);
     root.removeEventListener("scroll", onScroll);
