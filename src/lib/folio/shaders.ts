@@ -247,8 +247,9 @@ float dropShadow(vec2 p, vec4 r, float u, float lift) {
 float coverage(vec2 p, vec4 r) {
   vec2 lo = p - r.xy;
   vec2 hi = r.zw - p;
-  float e = min(min(lo.x, lo.y), min(hi.x, hi.y)) * uDpr;
-  return clamp(e + 0.5, 0.0, 1.0);
+  float cx = clamp(min(lo.x, hi.x) * uDpr + 0.5, 0.0, 1.0);
+  float cy = clamp(min(lo.y, hi.y) * uDpr + 0.5, 0.0, 1.0);
+  return cx * cy;
 }
 
 // Pale oak boards with a matte oil finish, in full sun, linear colour.
@@ -386,47 +387,61 @@ void main() {
   }
 
   if (covR > 0.0 || covL > 0.0) {
-    float side = covR > 0.0 ? 1.0 : -1.0;
-    vec4 info = side > 0.0 ? uRight : uLeft;
-    float cov = side > 0.0 ? covR : covL;
-    float present = info.x;
-    float kind = info.y;
-    float seed = info.z;
-    vec2 pc = vec2((css.x - spine) * side, css.y - top) / u;
-    float under = 0.0;
-    if (uCurl.x > 0.5 && side == uCurl.y) {
-      float d = dot(pc - uFold.xy, uFold.zw);
-      if (d <= 0.0) {
-        present = 1.0;
-        kind = uCurl.z;
-        seed = uCurl.w;
-      } else {
-        // The page a lifted leaf uncovers lies in its shade, deepest by the
-        // fold. The shade vanishes smoothly as the curl flattens (uCurlR -> 0),
-        // so the spine never flashes from dark to light when the turn finishes.
-        // Bare table gets none of this: it would end on the outline of a page
-        // that is no longer there, as a hard line across the oak.
-        under = info.x * 0.2 * smoothstep(0.0, 9.0, uCurlR) * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
+    // Composite both sides of the spine by exact separable sub-pixel coverage so
+    // a moving or fractional spine never drops the left page and exposes dark
+    // oak/shadow as a 1-pixel crack along the centre crease.
+    vec3 pageCol = vec3(0.0);
+    float pageCov = 0.0;
+    float pageUnder = 0.0;
+    vec2 stacks = vec2(uLeft.w, uRight.w) / 6.0;
+    float ek = uUnit * uDpr / 0.9;
+    for (int si = 0; si < 2; si++) {
+      float side = si == 0 ? -1.0 : 1.0;
+      float cov = si == 0 ? covL : covR;
+      if (cov <= 0.0) continue;
+      vec4 info = side > 0.0 ? uRight : uLeft;
+      float present = info.x;
+      float kind = info.y;
+      float seed = info.z;
+      vec2 pc = vec2(max((css.x - spine) * side, 0.0), css.y - top) / u;
+      float under = 0.0;
+      if (uCurl.x > 0.5 && side == uCurl.y) {
+        float d = dot(pc - uFold.xy, uFold.zw);
+        if (d <= 0.0) {
+          present = 1.0;
+          kind = uCurl.z;
+          seed = uCurl.w;
+        } else {
+          // The page a lifted leaf uncovers lies in its shade, deepest by the
+          // fold. The shade vanishes smoothly as the curl flattens (uCurlR -> 0),
+          // so the spine never flashes from dark to light when the turn finishes.
+          // Bare table gets none of this: it would end on the outline of a page
+          // that is no longer there, as a hard line across the oak.
+          under = info.x * 0.2 * smoothstep(0.0, 9.0, uCurlR) * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
+        }
       }
+      if (present > 0.5) {
+        vec2 fp = vec2(side > 0.0 ? pc.x : uGeo.z - pc.x, pc.y);
+        vec3 pcol = paperSheet(kind, fp, seed);
+        // Only the outside of the cover card is latte: it carries the cloth of the spine.
+        if (kind < 0.5) pcol = spineBand(pcol, pc.x, pc.y, uGeo.w, side);
+        pcol *= gutterShade(pc.x, side, uOpen, side > 0.0 ? stacks.y : stacks.x, side > 0.0 ? stacks.x : stacks.y);
+        // Cut edges, about one device pixel: those turned to the window catch
+        // the sun, the others fall away from it.
+        float eOuter = exp(-(uGeo.z - pc.x) * ek);
+        float eSpine = uClosed > 0.5 ? exp(-pc.x * ek) : 0.0;
+        float sunny = exp(-pc.y * ek) + (side < 0.0 ? eOuter : eSpine);
+        float away = exp(-(uGeo.w - pc.y) * ek) + (side < 0.0 ? eSpine : eOuter);
+        pcol *= 1.0 + 0.05 * min(sunny, 1.0) - 0.06 * min(away, 1.0);
+        pageCol += pcol * cov;
+        pageCov += cov;
+      }
+      pageUnder += under * cov;
     }
-    if (present > 0.5) {
-      vec2 fp = vec2(side > 0.0 ? pc.x : uGeo.z - pc.x, pc.y);
-      vec3 pcol = paperSheet(kind, fp, seed);
-      // Only the outside of the cover card is latte: it carries the cloth of the spine.
-      if (kind < 0.5) pcol = spineBand(pcol, pc.x, pc.y, uGeo.w, side);
-      vec2 stacks = vec2(uLeft.w, uRight.w) / 6.0;
-      pcol *= gutterShade(pc.x, side, uOpen, side > 0.0 ? stacks.y : stacks.x, side > 0.0 ? stacks.x : stacks.y);
-      // Cut edges, about one device pixel: those turned to the window catch
-      // the sun, the others fall away from it.
-      float ek = uUnit * uDpr / 0.9;
-      float eOuter = exp(-(uGeo.z - pc.x) * ek);
-      float eSpine = uClosed > 0.5 ? exp(-pc.x * ek) : 0.0;
-      float sunny = exp(-pc.y * ek) + (side < 0.0 ? eOuter : eSpine);
-      float away = exp(-(uGeo.w - pc.y) * ek) + (side < 0.0 ? eSpine : eOuter);
-      pcol *= 1.0 + 0.05 * min(sunny, 1.0) - 0.06 * min(away, 1.0);
-      col = mix(col, pcol, cov);
+    if (pageCov > 0.0) {
+      col = mix(col, pageCol / pageCov, min(pageCov, 1.0));
     }
-    col *= 1.0 - under * cov * vec3(0.92, 1.0, 1.1);
+    col *= 1.0 - min(pageUnder, 1.0) * vec3(0.92, 1.0, 1.1);
   }
 
   vec3 outc = toSrgb(col) + (ign(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -790,7 +805,9 @@ out vec4 outColor;
 float inside(vec2 p, vec4 r) {
   vec2 lo = p - r.xy;
   vec2 hi = r.zw - p;
-  return clamp(min(min(lo.x, lo.y), min(hi.x, hi.y)) * uDpr + 0.5, 0.0, 1.0);
+  float cx = clamp(min(lo.x, hi.x) * uDpr + 0.5, 0.0, 1.0);
+  float cy = clamp(min(lo.y, hi.y) * uDpr + 0.5, 0.0, 1.0);
+  return cx * cy;
 }
 
 // The cup on the table gathers a little of the sun: the glaze of its rim
@@ -820,14 +837,21 @@ void main() {
   float covR = inside(css, vec4(uGeo.x, uGeo.y, uGeo.x + W, uGeo.y + H));
   float covL = inside(css, vec4(uGeo.x - W, uGeo.y, uGeo.x, uGeo.y + H));
   float spared = 0.0;
-  if (covR > 0.0 || covL > 0.0) {
-    float side = covR > 0.0 ? 1.0 : -1.0;
-    float share = side > 0.0 ? uEase.y : uEase.x;
-    if (uCurl.x > 0.5 && side == uCurl.y) {
-      vec2 pc = vec2((css.x - uGeo.x) * side, css.y - uGeo.y) / uUnit;
+  if (covL > 0.0) {
+    float share = uEase.x;
+    if (uCurl.x > 0.5 && uCurl.y < 0.0) {
+      vec2 pc = vec2(max(uGeo.x - css.x, 0.0), css.y - uGeo.y) / uUnit;
       if (dot(pc - uFold.xy, uFold.zw) <= 0.0) share = uCurl.z;
     }
-    spared = share * (side > 0.0 ? covR : covL);
+    spared += share * covL;
+  }
+  if (covR > 0.0) {
+    float share = uEase.y;
+    if (uCurl.x > 0.5 && uCurl.y > 0.0) {
+      vec2 pc = vec2(max(css.x - uGeo.x, 0.0), css.y - uGeo.y) / uUnit;
+      if (dot(pc - uFold.xy, uFold.zw) <= 0.0) share = uCurl.z;
+    }
+    spared += share * covR;
   }
   float a = VEIL * shade * (1.0 - spared);
   vec3 rgb = UMBER * a;

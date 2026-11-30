@@ -50,6 +50,8 @@ export type Host = {
   canvas: HTMLCanvasElement;
   face: string;
   reduced(): boolean;
+  /** True only when the face is settled and interactive (false during silent pre-warm). */
+  audible(): boolean;
   /** Something changed: draw again. */
   wake(): void;
   /** Seconds this drawing has been awake. */
@@ -95,6 +97,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
 
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let live = !faceEl.inert;
+  let warm = false;
   let disposed = false;
   let raf = 0;
   let timer = 0;
@@ -103,10 +106,13 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
   let draw: Draw | null = null;
   let sized = false;
 
+  const running = () => (live && !hostFace.inert) || warm;
+
   const host: Host = {
     canvas,
     face,
     reduced: () => motion.matches,
+    audible: () => live && !hostFace.inert,
     wake,
     now: () => clock,
   };
@@ -145,7 +151,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
 
   function tick(now: number): void {
     raf = 0;
-    if (disposed || !live || hostFace.inert) return;
+    if (disposed || !running()) return;
     if (!sized && !measure()) return;
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
@@ -159,14 +165,14 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       timer = window.setTimeout(() => {
         timer = 0;
         last = 0;
-        if (!raf && live && !disposed && !hostFace.inert) raf = requestAnimationFrame(tick);
+        if (!raf && running() && !disposed) raf = requestAnimationFrame(tick);
       }, next);
     }
   }
 
   function wake(): void {
     if (disposed) return;
-    if (!live || hostFace.inert) {
+    if (!running()) {
       // At rest the drawing still shows what it holds, one still frame at a time.
       if (sized || measure()) paint(0);
       return;
@@ -179,9 +185,14 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
   }
 
   function onLive(e: Event): void {
-    live = !!(e as CustomEvent<{ on: boolean }>).detail?.on;
-    if (live) {
-      last = 0;
+    const detail = (e as CustomEvent<{ on: boolean; warm?: boolean }>).detail;
+    const wasRunning = running();
+    live = !!detail?.on;
+    warm = !live && !!detail?.warm;
+    const nowRunning = running();
+    if (nowRunning) {
+      // Keep the animation clock seamless when promoting from warm -> live.
+      if (!wasRunning) last = 0;
       wake();
     } else {
       cancelAnimationFrame(raf);

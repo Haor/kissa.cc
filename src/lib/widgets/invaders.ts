@@ -84,7 +84,7 @@ export const invaders: Maker = (host) => {
     }
   }
 
-  function step(t: number, dt: number): void {
+  function step(t: number, dt: number, silent = false): void {
     const left0 = alive.filter(Boolean).length;
     if (left0 === 0) {
       if (cleared < 0) cleared = t;
@@ -161,7 +161,7 @@ export const invaders: Maker = (host) => {
           alive[i] = false;
           blots.push({ x: c.x + SPRITE_W / 2, y: c.y + 3.5 * PX, at: t, seed: i * 13 + wave });
           score += (ROWS - Math.floor(i / COLS)) * 10;
-          sound.play("pop");
+          if (!silent && host.audible()) sound.play("pop");
           return false;
         }
       }
@@ -179,12 +179,26 @@ export const invaders: Maker = (host) => {
     blots = blots.filter((b) => t - b.at < 0.45);
   }
 
+  let prewarmed = false;
+  let warmOffset = 0;
+
   return {
     resize(d) {
       field = { w: d.w, h: d.h };
       nib = clamp(nib, 10, d.w - 10);
+      // Pre-step ~2.2 s silently once so even a direct jump from the index never
+      // reveals a frozen initial grid before motion catches up.
+      if (!prewarmed && !host.reduced()) {
+        prewarmed = true;
+        const stepDt = 1 / 30;
+        for (let i = 0; i < 66; i++) {
+          warmOffset += stepDt;
+          step(warmOffset, stepDt, true);
+        }
+      }
     },
-    frame({ ctx, w, h }, t, dt) {
+    frame({ ctx, w, h }, t0, dt) {
+      const t = t0 + warmOffset;
       const still = host.reduced();
       // The reader keeps the nib while the mouse is over the frame, and for a
       // moment after a finger has left it.
@@ -281,7 +295,7 @@ export const invaders: Maker = (host) => {
         return;
       }
       if (e.pointerType === "mouse") inside = true;
-      else lastTouch = host.now();
+      else lastTouch = host.now() + warmOffset;
       playing = true;
       aim = p.x;
       if (kind === "down") cooled = Math.min(cooled, 0.05);

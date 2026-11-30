@@ -220,13 +220,13 @@ export function mountFolio(root: HTMLElement): () => void {
 
   // Every face starts untouchable; the first frame wakes the ones in view,
   // and the drawings on them with it (folio:live).
-  const domCache = {} as Record<FaceId, { transform: string; clip: string; visible: boolean; live: boolean }>;
+  const domCache = {} as Record<FaceId, { transform: string; clip: string; visible: boolean; live: boolean; warm: boolean }>;
   for (const id of FACE_IDS) {
-    domCache[id] = { transform: "", clip: "", visible: true, live: false };
+    domCache[id] = { transform: "", clip: "", visible: true, live: false, warm: false };
     faces[id].inert = true;
     // Child drawings mount before the folio effect runs and start live; pause
     // them now so hidden pages never tick or emit sound while the book is shut.
-    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on: false } }));
+    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on: false, warm: false } }));
   }
 
   // One canvas prints every face in turn; the prints themselves live on the GPU.
@@ -623,9 +623,22 @@ export function mountFolio(root: HTMLElement): () => void {
     beginTurn(t.leaf, rush);
   }
 
+  /**
+   * Keep Page 06 (Steam) silently pre-warmed on adjacent spreads and while it is
+   * being uncovered so its motion is already alive as the leaf curls back, while
+   * freezing it whenever leaf 3 (p6/p7) itself curls so DOM and print match.
+   */
+  function shouldWarmP6(curlingLeaf: number | null = turn?.leaf ?? null): boolean {
+    if (curlingLeaf === 3) return false;
+    if (s === 2 || s === 3 || s === 4) return true;
+    if (turn && (turn.to === 3 || (turn.from === 2 && turn.dir > 0) || (turn.from === 4 && turn.dir < 0))) return true;
+    return plannedState() === 3;
+  }
+
   /** A leaf leaves the table: hold the pages still and print them as they are now. */
   function beginTurn(leaf: number, cascade = false): void {
-    for (const id of FACE_IDS) setLive(id, false);
+    const warmP6 = shouldWarmP6(leaf);
+    for (const id of FACE_IDS) setLive(id, false, id === "p6" && warmP6);
     printStale(leaf);
     sound.play(cascade ? "riffle" : "page");
   }
@@ -841,6 +854,7 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   function applyDom(plan: Map<FaceId, FacePlan>): void {
+    const warmP6 = shouldWarmP6();
     for (const id of FACE_IDS) {
       const el = faces[id];
       const c = domCache[id];
@@ -851,7 +865,7 @@ export function mountFolio(root: HTMLElement): () => void {
         c.visible = visible;
       }
       if (!p) {
-        setLive(id, false);
+        setLive(id, false, id === "p6" && warmP6);
         continue;
       }
       const transform = `translate(${p.x.toFixed(3)}px, ${L.top.toFixed(3)}px)`;
@@ -864,7 +878,7 @@ export function mountFolio(root: HTMLElement): () => void {
         el.style.clipPath = clip;
         c.clip = clip;
       }
-      setLive(id, p.live);
+      setLive(id, p.live, id === "p6" && !p.live && warmP6);
     }
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== document.body && active.closest("[inert]")) {
@@ -872,13 +886,15 @@ export function mountFolio(root: HTMLElement): () => void {
     }
   }
 
-  /** A face that cannot be touched is at rest: the drawings on it pause with it. */
-  function setLive(id: FaceId, on: boolean): void {
+  /** A face that cannot be touched is at rest: the drawings on it pause with it unless pre-warming silently. */
+  function setLive(id: FaceId, on: boolean, warm = false): void {
     const c = domCache[id];
-    if (c.live === on) return;
+    const w = !on && warm;
+    if (c.live === on && c.warm === w) return;
     c.live = on;
+    c.warm = w;
     faces[id].inert = !on;
-    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on } }));
+    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on, warm: w } }));
   }
 
   function announce(): void {

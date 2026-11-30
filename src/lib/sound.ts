@@ -30,7 +30,7 @@ type Paper = {
   q?: number;
 };
 
-const PAGE_URLS = ["/sounds/page-1.mp3?v=2", "/sounds/page-2.mp3?v=2", "/sounds/page-3.mp3?v=2"] as const;
+const PAGE_URLS = ["/sounds/page-1.mp3?v=3", "/sounds/page-2.mp3?v=3", "/sounds/page-3.mp3?v=3"] as const;
 const NIB_URL = "/sounds/nib.mp3";
 
 let ctx: AudioContext | null = null;
@@ -539,10 +539,10 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     playPaper(ac, { at: 0.29, dur: 0.16, attack: 0.032, gain: 0.17, hp: 380, from: 860 * v, to: 520 * v, q: 0.5 });
     playModal(ac, "pagePat", 0.08, v, 0.32);
   },
-  // Multi-leaf cascade (Start over / Index jump): repeat one single brisk take
-  // throughout the whole riffle so consecutive flips sound clean and unified.
+  // Multi-leaf cascade (Start over / Index jump): repeat one single warm crisp
+  // take (page-1) throughout the whole riffle so consecutive flips sound unified.
   riffle(ac, v) {
-    const buf = realPageBuffers[1] ?? realPageBuffers[0] ?? realPageBuffers[2];
+    const buf = realPageBuffers[0] ?? realPageBuffers[1] ?? realPageBuffers[2];
     if (buf) {
       const now = performance.now();
       riffleStep = now - lastPageAt < 450 ? riffleStep + 1 : 0;
