@@ -161,6 +161,15 @@ const F_TINY = typeFont(6.5, "bold");
 const NO_DASH: number[] = [];
 const DRY_A = [9, 2.5, 4, 2];
 const DRY_B = [3, 3.5, 6, 2.5];
+const SIGHT_DASH = [2.2, 3.2];
+const HALO_DASH = [2.6, 3.4];
+
+const B_DROP = 0;
+const B_ORB = 1;
+const B_CLAW = 2;
+const B_SPARK = 3;
+const MAX_DROPS = 68;
+const DUO_CALLOUT: readonly string[] = ["CROSS STITCH", "PINCHER POUNCE", "TWIN ORBIT", "TWIN FINALE"];
 
 const AUTO = 0;
 const RUN = 1;
@@ -214,10 +223,21 @@ const ease = (k: number) => {
 const beat = (a: number, b: number, at: number, every: number) => Math.floor((b - at) / every) > Math.floor((a - at) / every);
 
 type Shot = { x: number; y: number; vx: number; big: boolean; spent: number };
-type Bullet = { x: number; y: number; vx: number; vy: number; orb: boolean };
+type Bullet = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  orb: boolean;
+  kind?: number;
+  bounces?: number;
+  delay?: number;
+  hold?: number;
+};
 type Blot = { x: number; y: number; at: number; seed: number; size: number };
 type Tally = { x: number; y: number; at: number; text: string; long: boolean };
 type Spark = { x: number; y: number; vx: number; vy: number; at: number };
+type Ring = { x: number; y: number; at: number; dur: number; r0: number; r1: number; rx: number; dashed: boolean };
 type Diver = { i: number; at: number; tx: number; side: number; x: number; y: number };
 type Capsule = { x: number; y: number; kind: number; at: number };
 type Arc = { x: number; y: number; prev: number; at: number; half: number; struck: number };
@@ -233,6 +253,13 @@ type Boss = {
   lean: number;
   aimX: number;
   paws: number;
+  sight: number;
+  sightX: number;
+  sightY: number;
+  pounceTrail: number;
+  clawTell: number;
+  earLit: number;
+  earAt: number;
 };
 
 export const invaders: Maker = (host) => {
@@ -317,10 +344,21 @@ export const invaders: Maker = (host) => {
   let powerUntil = -100;
 
   const bosses: Boss[] = [];
+  const rings: Ring[] = [];
   let bossHp = 0;
   let bossMax = 1;
   let bossAt = 0;
   let bossDone = -1;
+  let bossP2 = false;
+  let bossP2Pause = 0;
+  let bossSkill = 0;
+  let skillT = 0;
+  let skillCycle = 0;
+  let callout = "";
+  let calloutAt = -100;
+  let duoLink = 0;
+  let orbitVis = 0;
+  let orbitAng = 0;
   let pace = 1;
   let zip = 1;
 
@@ -535,6 +573,17 @@ export const invaders: Maker = (host) => {
     capsules.length = 0;
     arcs.length = 0;
     bosses.length = 0;
+    rings.length = 0;
+    bossP2 = false;
+    bossP2Pause = 0;
+    bossSkill = 0;
+    skillT = 0;
+    skillCycle = 0;
+    callout = "";
+    calloutAt = -100;
+    duoLink = 0;
+    orbitVis = 0;
+    orbitAng = 0;
     washAt = -1;
     rippleAt = -100;
     ufoOn = false;
@@ -632,6 +681,10 @@ export const invaders: Maker = (host) => {
     diving.fill(0);
     capsules.length = 0;
     arcs.length = 0;
+    rings.length = 0;
+    callout = "";
+    duoLink = 0;
+    orbitVis = 0;
     washAt = -1;
     ufoOn = false;
     power = -1;
@@ -681,7 +734,7 @@ export const invaders: Maker = (host) => {
   function bag(t: number): void {
     const x = ufoX + FISH_W / 2;
     ufoOn = false;
-    ufoNext = t + 16 + q() * 4 + (bill ? 8 : 0);
+    ufoNext = t + (bill ? 11 + q() * 3.5 : 16 + q() * 4);
     score += 150;
     splash(x, FISH_Y + 4, t, 31 + loot, 1.7);
     burst(x, FISH_Y + 4, t, 6);
@@ -690,14 +743,57 @@ export const invaders: Maker = (host) => {
     capsules.push({ x: clamp(x, 12, field.w - 12), y: FISH_Y + 8, kind: loot++ % 3, at: t });
   }
 
+  function addRing(x: number, y: number, t: number, dur: number, r0: number, r1: number, dashed = false, rx = 1): void {
+    if (rings.length >= 10) rings.shift();
+    rings.push({ x, y, at: t, dur, r0, r1, rx, dashed });
+  }
+
+  function announce(text: string, t: number): void {
+    callout = text;
+    calloutAt = t;
+  }
+
   /** The cats lose some of their patience; at the end of it they are simply pleased. */
   function strike(n: number, t: number): void {
     if (bossDone >= 0 || bosses.length === 0 || et - bossAt < 1.1) return;
     bossHp -= n;
     gauge = Math.min(1, gauge + 0.004 * n);
-    if (bossHp > 0) return;
+    if (bossHp > 0) {
+      if (!bossP2 && bossHp <= bossMax * 0.5) {
+        bossP2 = true;
+        bossP2Pause = 0.58;
+        duoLink = 0;
+        orbitVis = 0;
+        for (const b of bosses) {
+          b.face = TELL;
+          b.sight = 0;
+          b.clawTell = 0;
+          b.pounceTrail = 0;
+          b.earLit = 0;
+          b.tilt = 0;
+          addRing(b.x, b.y + 18, t, 0.55, 10, 48, false, 1);
+          addRing(b.x, b.y + 18, t, 0.55, 6, 36, true, 1);
+          burst(b.x, b.y + 18, t, 7);
+        }
+        if (bosses.length > 1) {
+          bossSkill = 3;
+          skillT = 0;
+          announce(DUO_CALLOUT[3], t);
+        } else {
+          bossSkill = (bossSkill + 1) % 3;
+          skillT = 0;
+          announce("PHASE II", t);
+        }
+        say("shutter");
+      }
+      return;
+    }
     bossHp = 0;
     bossDone = t;
+    bossP2Pause = 0;
+    duoLink = 0;
+    orbitVis = 0;
+    callout = "";
     score += BOSS_PRIZE[bill];
     stars++;
     for (const b of drops) splash(b.x, b.y, t, ((b.x * 7 + b.y * 3) | 0) + 1, 0.6);
@@ -706,8 +802,13 @@ export const invaders: Maker = (host) => {
     for (const b of bosses) {
       b.face = HAPPY;
       b.tilt = 0;
+      b.sight = 0;
+      b.clawTell = 0;
+      b.pounceTrail = 0;
+      b.earLit = 0;
       b.top = b.y;
-      burst(b.x, b.y + 16, t, 7);
+      addRing(b.x, b.y + 18, t, 0.55, 8, 42, true, 1);
+      burst(b.x, b.y + 18, t, 7);
       mid += b.x / bosses.length;
     }
     lift(mid, bosses[0].y + 50, t, BOSS_PRIZE_TEXT[bill], true);
@@ -760,7 +861,7 @@ export const invaders: Maker = (host) => {
     }
   }
 
-  function advance(): void {
+  function advance(t: number): void {
     const was = bill;
     wave++;
     bill = billing(wave);
@@ -769,7 +870,18 @@ export const invaders: Maker = (host) => {
     divers.length = 0;
     diving.fill(0);
     bosses.length = 0;
+    rings.length = 0;
     bossDone = -1;
+    bossP2 = false;
+    bossP2Pause = 0;
+    bossSkill = 0;
+    skillT = 0;
+    skillCycle = 0;
+    callout = "";
+    calloutAt = -100;
+    duoLink = 0;
+    orbitVis = 0;
+    orbitAng = 0;
     bannerW = -1;
     if (was === 0) for (let k = 0; k < 3; k++) bunk.set(ARCH_CELLS, k * ARCH_N);
     if (bill === 0) {
@@ -788,23 +900,136 @@ export const invaders: Maker = (host) => {
     // The cats have been round before: a little more patience, a little more pace, never more than that.
     const again = Math.min(5, Math.max(0, stars - 3));
     const duo = bill === 3;
-    if (bill !== 2) bosses.push(cat(0, duo ? field.w * 0.36 : field.w / 2, duo ? 34 : 44, duo ? 34 : 70));
-    if (bill !== 1) bosses.push(cat(1, duo ? field.w * 0.64 : field.w / 2, duo ? 50 : 44, duo ? 34 : 104));
-    bossMax = Math.round((bill === 1 ? 56 : bill === 2 ? 76 : 110) * (1 + again * 0.16));
+    if (bill !== 2) bosses.push(cat(0, duo ? field.w * 0.34 : field.w / 2, duo ? 36 : 44, duo ? 36 : 70));
+    if (bill !== 1) bosses.push(cat(1, duo ? field.w * 0.66 : field.w / 2, duo ? 46 : 44, duo ? 36 : 104));
+    bossMax = Math.round((bill === 1 ? 62 : bill === 2 ? 84 : 128) * (1 + again * 0.16));
     bossHp = bossMax;
     bossAt = et;
     pace = Math.max(0.74, 1 - again * 0.06);
     zip = Math.min(1.25, 1 + again * 0.05);
+    // Keep the fish visiting reliably during longer boss fights so power-ups stay rewarding.
+    if (!ufoOn) ufoNext = Math.min(ufoNext, t + 5.5 + q() * 2.5);
   }
 
   function cat(who: 0 | 1, cx: number, top: number, reach: number): Boss {
     // However narrow the page, a cat stays on it.
     const swing = Math.max(0, Math.min(reach, cx - BOSS_W / 2 - 3, field.w - cx - BOSS_W / 2 - 3));
-    return { who, cx, top, swing, x: cx, y: -40, face: IDLE, tilt: 0, lean: 1, aimX: cx, paws: 0 };
+    return {
+      who,
+      cx,
+      top,
+      swing,
+      x: cx,
+      y: -40,
+      face: IDLE,
+      tilt: 0,
+      lean: 1,
+      aimX: cx,
+      paws: 0,
+      sight: 0,
+      sightX: cx,
+      sightY: top + 80,
+      pounceTrail: 0,
+      clawTell: 0,
+      earLit: 0,
+      earAt: -100,
+    };
   }
 
-  function fire(x: number, y: number, ang: number, speed: number, orb: boolean): void {
-    if (drops.length < 40) drops.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, orb });
+  function spawnBullet(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    kind = B_ORB,
+    bounces = 0,
+    delay = 0,
+  ): void {
+    if (drops.length >= MAX_DROPS) return;
+    drops.push({
+      x: clamp(x, 4, field.w - 4),
+      y: Math.max(20, y),
+      vx,
+      vy,
+      orb: kind !== B_DROP,
+      kind,
+      bounces,
+      delay,
+      hold: delay,
+    });
+  }
+
+  function fire(
+    x: number,
+    y: number,
+    ang: number,
+    speed: number,
+    orb: boolean,
+    kind = orb ? B_ORB : B_DROP,
+    bounces = 0,
+    delay = 0,
+  ): void {
+    spawnBullet(x, y, Math.cos(ang) * speed, Math.sin(ang) * speed, kind, bounces, delay);
+  }
+
+  function bossClampX(x: number, margin = 6): number {
+    const padX = BOSS_W / 2 + margin;
+    return clamp(x, padX, Math.max(padX, field.w - padX));
+  }
+
+  function pounceDepth(): number {
+    return clamp(Math.min(field.h * 0.48, bunkTop() - 74), 96, field.h * 0.52);
+  }
+
+  function glide(cur: number, target: number, rate: number, edt: number): number {
+    return cur + (target - cur) * Math.min(1, 1 - Math.exp(-rate * edt));
+  }
+
+  function emitHalo(b: Boss, t: number, count: number, speedMul = 1): void {
+    const cx = b.x;
+    const cy = b.y + 18;
+    const rad = 26;
+    const spreadSpd = 54 * zip * speedMul;
+    const downSpd = 56 * zip * speedMul;
+    const phase = (skillCycle & 1 ? 0.5 : 0) * ((Math.PI * 2) / count);
+    addRing(cx, cy, t, 0.42, rad - 2, rad + 10, true, 1);
+    for (let i = 0; i < count; i++) {
+      const ang = phase + (i / count) * Math.PI * 2;
+      const px = cx + Math.cos(ang) * rad;
+      const py = Math.max(21, cy + Math.sin(ang) * rad);
+      spawnBullet(px, py, Math.cos(ang) * spreadSpd, Math.sin(ang) * spreadSpd * 0.52 + downSpd, B_ORB, 0, 0.38);
+    }
+    say("key");
+  }
+
+  function emitClawRake(b: Boss, dir: 1 | -1, count = 5, speedMul = 1): void {
+    const half = (count - 1) / 2;
+    const baseAng = Math.PI * 0.5 - dir * 0.34;
+    for (let k = 0; k < count; k++) {
+      const i = k - half;
+      const sx = b.x + i * 7.2 * dir;
+      const sy = b.y + 28 + Math.abs(i) * 3.2 - i * 1.8;
+      const ang = baseAng - i * 0.085 * dir;
+      const spd = (94 + (half - Math.abs(i)) * 7) * zip * speedMul;
+      fire(sx, sy, ang, spd, true, B_CLAW, 0, 0);
+    }
+    say("slip");
+  }
+
+  function emitShockwave(b: Boss, t: number, pairs = 4, bounceOuter = false): void {
+    const sy = b.y + 32;
+    addRing(b.x, sy, t, 0.48, 8, 54, false, 2);
+    addRing(b.x, sy, t, 0.42, 6, 40, true, 1.85);
+    burst(b.x, sy, t, 6);
+    say("cup");
+    for (let side = -1; side <= 1; side += 2) {
+      for (let j = 0; j < pairs; j++) {
+        const outer = bounceOuter && j === pairs - 1;
+        const vx = side * (24 + j * 27) * zip;
+        const vy = (74 - j * 9.5) * zip;
+        spawnBullet(b.x + side * (5 + j * 3), sy, vx, vy, outer ? B_SPARK : B_ORB, outer ? 1 : 0, 0);
+      }
+    }
   }
 
   /** A formation wave: the march, what it lets fall, and who breaks away. */
@@ -829,7 +1054,7 @@ export const invaders: Maker = (host) => {
     }
     if (crowd === 0) {
       if (cleared < 0) cleared = t;
-      else if (t - cleared > 1.1) advance();
+      else if (t - cleared > 1.1) advance(t);
       return false;
     }
     ox += (15 + (COLS * ROWS - crowd) * 0.9 + grade * 3.2) * dir * edt;
@@ -915,61 +1140,482 @@ export const invaders: Maker = (host) => {
     return false;
   }
 
+  function hauntMaodou(b: Boss, t: number, edt: number, prevT: number): void {
+    const p2 = bossP2;
+    const mouthY = b.y + 29;
+    if (bossSkill === 0) {
+      // Skill A: Rotating Petal Spiral (2-arm in P1, 3-arm faster in P2).
+      const dur = p2 ? 2.95 : 3.25;
+      const sway = Math.min(64, field.w * 0.22);
+      const tx = bossClampX(field.w * 0.5 + Math.sin(skillT * 1.55 + skillCycle * 1.3) * sway);
+      const ty = b.top + Math.sin(skillT * 2.4) * 3.5;
+      b.x = glide(b.x, tx, 5.5, edt);
+      b.y = glide(b.y, ty, 6.5, edt);
+      b.tilt = Math.cos(skillT * 1.55 + skillCycle * 1.3) * 0.05;
+      if (prevT < 0.14 && skillT >= 0.14) addRing(b.x, b.y + 18, t, 0.36, 8, 28, true, 1);
+      const emitEnd = p2 ? 2.38 : 2.48;
+      const every = (p2 ? 0.2 : 0.22) * pace;
+      if (skillT >= 0.32 && prevT < emitEnd && beat(prevT, skillT, 0.32, every)) {
+        const arms = p2 ? 3 : 2;
+        const spinDir = skillCycle & 1 ? -1 : 1;
+        const base = (skillT - 0.32) * (p2 ? 0.52 : 0.44) * spinDir;
+        const spd = (p2 ? 72 : 66) * zip;
+        for (let k = 0; k < arms; k++) {
+          const f = (((base + k / arms) % 1) + 1) % 1;
+          fire(b.x, mouthY, Math.PI * (0.17 + f * 0.66), spd, true, B_ORB, 0, 0);
+        }
+      }
+      if (skillT >= dur) {
+        bossSkill = 1;
+        skillT = 0;
+      }
+      return;
+    }
+    if (bossSkill === 1) {
+      // Skill B: Head-Tilt Sniper + Wall-Ricochet Pearls.
+      const dur = p2 ? 2.45 : 2.6;
+      const tx = bossClampX(field.w * (0.5 + (skillCycle & 1 ? 0.09 : -0.09)));
+      b.x = glide(b.x, tx, 5.5, edt);
+      b.y = glide(b.y, b.top, 6.5, edt);
+      if (prevT < 0.05 && skillT >= 0.05) {
+        b.lean = nib >= b.x ? 1 : -1;
+        addRing(b.x, b.y + 18, t, 0.36, 10, 26, true, 1);
+        say("key");
+      }
+      if (skillT >= 0.05 && skillT < 1.08) {
+        b.face = TELL;
+        b.tilt = 0.12 * b.lean * ease((skillT - 0.05) / 0.2) * (1 - ease((skillT - 0.96) / 0.12));
+      }
+      if (prevT < 0.48 && skillT >= 0.48) b.aimX = nib;
+      const snipeSpd = (p2 ? 110 : 102) * zip;
+      if ((prevT < 0.48 && skillT >= 0.48) || (prevT < 0.64 && skillT >= 0.64) || (prevT < 0.8 && skillT >= 0.8)) {
+        const slope = clamp((b.aimX - b.x) / Math.max(40, nibY() - mouthY), -1.15, 1.15);
+        fire(b.x, mouthY, Math.atan2(1, slope), snipeSpd, true, B_SPARK, 0, 0);
+      }
+      if (prevT < 0.54 && skillT >= 0.54) {
+        const bSpd = (p2 ? 92 : 84) * zip;
+        fire(b.x - 10, mouthY, Math.PI / 2 + 0.94, bSpd, true, B_SPARK, 1, 0);
+        fire(b.x + 10, mouthY, Math.PI / 2 - 0.94, bSpd, true, B_SPARK, 1, 0);
+      }
+      if (p2 && prevT < 0.88 && skillT >= 0.88) {
+        const bSpd = 88 * zip;
+        fire(b.x - 10, mouthY, Math.PI / 2 + 0.78, bSpd, true, B_SPARK, 1, 0);
+        fire(b.x + 10, mouthY, Math.PI / 2 - 0.78, bSpd, true, B_SPARK, 1, 0);
+      }
+      if (p2 && prevT < 0.96 && skillT >= 0.96) {
+        const slope = clamp((nib - b.x) / Math.max(40, nibY() - mouthY), -1.15, 1.15);
+        fire(b.x, mouthY, Math.atan2(1, slope), snipeSpd, true, B_SPARK, 0, 0);
+      }
+      if (skillT >= dur) {
+        bossSkill = 2;
+        skillT = 0;
+      }
+      return;
+    }
+    // Skill C: Cloud Halo Delayed Bloom.
+    const dur = p2 ? 2.85 : 2.5;
+    const s1 = skillCycle & 1 ? 1 : -1;
+    const secondLeg = p2 && skillT >= 1.22;
+    const tx = bossClampX(field.w * (0.5 + (secondLeg ? -s1 : s1) * 0.22), 14);
+    b.x = glide(b.x, tx, 6.5, edt);
+    b.y = glide(b.y, b.top + 2 + Math.sin(skillT * 2.2) * 2.5, 6.5, edt);
+    if (prevT < 0.52 && skillT >= 0.52) emitHalo(b, t, p2 ? 8 : 6, p2 ? 1.08 : 1);
+    if (skillT >= 0.45 && skillT < 0.92) b.face = TELL;
+    if (p2) {
+      if (prevT < 1.78 && skillT >= 1.78) emitHalo(b, t, 7, 1.12);
+      if (skillT >= 1.7 && skillT < 2.18) b.face = TELL;
+    }
+    if (skillT >= dur) {
+      bossSkill = 0;
+      skillT = 0;
+      skillCycle++;
+    }
+  }
+
+  function hauntMao2nd(b: Boss, t: number, edt: number, prevT: number): void {
+    const p2 = bossP2;
+    if (bossSkill === 0) {
+      // Skill A: Twin Diagonal Claw Slashes ('\' then '/', plus double-cross in P2).
+      const dur = p2 ? 2.8 : 2.5;
+      const tx = bossClampX(field.w * 0.5 + Math.sin(skillT * 1.9 + skillCycle) * Math.min(44, field.w * 0.14));
+      b.x = glide(b.x, tx, 5.5, edt);
+      b.y = glide(b.y, b.top + Math.sin(skillT * 2.5) * 2, 6.5, edt);
+      if (skillT < 0.42) {
+        b.face = TELL;
+        b.tilt = -0.08 * ease(skillT / 0.2);
+        b.clawTell = 1;
+      } else if (skillT < 0.56) {
+        b.tilt = 0.06 * (1 - ease((skillT - 0.42) / 0.14));
+      }
+      if (prevT < 0.42 && skillT >= 0.42) emitClawRake(b, 1, 5, p2 ? 1.08 : 1);
+      if (skillT >= 0.72 && skillT < 1.1) {
+        b.face = TELL;
+        b.tilt = 0.08 * ease((skillT - 0.72) / 0.2);
+        b.clawTell = -1;
+      } else if (skillT >= 1.1 && skillT < 1.24) {
+        b.tilt = -0.06 * (1 - ease((skillT - 1.1) / 0.14));
+      }
+      if (prevT < 1.1 && skillT >= 1.1) emitClawRake(b, -1, 5, p2 ? 1.08 : 1);
+      if (p2) {
+        if (skillT >= 1.48 && skillT < 1.84) {
+          b.face = TELL;
+          b.clawTell = 2;
+        }
+        if (prevT < 1.84 && skillT >= 1.84) {
+          emitClawRake(b, 1, 4, 1.1);
+          emitClawRake(b, -1, 4, 1.1);
+        }
+      }
+      if (skillT >= dur) {
+        bossSkill = 1;
+        skillT = 0;
+      }
+      return;
+    }
+    if (bossSkill === 1) {
+      // Skill B: Predator Dive-Pounce + 8-Pearl Horizontal Shockwave.
+      const dur = p2 ? 2.25 : 2.45;
+      const py = pounceDepth();
+      if (skillT < 0.58) {
+        if (skillT < 0.24) {
+          b.x = glide(b.x, bossClampX(nib, 10), 8.5, edt);
+          b.sightX = b.x;
+        }
+        if (prevT < 0.24 && skillT >= 0.24) {
+          b.sightX = bossClampX(b.x, 10);
+          say("shutter");
+        }
+        b.face = TELL;
+        b.sight = clamp(skillT / 0.2, 0.25, 1);
+        b.sightY = py;
+        const coil = ease(skillT / 0.32);
+        b.y = glide(b.y, b.top - 5 * coil, 12, edt);
+        if (skillT >= 0.24) b.x = b.sightX + Math.sin(skillT * 58) * 1.4;
+      } else if (skillT < 0.84) {
+        if (prevT < 0.58) say("slip");
+        const u = ease((skillT - 0.58) / 0.26);
+        b.face = TELL;
+        b.x = b.sightX;
+        b.y = b.top - 5 + (py - (b.top - 5)) * u;
+        b.pounceTrail = Math.sin(u * Math.PI);
+      } else if (skillT < 1.04) {
+        if (prevT < 0.84) {
+          b.x = b.sightX;
+          b.y = py;
+          emitShockwave(b, t, 4, p2);
+        }
+        b.face = TELL;
+        b.x = b.sightX;
+        b.y = py + Math.sin((skillT - 0.84) * 18) * 1.4;
+      } else if (skillT < 1.6) {
+        const u = ease((skillT - 1.04) / 0.56);
+        b.x = glide(b.x, bossClampX(b.sightX, 10), 10, edt);
+        b.y = py + (b.top - py) * u;
+      } else {
+        b.y = glide(b.y, b.top, 8, edt);
+      }
+      if (skillT >= dur) {
+        bossSkill = 2;
+        skillT = 0;
+      }
+      return;
+    }
+    // Skill C: Lynx-Ear Curtain Lanes.
+    const dur = p2 ? 2.75 : 2.95;
+    const sweepW = Math.max(0, field.w / 2 - BOSS_W / 2 - 10);
+    const dir0 = skillCycle & 1 ? -1 : 1;
+    const tx = field.w / 2 + Math.sin((skillT * (p2 ? 1.85 : 1.55) + 0.4) * dir0) * sweepW * 0.88;
+    b.x = glide(b.x, tx, 6.5, edt);
+    b.y = glide(b.y, b.top + Math.sin(skillT * 3.2) * 2.5, 8, edt);
+    const every = (p2 ? 0.135 : 0.165) * pace;
+    if (skillT >= 0.22 && prevT < 2.35 && beat(prevT, skillT, 0.22, every)) {
+      const side = b.paws++ % 2 ? 1 : -1;
+      b.earLit = side;
+      b.earAt = et;
+      spawnBullet(b.x + side * 19, b.y + 6, 0, (p2 ? 98 : 86) * zip, B_DROP, 0, 0);
+      if (p2 && b.paws % 5 === 0) {
+        spawnBullet(b.x + side * 19, b.y + 6, side * 26 * zip, 90 * zip, B_DROP, 0, 0);
+      }
+    }
+    if (skillT >= dur) {
+      bossSkill = 0;
+      skillT = 0;
+      skillCycle++;
+    }
+  }
+
+  function nextDuoSkill(): void {
+    skillT = 0;
+    if (!bossP2) {
+      bossSkill = (bossSkill + 1) % 3;
+      if (bossSkill === 0) skillCycle++;
+      return;
+    }
+    // Phase 2 Duo loop: TWIN FINALE -> PINCHER POUNCE -> TWIN ORBIT -> CROSS STITCH -> repeat.
+    if (bossSkill === 3) bossSkill = 1;
+    else if (bossSkill === 1) bossSkill = 2;
+    else if (bossSkill === 2) bossSkill = 0;
+    else {
+      bossSkill = 3;
+      skillCycle++;
+    }
+  }
+
+  function hauntDuo(m0: Boss, m1: Boss, t: number, edt: number, prevT: number): void {
+    const p2 = bossP2;
+    if (prevT === 0 && skillT > 0) {
+      const label = DUO_CALLOUT[bossSkill] ?? DUO_CALLOUT[0];
+      if (!(bossSkill === 3 && callout === label && t - calloutAt < 0.85)) announce(label, t);
+      if (bossSkill === 2) orbitAng = Math.atan2(m0.y - 44, m0.x - field.w * 0.5);
+    }
+
+    if (bossSkill === 0) {
+      // Combo 1: CROSS STITCH — opposite flanks weaving interlocking diamond pearl lattice.
+      const dur = p2 ? 3.25 : 3.55;
+      const swap = skillCycle & 1 ? -1 : 1;
+      const x0 = bossClampX(field.w * (0.5 - 0.28 * swap), 4);
+      const x1 = bossClampX(field.w * (0.5 + 0.28 * swap), 4);
+      m0.x = glide(m0.x, x0, 6.5, edt);
+      m0.y = glide(m0.y, 38 + Math.sin(skillT * 2.2) * 2.5, 6.5, edt);
+      m1.x = glide(m1.x, x1, 6.5, edt);
+      m1.y = glide(m1.y, 38 + Math.cos(skillT * 2.2) * 2.5, 6.5, edt);
+      if (prevT < 0.22 && skillT >= 0.22) {
+        addRing(m0.x, m0.y + 18, t, 0.36, 8, 26, true, 1);
+        addRing(m1.x, m1.y + 18, t, 0.36, 8, 26, true, 1);
+        say("key");
+      }
+      if (skillT >= 0.18 && skillT < 0.58) {
+        m0.face = TELL;
+        m1.face = TELL;
+        duoLink = ease((skillT - 0.18) / 0.18) * (1 - ease((skillT - 0.46) / 0.12));
+      }
+      const every = (p2 ? 0.23 : 0.27) * pace;
+      if (skillT >= 0.56 && prevT < 2.75 && beat(prevT, skillT, 0.56, every)) {
+        const idx = m0.paws++;
+        const sway = Math.sin(idx * 0.72) * 0.15;
+        const spd = (p2 ? 80 : 72) * zip;
+        fire(m0.x, m0.y + 30, Math.PI / 2 - swap * (0.54 + sway), spd, true, B_ORB, 0, 0);
+        fire(m1.x, m1.y + 30, Math.PI / 2 + swap * (0.54 + sway), spd, true, B_ORB, 0, 0);
+        if (idx % 3 === 1) {
+          const edgeKind = p2 ? B_SPARK : B_ORB;
+          const bnc = p2 ? 1 : 0;
+          fire(m0.x, m0.y + 30, Math.PI / 2 + swap * 0.22, 66 * zip, true, edgeKind, bnc, 0);
+          fire(m1.x, m1.y + 30, Math.PI / 2 - swap * 0.22, 66 * zip, true, edgeKind, bnc, 0);
+        }
+      }
+      if (skillT >= dur) nextDuoSkill();
+      return;
+    }
+
+    if (bossSkill === 1) {
+      // Combo 2: PINCHER POUNCE — maodou casts flanking containment arcs while mao2nd dive-pounces!
+      const dur = p2 ? 3.05 : 3.25;
+      const py = pounceDepth();
+      m0.x = glide(m0.x, field.w * 0.5, 6.5, edt);
+      m0.y = glide(m0.y, 32 + Math.sin(skillT * 2.5) * 2, 7, edt);
+      const cast1 = prevT < 0.38 && skillT >= 0.38;
+      const cast2 = prevT < 1.08 && skillT >= 1.08;
+      const cast3 = p2 && prevT < 1.72 && skillT >= 1.72;
+      if (cast1 || cast2 || cast3) {
+        const spd = (p2 ? 60 : 54) * zip;
+        for (let j = 0; j < 3; j++) {
+          const spread = 0.46 + j * 0.2;
+          fire(m0.x - 10, m0.y + 28, Math.PI / 2 + spread, spd, true, B_ORB, 0, 0);
+          fire(m0.x + 10, m0.y + 28, Math.PI / 2 - spread, spd, true, B_ORB, 0, 0);
+        }
+        addRing(m0.x, m0.y + 18, t, 0.34, 8, 24, true, 1);
+      }
+      if ((skillT >= 0.3 && skillT < 0.6) || (skillT >= 1.0 && skillT < 1.3) || (p2 && skillT >= 1.64 && skillT < 1.94)) m0.face = TELL;
+
+      if (skillT < 0.66) {
+        if (skillT < 0.28) {
+          m1.x = glide(m1.x, bossClampX(nib, 10), 8, edt);
+          m1.sightX = m1.x;
+        }
+        if (prevT < 0.28 && skillT >= 0.28) {
+          m1.sightX = bossClampX(m1.x, 10);
+          say("shutter");
+        }
+        m1.face = TELL;
+        m1.sight = clamp(skillT / 0.22, 0.25, 1);
+        m1.sightY = py;
+        m1.y = glide(m1.y, 44 - 4 * ease(skillT / 0.35), 11, edt);
+        if (skillT >= 0.28) m1.x = m1.sightX + Math.sin(skillT * 58) * 1.4;
+      } else if (skillT < 0.92) {
+        if (prevT < 0.66) say("slip");
+        const u = ease((skillT - 0.66) / 0.26);
+        m1.face = TELL;
+        m1.x = m1.sightX;
+        m1.y = 40 + (py - 40) * u;
+        m1.pounceTrail = Math.sin(u * Math.PI);
+      } else if (skillT < 1.12) {
+        if (prevT < 0.92) {
+          m1.x = m1.sightX;
+          m1.y = py;
+          emitShockwave(m1, t, p2 ? 4 : 3, p2);
+        }
+        m1.face = TELL;
+        m1.x = m1.sightX;
+        m1.y = py + Math.sin((skillT - 0.92) * 18) * 1.3;
+      } else if (skillT < 1.68) {
+        const u = ease((skillT - 1.12) / 0.56);
+        m1.x = glide(m1.x, bossClampX(m1.sightX, 10), 9, edt);
+        m1.y = py + (46 - py) * u;
+      } else {
+        m1.x = glide(m1.x, bossClampX(field.w * 0.66, 6), 5, edt);
+        m1.y = glide(m1.y, 46, 7, edt);
+      }
+      if (skillT >= dur) nextDuoSkill();
+      return;
+    }
+
+    if (bossSkill === 2) {
+      // Combo 3: TWIN ORBIT — paired orbital dance weaving counter-rotating ink spirals.
+      const dur = p2 ? 3.55 : 3.85;
+      const ox0 = field.w * 0.5;
+      const oy0 = 44;
+      const rx = Math.min(76, field.w * 0.27);
+      const ry = 11;
+      orbitAng += edt * (p2 ? 2.05 : 1.68) * (skillCycle & 1 ? -1 : 1);
+      orbitVis = ease(skillT / 0.45) * (1 - ease((skillT - (dur - 0.45)) / 0.45));
+      const track = skillT < 0.5 ? 7.5 : 15;
+      m0.x = glide(m0.x, ox0 + Math.cos(orbitAng) * rx, track, edt);
+      m0.y = glide(m0.y, oy0 + Math.sin(orbitAng) * ry, track, edt);
+      m1.x = glide(m1.x, ox0 + Math.cos(orbitAng + Math.PI) * rx, track, edt);
+      m1.y = glide(m1.y, oy0 + Math.sin(orbitAng + Math.PI) * ry, track, edt);
+      m0.tilt = -Math.sin(orbitAng) * 0.06;
+      m1.tilt = Math.sin(orbitAng) * 0.06;
+      const every = (p2 ? 0.2 : 0.23) * pace;
+      if (skillT >= 0.48 && prevT < dur - 0.52 && beat(prevT, skillT, 0.48, every)) {
+        const ph = (skillT - 0.48) * (p2 ? 0.56 : 0.48);
+        const f0 = ((ph % 1) + 1) % 1;
+        const f1 = (((-ph) % 1) + 1) % 1;
+        const spd = (p2 ? 70 : 64) * zip;
+        fire(m0.x, m0.y + 28, Math.PI * (0.2 + f0 * 0.6), spd, true, B_ORB, 0, 0);
+        fire(m1.x, m1.y + 28, Math.PI * (0.2 + f1 * 0.6), spd, true, B_ORB, 0, 0);
+        if (p2 && m0.paws++ % 2 === 0) {
+          const g0 = (f0 + 0.5) % 1;
+          const g1 = (f1 + 0.5) % 1;
+          fire(m0.x, m0.y + 28, Math.PI * (0.2 + g0 * 0.6), spd * 0.94, true, B_SPARK, 0, 0);
+          fire(m1.x, m1.y + 28, Math.PI * (0.2 + g1 * 0.6), spd * 0.94, true, B_SPARK, 0, 0);
+        }
+      }
+      if (skillT >= dur) nextDuoSkill();
+      return;
+    }
+
+    // Combo 4 (Phase 2 Signature): TWIN FINALE — maodou ricochet pearls + halo bloom & mao2nd twin diagonal claw rakes!
+    const dur = 3.55;
+    const tx0 = bossClampX(field.w * (0.3 + 0.08 * Math.sin(skillT * 1.9)), 8);
+    const tx1 = bossClampX(field.w * (0.7 - 0.08 * Math.sin(skillT * 1.9)), 8);
+    m0.x = glide(m0.x, tx0, 6.5, edt);
+    m0.y = glide(m0.y, 35 + Math.sin(skillT * 2.4) * 2.5, 6.5, edt);
+    m1.x = glide(m1.x, tx1, 6.5, edt);
+    m1.y = glide(m1.y, 44 + Math.cos(skillT * 2.4) * 2.5, 6.5, edt);
+
+    // Maodou: head-tilt ricochet + snipe -> delayed halo bloom -> closing ricochet pair.
+    if (skillT >= 0.14 && skillT < 0.72) {
+      m0.face = TELL;
+      m0.tilt = 0.11 * ease((skillT - 0.14) / 0.18);
+    }
+    if (prevT < 0.5 && skillT >= 0.5) {
+      m0.aimX = nib;
+      const bSpd = 90 * zip;
+      fire(m0.x - 8, m0.y + 28, Math.PI / 2 + 0.9, bSpd, true, B_SPARK, 1, 0);
+      fire(m0.x + 8, m0.y + 28, Math.PI / 2 - 0.9, bSpd, true, B_SPARK, 1, 0);
+      const slope = clamp((m0.aimX - m0.x) / Math.max(40, nibY() - (m0.y + 28)), -1.1, 1.1);
+      fire(m0.x, m0.y + 28, Math.atan2(1, slope), 104 * zip, true, B_SPARK, 0, 0);
+    }
+    if (prevT < 0.68 && skillT >= 0.68) {
+      const slope = clamp((m0.aimX - m0.x) / Math.max(40, nibY() - (m0.y + 28)), -1.1, 1.1);
+      fire(m0.x, m0.y + 28, Math.atan2(1, slope), 104 * zip, true, B_SPARK, 0, 0);
+    }
+    if (prevT < 1.22 && skillT >= 1.22) emitHalo(m0, t, 6, 1.06);
+    if (skillT >= 1.16 && skillT < 1.62) m0.face = TELL;
+    if (prevT < 2.28 && skillT >= 2.28) {
+      const bSpd = 88 * zip;
+      fire(m0.x - 8, m0.y + 28, Math.PI / 2 + 0.84, bSpd, true, B_SPARK, 1, 0);
+      fire(m0.x + 8, m0.y + 28, Math.PI / 2 - 0.84, bSpd, true, B_SPARK, 1, 0);
+    }
+
+    // Mao2nd: twin diagonal claw rakes ('\' then '/') + closing 3-claw snap.
+    if (skillT >= 0.58 && skillT < 0.96) {
+      m1.face = TELL;
+      m1.clawTell = 1;
+      m1.tilt = -0.075;
+    }
+    if (prevT < 0.96 && skillT >= 0.96) emitClawRake(m1, 1, 5, 1.06);
+    if (skillT >= 1.44 && skillT < 1.82) {
+      m1.face = TELL;
+      m1.clawTell = -1;
+      m1.tilt = 0.075;
+    }
+    if (prevT < 1.82 && skillT >= 1.82) emitClawRake(m1, -1, 5, 1.06);
+    if (skillT >= 2.18 && skillT < 2.48) {
+      m1.face = TELL;
+      m1.clawTell = 2;
+    }
+    if (prevT < 2.48 && skillT >= 2.48) emitClawRake(m1, skillCycle & 1 ? 1 : -1, 3, 1.12);
+
+    if (skillT >= dur) nextDuoSkill();
+  }
+
   /** A cat on stage: where it is, what face it wears, what it throws. */
   function haunt(t: number, edt: number): void {
     if (bossDone >= 0) {
       const gone = ease((t - bossDone - 1.2) / 0.9);
       for (const b of bosses) b.y = b.top - gone * (b.top + 60);
-      if (t - bossDone > 2.3) advance();
+      if (t - bossDone > 2.3) advance(t);
       return;
     }
     const duo = bosses.length > 1;
     const p = et - bossAt - 1.1; // time on stage, after the entrance
-    const a = p - edt;
-    const k = ease((et - bossAt) / 1.1);
-    for (const b of bosses) {
-      const on = Math.max(0, p);
-      b.x = b.cx + Math.sin(on * (b.who ? 0.5 : duo ? 0.5 : 0.55)) * b.swing;
-      b.y = -40 + (b.top + 40) * k + Math.sin(on * 1.3 + b.who * 2) * 2.5 * k;
-      b.tilt = 0;
-      b.face = (et * 0.9 + b.who * 1.7) % 4.2 < 0.16 ? BLINK : IDLE;
-      if (p <= 0) continue;
-      const mouthY = b.y + 30;
-      if (b.who === 0) {
-        // maodou: a ring of five, then a tilt of the head and three in a row at the nib.
-        if (duo) {
-          if (beat(a, p, 0.6, 2.9)) for (let n = -2; n <= 2; n++) fire(b.x, mouthY, Math.PI / 2 + n * 0.38, 60 * zip, true);
-          continue;
-        }
-        const turn = 3.4 * pace;
-        const ph = p % turn;
-        if (beat(a, p, 0.5, turn)) for (let n = -2; n <= 2; n++) fire(b.x, mouthY, Math.PI / 2 + n * 0.38, 60 * zip, true);
-        if (beat(a, p, 1.55, turn)) b.lean = nib > b.x ? 1 : -1;
-        if (ph >= 1.55 && ph < 2.42) {
-          b.face = TELL;
-          b.tilt = 0.09 * b.lean * ease((ph - 1.55) / 0.2) * (1 - ease((ph - 2.32) / 0.1));
-        }
-        if (beat(a, p, 2.0, turn)) b.aimX = nib;
-        if (beat(a, p, 2.0, turn) || beat(a, p, 2.16, turn) || beat(a, p, 2.32, turn)) {
-          const slope = clamp((b.aimX - b.x) / Math.max(40, nibY() - mouthY), -1.1, 1.1);
-          fire(b.x, mouthY, Math.atan2(1, slope), 96 * zip, true);
-        }
-      } else {
-        // mao2nd: a paw to each side as he sweeps, then a puff and a fan of seven.
-        const turn = duo ? 4.6 : 4.8 * pace;
-        const ph = p % turn;
-        const from = duo ? 1.6 : 0.3;
-        const till = duo ? 3.4 : 2.3;
-        const every = duo ? 0.24 : 0.2;
-        if (ph >= from && ph < till && beat(a, p, 0, every)) {
-          const paw = b.paws++ % 2 ? 1 : -1;
-          if (drops.length < 40) drops.push({ x: b.x + paw * 14, y: mouthY + 4, vx: 0, vy: 80 * zip, orb: false });
-        }
-        if (duo) continue;
-        if (ph >= 2.75 && ph < 3.2) b.face = TELL;
-        if (beat(a, p, 3.2, turn)) for (let n = -3; n <= 3; n++) fire(b.x, mouthY, Math.PI / 2 + n * 0.3, 86 * zip, true);
+    if (p <= 0) {
+      const k = ease((et - bossAt) / 1.1);
+      duoLink = 0;
+      orbitVis = 0;
+      for (const b of bosses) {
+        b.x = bossClampX(b.cx);
+        b.y = -40 + (b.top + 40) * k;
+        b.tilt = 0;
+        b.sight = 0;
+        b.clawTell = 0;
+        b.pounceTrail = 0;
+        b.face = (et * 0.9 + b.who * 1.7) % 4.2 < 0.16 ? BLINK : IDLE;
       }
+      return;
     }
+    if (bossP2Pause > 0) {
+      bossP2Pause = Math.max(0, bossP2Pause - edt);
+      duoLink = 0;
+      orbitVis = 0;
+      for (const b of bosses) {
+        const tx = duo ? bossClampX(field.w * (b.who === 0 ? 0.36 : 0.64), 6) : bossClampX(b.x, 6);
+        const ty = duo ? 38 : b.top;
+        b.x = glide(b.x, tx, 8, edt) + Math.sin(et * 62 + b.who) * 0.8;
+        b.y = glide(b.y, ty, 8, edt);
+        b.face = TELL;
+        b.tilt = 0;
+        b.sight = 0;
+        b.clawTell = 0;
+        b.pounceTrail = 0;
+      }
+      return;
+    }
+    duoLink = 0;
+    orbitVis = 0;
+    for (const b of bosses) {
+      b.tilt = 0;
+      b.sight = 0;
+      b.clawTell = 0;
+      b.pounceTrail = 0;
+      b.face = (et * 0.9 + b.who * 1.7) % 4.2 < 0.16 ? BLINK : IDLE;
+    }
+    const prevT = skillT;
+    skillT += edt;
+    if (duo) hauntDuo(bosses[0], bosses[1], t, edt, prevT);
+    else if (bosses[0].who === 0) hauntMaodou(bosses[0], t, edt, prevT);
+    else hauntMao2nd(bosses[0], t, edt, prevT);
   }
 
   /** The reader's shot at (x, y), having come up from y0. True when it is used up. */
@@ -1078,7 +1724,7 @@ export const invaders: Maker = (host) => {
       ufoX += ufoDir * 46 * dt;
       if (ufoX < -FISH_W - 2 || ufoX > field.w + 2) {
         ufoOn = false;
-        ufoNext = t + 16 + q() * 4 + (bill ? 8 : 0);
+        ufoNext = t + (bill ? 11 + q() * 3.5 : 16 + q() * 4);
       }
     } else if (t > ufoNext) {
       ufoOn = true;
@@ -1135,12 +1781,32 @@ export const invaders: Maker = (host) => {
     n = 0;
     for (let k = 0; k < drops.length; k++) {
       const b = drops[k];
+      if (b.delay && b.delay > 0) {
+        b.delay -= edt;
+        if (b.delay < 0) b.delay = 0;
+        drops[n++] = b;
+        continue;
+      }
       const y0 = b.y;
       b.x += b.vx * edt;
       b.y += b.vy * edt;
-      if (b.y > foot || b.x < -4 || b.x > field.w + 4) continue;
+      if (b.bounces && b.bounces > 0) {
+        if (b.x < 3.5 && b.vx < 0) {
+          b.x = 3.5;
+          b.vx = -b.vx;
+          b.bounces--;
+          splash(3.5, b.y, t, ((b.y * 7) | 0) + 3, 0.55);
+        } else if (b.x > field.w - 3.5 && b.vx > 0) {
+          b.x = field.w - 3.5;
+          b.vx = -b.vx;
+          b.bounces--;
+          splash(field.w - 3.5, b.y, t, ((b.y * 7) | 0) + 11, 0.55);
+        }
+      }
+      if (b.y > foot || b.y < 14 || b.x < -5 || b.x > field.w + 5) continue;
       if (gnaw(b.x, y0, b.y + 1.6)) continue;
-      if (Math.abs(b.x - nib) < 5.2 && b.y > ny + 2 && t - stunned > MERCY) {
+      const hitR = b.kind === B_CLAW ? 5.6 : 5.2;
+      if (Math.abs(b.x - nib) < hitR && b.y > ny + 1.5 && t - stunned > MERCY) {
         // The run may end here, and the field with it.
         if (hurt(t)) return;
         continue;
@@ -1256,6 +1922,9 @@ export const invaders: Maker = (host) => {
       sparks[n++] = s;
     }
     sparks.length = n;
+    n = 0;
+    for (let k = 0; k < rings.length; k++) if (t - rings[k].at < rings[k].dur) rings[n++] = rings[k];
+    rings.length = n;
   }
 
   // ---- drawing
@@ -1307,6 +1976,258 @@ export const invaders: Maker = (host) => {
       ctx.fill();
     }
     if (b.tilt !== 0) ctx.restore();
+  }
+
+  function drawBossTelegraphs(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 17.5, w, h - 17.5);
+    ctx.clip();
+    if (rings.length > 0) {
+      for (const r of rings) {
+        const k = clamp((t - r.at) / r.dur, 0, 1);
+        const rad = r.r0 + (r.r1 - r.r0) * (1 - (1 - k) * (1 - k));
+        ctx.strokeStyle = tone((1 - k) * (r.dashed ? 0.44 : 0.58));
+        ctx.lineWidth = r.dashed ? 0.85 : 1.15;
+        if (r.dashed) ctx.setLineDash(HALO_DASH);
+        ctx.beginPath();
+        if (r.rx !== 1) ctx.ellipse(r.x, r.y, rad * r.rx, rad * 0.42, 0, 0, Math.PI * 2);
+        else ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        if (r.dashed) ctx.setLineDash(NO_DASH);
+      }
+    }
+    if (bosses.length === 0 || bossDone >= 0 || mode !== RUN) {
+      ctx.restore();
+      return;
+    }
+    if (orbitVis > 0.01) {
+      const rx = Math.min(76, w * 0.27);
+      ctx.strokeStyle = tone(0.18 * orbitVis);
+      ctx.lineWidth = 0.75;
+      ctx.setLineDash(SIGHT_DASH);
+      ctx.beginPath();
+      ctx.ellipse(w / 2, 62, rx, 11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash(NO_DASH);
+    }
+    if (duoLink > 0.01 && bosses.length > 1) {
+      ctx.strokeStyle = tone(0.32 * duoLink);
+      ctx.lineWidth = 0.8;
+      ctx.setLineDash(HALO_DASH);
+      ctx.beginPath();
+      ctx.moveTo(bosses[0].x, bosses[0].y + 18);
+      ctx.lineTo(bosses[1].x, bosses[1].y + 18);
+      ctx.stroke();
+      ctx.setLineDash(NO_DASH);
+    }
+    for (const b of bosses) {
+      if (b.sight > 0.01) {
+        const y0 = b.y + 34;
+        const y1 = b.sightY + 26;
+        ctx.strokeStyle = tone(0.34 + 0.42 * b.sight);
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash(SIGHT_DASH);
+        ctx.beginPath();
+        ctx.moveTo(b.sightX, y0);
+        ctx.lineTo(b.sightX, y1);
+        ctx.stroke();
+        ctx.setLineDash(NO_DASH);
+        // Depth mark & target reticle at the lunge landing line.
+        const pulse = 3 + 1.4 * Math.abs(Math.sin(et * 16));
+        ctx.strokeStyle = tone(0.45 + 0.35 * b.sight);
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(b.sightX - 13, y1);
+        ctx.lineTo(b.sightX - 5.5, y1);
+        ctx.moveTo(b.sightX + 5.5, y1);
+        ctx.lineTo(b.sightX + 13, y1);
+        ctx.moveTo(b.sightX, y1 - pulse);
+        ctx.lineTo(b.sightX + pulse, y1);
+        ctx.lineTo(b.sightX, y1 + pulse);
+        ctx.lineTo(b.sightX - pulse, y1);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      if (b.pounceTrail > 0.05) {
+        ctx.strokeStyle = tone(0.36 * b.pounceTrail);
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        const len = 14 + 10 * b.pounceTrail;
+        ctx.moveTo(b.x - 16, b.y + 2);
+        ctx.lineTo(b.x - 16, b.y - len);
+        ctx.moveTo(b.x, b.y - 2);
+        ctx.lineTo(b.x, b.y - len - 6);
+        ctx.moveTo(b.x + 16, b.y + 2);
+        ctx.lineTo(b.x + 16, b.y - len);
+        ctx.stroke();
+      }
+    }
+    // Their patience, a pencil line with a crisp 50% phase tick and combo callout beneath.
+    const barY = bosses.length > 1 ? 98 : 87;
+    const k = ease((et - bossAt) / 1.1);
+    ctx.fillStyle = tone(0.14 * k);
+    ctx.fillRect(w / 2 - 55, barY, 110, 1.8);
+    ctx.fillStyle = tone((bossP2 ? 0.86 : 0.72) * k);
+    ctx.fillRect(w / 2 - 55, barY, (110 * bossHp) / bossMax, 1.8);
+    ctx.fillStyle = tone((bossP2 ? 0.86 : 0.45) * k);
+    ctx.fillRect(w / 2 - 0.45, barY - 1.6, 0.9, 5);
+    if (callout && t - calloutAt < 1.55) {
+      const age = t - calloutAt;
+      const a = clamp(age / 0.14, 0, 1) * clamp((1.55 - age) / 0.32, 0, 1) * k;
+      if (a > 0.01) {
+        const cy = barY + 11;
+        ctx.font = F_TINY;
+        ctx.textAlign = "center";
+        ctx.fillStyle = tone(0.84 * a);
+        ctx.fillText(callout, w / 2, cy);
+        const half = callout.length * 2.1 + 5.5;
+        ctx.fillStyle = tone(0.38 * a);
+        ctx.fillRect(w / 2 - half - 8, cy - 2.2, 8, 0.55);
+        ctx.fillRect(w / 2 + half, cy - 2.2, 8, 0.55);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawBossGlints(ctx: CanvasRenderingContext2D, b: Boss): void {
+    if (b.clawTell !== 0) {
+      const pulse = 0.62 + 0.38 * Math.abs(Math.sin(et * 16));
+      ctx.strokeStyle = tone(0.84 * pulse);
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      if (b.clawTell === 1 || b.clawTell === 2) {
+        ctx.moveTo(b.x - 28, b.y + 6);
+        ctx.lineTo(b.x - 23, b.y + 13);
+        ctx.moveTo(b.x - 24.5, b.y + 4);
+        ctx.lineTo(b.x - 19.5, b.y + 11);
+      }
+      if (b.clawTell === -1 || b.clawTell === 2) {
+        ctx.moveTo(b.x + 28, b.y + 6);
+        ctx.lineTo(b.x + 23, b.y + 13);
+        ctx.moveTo(b.x + 24.5, b.y + 4);
+        ctx.lineTo(b.x + 19.5, b.y + 11);
+      }
+      ctx.stroke();
+    }
+    if (b.earLit !== 0 && et - b.earAt < 0.14) {
+      const f = 1 - (et - b.earAt) / 0.14;
+      const ex = b.x + b.earLit * 21;
+      const ey = b.y + 2;
+      const size = 1.5 + 1.8 * f;
+      ctx.fillStyle = tone(0.82 * f);
+      ctx.beginPath();
+      ctx.rect(ex - size, ey - 0.4, size * 2, 0.8);
+      ctx.rect(ex - 0.4, ey - size, 0.8, size * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawDrops(ctx: CanvasRenderingContext2D): void {
+    if (drops.length === 0) return;
+    let mask = 0;
+    let hasDelay = false;
+    ctx.fillStyle = TONES[60];
+    ctx.beginPath();
+    for (const d of drops) {
+      if (d.delay && d.delay > 0) hasDelay = true;
+      const k = d.kind ?? (d.orb ? B_ORB : B_DROP);
+      if (k !== B_DROP) {
+        mask |= 1 << k;
+        continue;
+      }
+      ctx.moveTo(d.x, d.y - 3.4);
+      ctx.quadraticCurveTo(d.x + 2, d.y + 0.6, d.x, d.y + 1.6);
+      ctx.quadraticCurveTo(d.x - 2, d.y + 0.6, d.x, d.y - 3.4);
+    }
+    ctx.fill();
+    if (mask & (1 << B_ORB)) {
+      ctx.fillStyle = TONES[76];
+      ctx.beginPath();
+      for (const d of drops) {
+        if ((d.kind ?? (d.orb ? B_ORB : B_DROP)) !== B_ORB) continue;
+        const r = d.delay && d.delay > 0 ? 1.45 + 0.95 * (1 - clamp(d.delay / (d.hold || 0.38), 0, 1)) : 2.25;
+        ctx.moveTo(d.x + r, d.y);
+        ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+    if (mask & (1 << B_SPARK)) {
+      let bouncers = 0;
+      ctx.fillStyle = TONES[86];
+      ctx.beginPath();
+      for (const d of drops) {
+        if (d.kind !== B_SPARK) continue;
+        if (d.bounces && d.bounces > 0) bouncers++;
+        ctx.moveTo(d.x, d.y - 3.1);
+        ctx.lineTo(d.x + 2.5, d.y);
+        ctx.lineTo(d.x, d.y + 3.1);
+        ctx.lineTo(d.x - 2.5, d.y);
+        ctx.closePath();
+      }
+      ctx.fill();
+      if (bouncers > 0) {
+        ctx.fillStyle = PAPER;
+        ctx.beginPath();
+        for (const d of drops) {
+          if (d.kind !== B_SPARK || !d.bounces || d.bounces <= 0) continue;
+          ctx.moveTo(d.x + 1, d.y);
+          ctx.arc(d.x, d.y, 1, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+    }
+    if (mask & (1 << B_CLAW)) {
+      ctx.fillStyle = TONES[88];
+      ctx.beginPath();
+      for (const d of drops) {
+        if (d.kind !== B_CLAW) continue;
+        const len = Math.hypot(d.vx, d.vy) || 1;
+        const ux = d.vx / len;
+        const uy = d.vy / len;
+        const px = -uy;
+        const py = ux;
+        ctx.moveTo(d.x + ux * 4.6, d.y + uy * 4.6);
+        ctx.lineTo(d.x + px * 1.65, d.y + py * 1.65);
+        ctx.lineTo(d.x - ux * 5.2, d.y - uy * 5.2);
+        ctx.lineTo(d.x - px * 1.65, d.y - py * 1.65);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.strokeStyle = TONES[40];
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (const d of drops) {
+        if (d.kind !== B_CLAW) continue;
+        const len = Math.hypot(d.vx, d.vy) || 1;
+        const ux = d.vx / len;
+        const uy = d.vy / len;
+        ctx.moveTo(d.x - ux * 2.5, d.y - uy * 2.5);
+        ctx.lineTo(d.x - ux * 8.4, d.y - uy * 8.4);
+      }
+      ctx.stroke();
+    }
+    if (hasDelay) {
+      ctx.strokeStyle = TONES[36];
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (const d of drops) {
+        if (!d.delay || d.delay <= 0) continue;
+        const f = clamp(d.delay / (d.hold || 0.38), 0, 1);
+        const rr = 2.6 + 5.2 * f;
+        ctx.moveTo(d.x + rr, d.y);
+        ctx.arc(d.x, d.y, rr, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.fillStyle = PAPER;
+      ctx.beginPath();
+      for (const d of drops) {
+        if (!d.delay || d.delay <= 0) continue;
+        ctx.moveTo(d.x + 0.7, d.y);
+        ctx.arc(d.x, d.y, 0.7, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
   }
 
   function drawCharge(ctx: CanvasRenderingContext2D, t: number, tipY: number): void {
@@ -1671,29 +2592,8 @@ export const invaders: Maker = (host) => {
         ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
       }
       ctx.fill();
-      ctx.fillStyle = TONES[60];
-      ctx.beginPath();
-      let orbs = 0;
-      for (const d of drops) {
-        if (d.orb) {
-          orbs++;
-          continue;
-        }
-        ctx.moveTo(d.x, d.y - 3.4);
-        ctx.quadraticCurveTo(d.x + 2, d.y + 0.6, d.x, d.y + 1.6);
-        ctx.quadraticCurveTo(d.x - 2, d.y + 0.6, d.x, d.y - 3.4);
-      }
-      ctx.fill();
-      if (orbs > 0) {
-        ctx.fillStyle = TONES[74];
-        ctx.beginPath();
-        for (const d of drops) {
-          if (!d.orb) continue;
-          ctx.moveTo(d.x + 2.2, d.y);
-          ctx.arc(d.x, d.y, 2.2, 0, Math.PI * 2);
-        }
-        ctx.fill();
-      }
+
+      if (bosses.length > 0 || rings.length > 0) drawBossTelegraphs(ctx, w, h, t);
 
       if (bosses.length > 0) {
         const gone = mode === OVER ? ease((t - overAt) / 0.7) * 130 : 0;
@@ -1705,12 +2605,11 @@ export const invaders: Maker = (host) => {
           ctx.rect(0, 17.5, w, h);
           ctx.clip();
         }
-        let under = 0;
         for (const b of bosses) {
           b.y -= gone;
           drawBoss(ctx, b);
+          if (bossDone < 0 && mode === RUN) drawBossGlints(ctx, b);
           b.y += gone;
-          under = Math.max(under, b.top + 15 * BOSS_PX + 7);
         }
         if (bossDone >= 0 && mode === RUN && t - bossDone < 1.5) {
           const k = (t - bossDone) / 1.2;
@@ -1720,26 +2619,9 @@ export const invaders: Maker = (host) => {
           ctx.fill();
         }
         if (passing) ctx.restore();
-        if (bossDone < 0 && mode === RUN) {
-          // Their patience, a pencil line under them.
-          const k = ease((et - bossAt) / 1.1);
-          ctx.fillStyle = tone(0.14 * k);
-          ctx.fillRect(w / 2 - 55, under, 110, 1.5);
-          ctx.fillStyle = tone(0.72 * k);
-          ctx.fillRect(w / 2 - 55, under, (110 * bossHp) / bossMax, 1.5);
-          const tell = bosses[0].who === 1 && bosses[0].face === TELL;
-          if (tell) {
-            // A glint by his ear before the fan.
-            const b = bosses[0];
-            const size = 1.6 + 1.4 * Math.abs(Math.sin(et * 14));
-            ctx.fillStyle = TONES[80];
-            ctx.beginPath();
-            ctx.rect(b.x + 25 - size, b.y + 2.6, size * 2, 0.8);
-            ctx.rect(b.x + 24.6, b.y + 3 - size, 0.8, size * 2);
-            ctx.fill();
-          }
-        }
       }
+
+      drawDrops(ctx);
 
       for (const a of arcs) drawArc(ctx, a);
       if (washAt >= 0) drawWash(ctx, w, t);
