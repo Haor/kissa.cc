@@ -1,12 +1,12 @@
 /**
  * Acoustic foley. Enabled by default; to honor browser autoplay policy without
- * console warnings, the AudioContext and the four small CC0 recordings in
- * public/sounds/ (~36 KB total) unlock silently on the reader's first gesture.
+ * console warnings, the AudioContext and the two small CC0 recordings in
+ * public/sounds/ (~19 KB total) unlock silently on the reader's first gesture.
  *
- * - Page turns (`page-1..3.mp3`), receipt slides and fountain-pen writing
- *   (`nib.mp3`) use real CC0 / public-domain studio recordings, with
- *   procedural velvet cotton-paper synthesis as an instant fallback while
- *   decoding or offline.
+ * - Page turns, receipt slides (`page-1.mp3`, with subtle per-turn pitch/tilt
+ *   variation so every leaf sounds like the same light booklet) and fountain-pen
+ *   writing (`nib.mp3`) use real CC0 studio recordings, with procedural velvet
+ *   cotton-paper synthesis as an instant fallback while decoding or offline.
  * - Rigid contacts (matte stoneware cup, solid brass pen on oak, wooden hanko
  *   stamp, vintage typewriter key, cloth-curtain Leica shutter, wooden tick)
  *   use soft-attack damped modal impulses through a velvet analog master
@@ -30,7 +30,7 @@ type Paper = {
   q?: number;
 };
 
-const PAGE_URLS = ["/sounds/page-1.mp3?v=4", "/sounds/page-2.mp3?v=4", "/sounds/page-3.mp3?v=4"] as const;
+const PAGE_URL = "/sounds/page-1.mp3?v=5";
 const NIB_URL = "/sounds/nib.mp3";
 
 let ctx: AudioContext | null = null;
@@ -39,9 +39,9 @@ let foleyBus: AudioNode | null = null;
 let paperBuffer: AudioBuffer | null = null;
 let nibBuffer: AudioBuffer | null = null;
 let realNibBuffer: AudioBuffer | null = null;
-const realPageBuffers: Array<AudioBuffer | null> = [null, null, null];
+let realPageBuffer: AudioBuffer | null = null;
 let samplesRequested = false;
-let lastPageIdx = -1;
+let lastVariant = -1;
 let lastPageAt = -1e9;
 let riffleStep = 0;
 let modalCache: Record<string, AudioBuffer> | null = null;
@@ -77,9 +77,9 @@ function flushPending(ac: AudioContext): void {
 // so the very first click, drag or keypress plays immediately (including Safari
 // where AudioContext.resume() resolves asynchronously a few ms after pointerdown).
 if (typeof window !== "undefined") {
-  // Prefetch the four small recordings (~32 KB) as raw bytes (no AudioContext yet)
+  // Prefetch the two small recordings (~19 KB) as raw bytes (no AudioContext yet)
   // so the very first gesture decodes them immediately with zero network wait.
-  for (const url of [...PAGE_URLS, NIB_URL]) void prefetchRaw(url);
+  for (const url of [PAGE_URL, NIB_URL]) void prefetchRaw(url);
 
   const gestures = ["pointerdown", "pointerup", "click", "keydown", "touchstart"] as const;
   const disarm = () => {
@@ -263,10 +263,8 @@ function loadRealSamples(ac: AudioContext): void {
       return null;
     }
   };
-  PAGE_URLS.forEach((url, i) => {
-    void load(url).then((buf) => {
-      if (buf) realPageBuffers[i] = buf;
-    });
+  void load(PAGE_URL).then((buf) => {
+    if (buf) realPageBuffer = buf;
   });
   void load(NIB_URL).then((buf) => {
     if (buf) {
@@ -470,6 +468,7 @@ function playSample(
   offset = 0,
   dur?: number,
   fadeIn = 0.004,
+  tiltDb = 0,
 ): void {
   if (!foleyBus) return;
   const t0 = ac.currentTime;
@@ -477,6 +476,15 @@ function playSample(
   src.buffer = buf;
   src.playbackRate.value = rate;
   const g = ac.createGain();
+  let head: AudioNode = src;
+  if (Math.abs(tiltDb) > 0.05) {
+    const shelf = ac.createBiquadFilter();
+    shelf.type = "highshelf";
+    shelf.frequency.value = 2200;
+    shelf.gain.value = tiltDb;
+    src.connect(shelf);
+    head = shelf;
+  }
   if (dur !== undefined) {
     const playDur = dur / rate;
     const fi = Math.min(fadeIn, playDur * 0.35);
@@ -485,15 +493,24 @@ function playSample(
     g.gain.linearRampToValueAtTime(gain, t0 + fi);
     g.gain.setValueAtTime(gain, t0 + Math.max(fi, playDur - fo));
     g.gain.linearRampToValueAtTime(0.0001, t0 + playDur);
-    src.connect(g).connect(foleyBus);
+    head.connect(g).connect(foleyBus);
     src.start(t0, offset, dur);
   } else {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(gain, t0 + fadeIn);
-    src.connect(g).connect(foleyBus);
+    head.connect(g).connect(foleyBus);
     src.start(t0, offset);
   }
 }
+
+/** Subtle per-turn organic variations of the single light booklet recording. */
+const PAGE_VARIANTS: ReadonlyArray<readonly [rate: number, tiltDb: number, gain: number, offset: number]> = [
+  [1.0, 0.0, 0.3, 0.0],
+  [1.045, 1.8, 0.28, 0.008],
+  [0.955, -1.6, 0.31, 0.0],
+  [1.025, 1.0, 0.29, 0.005],
+  [0.975, -0.8, 0.3, 0.003],
+];
 
 /** Minimum time between two plays of the same sound, ms: no voice can stutter. */
 const GAP: Record<SoundName, number> = {
@@ -510,45 +527,41 @@ const GAP: Record<SoundName, number> = {
 };
 
 const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
-  // Real CC0 / PD recorded book page turns (rotating 3 light single-arc takes;
-  // rapid turns within 420ms stay locked on the same take for cohesive cadence).
+  // Real CC0 recorded light cotton-paper turn (single cohesive recording with
+  // subtle organic pitch/air-tilt micro-variation per turn).
   page(ac, v) {
-    const ready = realPageBuffers.map((b, i) => (b ? i : -1)).filter((i) => i >= 0);
-    if (ready.length > 0) {
+    if (realPageBuffer) {
       const now = performance.now();
-      const rapid = now - lastPageAt < 420 && lastPageIdx >= 0 && realPageBuffers[lastPageIdx];
-      let idx: number;
-      if (rapid) {
-        idx = lastPageIdx;
-        riffleStep++;
-      } else {
-        riffleStep = 0;
-        const pool = ready.length > 1 ? ready.filter((i) => i !== lastPageIdx) : ready;
-        idx = pool[Math.floor(Math.random() * pool.length)];
-      }
-      lastPageIdx = idx;
+      const rapid = now - lastPageAt < 420;
       lastPageAt = now;
-      const buf = realPageBuffers[idx]!;
-      const rate = rapid ? 1.03 + Math.min(riffleStep, 6) * 0.012 : 0.96 + (v - 0.96) * 0.75;
-      playSample(ac, buf, rapid ? 0.25 : 0.3, rate);
+      if (rapid) {
+        riffleStep++;
+        playSample(ac, realPageBuffer, 0.25, 1.02 + Math.min(riffleStep, 6) * 0.012);
+        return;
+      }
+      riffleStep = 0;
+      let idx = Math.floor(Math.random() * PAGE_VARIANTS.length);
+      if (idx === lastVariant) idx = (idx + 1 + Math.floor(Math.random() * (PAGE_VARIANTS.length - 1))) % PAGE_VARIANTS.length;
+      lastVariant = idx;
+      const [baseRate, tiltDb, gain, offset] = PAGE_VARIANTS[idx];
+      const jitter = (v - 1) * 0.25;
+      playSample(ac, realPageBuffer, gain, baseRate + jitter, offset, undefined, 0.004, tiltDb);
       return;
     }
-    // Instant procedural fallback while the small mp3s decode.
+    // Instant procedural fallback while the small mp3 decodes.
     playPaper(ac, { at: 0, dur: 0.11, attack: 0.032, gain: 0.12, hp: 900, from: 1750 * v, to: 2100 * v, q: 0.65 });
     playPaper(ac, { at: 0.06, dur: 0.3, attack: 0.095, hold: 0.17, gain: 0.3, hp: 460, from: 1180 * v, to: 760 * v, q: 0.5 });
     playPaper(ac, { at: 0.29, dur: 0.16, attack: 0.032, gain: 0.17, hp: 380, from: 860 * v, to: 520 * v, q: 0.5 });
     playModal(ac, "pagePat", 0.08, v, 0.32);
   },
-  // Multi-leaf cascade (Start over / Index jump): repeat one single warm crisp
-  // take (page-1) throughout the whole riffle so consecutive flips sound unified.
+  // Multi-leaf cascade (Start over / Index jump): smooth rhythmic riffle on the
+  // same light page-1 take with a gentle pitch rise across consecutive leaves.
   riffle(ac, v) {
-    const buf = realPageBuffers[0] ?? realPageBuffers[1] ?? realPageBuffers[2];
-    if (buf) {
+    if (realPageBuffer) {
       const now = performance.now();
       riffleStep = now - lastPageAt < 450 ? riffleStep + 1 : 0;
       lastPageAt = now;
-      lastPageIdx = realPageBuffers.indexOf(buf);
-      playSample(ac, buf, 0.25, 1.02 + Math.min(riffleStep, 6) * 0.012);
+      playSample(ac, realPageBuffer, 0.25, 1.02 + Math.min(riffleStep, 6) * 0.012);
       return;
     }
     VOICES.page(ac, v);
@@ -579,11 +592,9 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
   },
   // Thin dry receipt paper sliding quietly from under cotton pages (soft paper glide segment).
   slip(ac, v) {
-    const loaded = realPageBuffers.filter((b): b is AudioBuffer => b !== null);
-    if (loaded.length > 0) {
-      const quickest = loaded.reduce((a, b) => (a.duration < b.duration ? a : b));
-      const off = Math.min(0.05, quickest.duration * 0.15);
-      playSample(ac, quickest, 0.22, 1.04 * v, off, Math.min(0.28, quickest.duration - off), 0.032);
+    if (realPageBuffer) {
+      const off = Math.min(0.05, realPageBuffer.duration * 0.15);
+      playSample(ac, realPageBuffer, 0.22, 1.06 * v, off, Math.min(0.28, realPageBuffer.duration - off), 0.032, 1.5);
       return;
     }
     playPaper(ac, { at: 0, dur: 0.26, attack: 0.055, hold: 0.14, gain: 0.24, hp: 850, from: 1750 * v, to: 1320 * v, q: 0.6 });
