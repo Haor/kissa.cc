@@ -1,14 +1,16 @@
 /**
- * Optional acoustic foley: quiet, warm physical-modeling sounds synthesized in
- * memory (zero audio files). Off until the reader turns it on from page 01;
- * the AudioContext and buffers are only allocated on that click.
+ * Optional acoustic foley. Off until the reader turns it on from page 01;
+ * neither the AudioContext nor the four small CC0 audio recordings in
+ * public/sounds/ (~36 KB total) are allocated or fetched before that click.
  *
- * All voices pass through a velvet analog-style master chain: a presence dip
- * (-5.5 dB at 3.1 kHz) to remove ear-canal harshness, a gentle low-mid warmth
- * shelf, a silky 4.6 kHz roll-off, and a 165 ms damped wooden-room early-
- * reflection convolver so paper, stoneware, brass and oak share the same
- * hushed afternoon table. Rigid contacts use soft-attack damped modal impulses;
- * paper and fountain-pen writing use velvety cotton-grain buffers.
+ * - Page turns (`page-1..3.mp3`), receipt slides and fountain-pen writing
+ *   (`nib.mp3`) use real CC0 / public-domain studio recordings, with
+ *   procedural velvet cotton-paper synthesis as an instant fallback while
+ *   decoding or offline.
+ * - Rigid contacts (matte stoneware cup, solid brass pen on oak, wooden hanko
+ *   stamp, vintage typewriter key, cloth-curtain Leica shutter, wooden tick)
+ *   use soft-attack damped modal impulses through a velvet analog master
+ *   chain (-5.5 dB @ 3.1 kHz, 4.6 kHz roll-off, 165 ms warm wood room IR).
  */
 
 export type SoundName = "page" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
@@ -28,10 +30,18 @@ type Paper = {
   q?: number;
 };
 
+const PAGE_URLS = ["/sounds/page-1.mp3", "/sounds/page-2.mp3", "/sounds/page-3.mp3"] as const;
+const NIB_URL = "/sounds/nib.mp3";
+
 let ctx: AudioContext | null = null;
 let bus: AudioNode | null = null;
+let foleyBus: AudioNode | null = null;
 let paperBuffer: AudioBuffer | null = null;
 let nibBuffer: AudioBuffer | null = null;
+let realNibBuffer: AudioBuffer | null = null;
+const realPageBuffers: AudioBuffer[] = [];
+let samplesRequested = false;
+let lastPageIdx = -1;
 let modalCache: Record<string, AudioBuffer> | null = null;
 let enabled = false;
 const listeners = new Set<Listener>();
@@ -63,7 +73,6 @@ function buildRoomIR(ac: AudioContext): AudioBuffer {
     [0.084, -0.022],
   ];
   for (const [sec, amp] of taps) {
-    // Spread each early reflection across 3 samples to mimic soft oiled-oak absorption.
     const idx = Math.floor(sec * sr);
     if (idx + 2 < len) {
       d[idx] += amp * 0.4;
@@ -82,7 +91,7 @@ function buildRoomIR(ac: AudioContext): AudioBuffer {
   return buf;
 }
 
-/** Two seconds of plush, low-passed 120gsm cotton-paper fiber texture. */
+/** Two seconds of plush, low-passed 120gsm cotton-paper fiber texture (fallback & vellum). */
 function buildPaperBuffer(ac: AudioContext): AudioBuffer {
   const sr = ac.sampleRate;
   const len = sr * 2;
@@ -114,10 +123,7 @@ function buildPaperBuffer(ac: AudioContext): AudioBuffer {
   return buf;
 }
 
-/**
- * Two seconds of seamless satin fountain-pen nib friction on heavy Midori
- * cotton paper: two smooth organic texture rates, zero piercing treble.
- */
+/** Procedural fallback nib friction loop until public/sounds/nib.mp3 finishes decoding. */
 function buildNibBuffer(ac: AudioContext): AudioBuffer {
   const sr = ac.sampleRate;
   const len = sr * 2;
@@ -187,13 +193,44 @@ function buildModal(ac: AudioContext, durSec: number, modes: readonly Mode[], cl
   return buf;
 }
 
+/** Lazy-load real CC0 studio foley samples once when sound is enabled. */
+function loadRealSamples(ac: AudioContext): void {
+  if (samplesRequested) return;
+  samplesRequested = true;
+  const load = async (url: string): Promise<AudioBuffer | null> => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      return await ac.decodeAudioData(await res.arrayBuffer());
+    } catch {
+      return null;
+    }
+  };
+  for (const url of PAGE_URLS) {
+    void load(url).then((buf) => {
+      if (buf) realPageBuffers.push(buf);
+    });
+  }
+  void load(NIB_URL).then((buf) => {
+    if (buf) {
+      realNibBuffer = buf;
+      // If a fallback nib loop wasn't active, next stroke automatically picks up the real recording.
+      if (!nib) return;
+      closeNib();
+    }
+  });
+}
+
 function ensure(): AudioContext | null {
   if (ctx) return ctx;
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   ctx = new Ctor();
 
-  // Velvet luxury master chain: presence dip -> subtle low-mid warmth -> silky 4.6 kHz roll-off -> wooden room.
+  const conv = ctx.createConvolver();
+  conv.buffer = buildRoomIR(ctx);
+
+  // 1. Velvet master bus for modal voices: presence dip -> warmth -> 4.6 kHz roll-off -> room.
   const dip = ctx.createBiquadFilter();
   dip.type = "peaking";
   dip.frequency.value = 3100;
@@ -214,8 +251,6 @@ function ensure(): AudioContext | null {
   dry.gain.value = 0.8;
   const wet = ctx.createGain();
   wet.gain.value = 0.28;
-  const conv = ctx.createConvolver();
-  conv.buffer = buildRoomIR(ctx);
 
   const master = ctx.createGain();
   master.gain.value = 0.62;
@@ -226,12 +261,25 @@ function ensure(): AudioContext | null {
   master.connect(ctx.destination);
   bus = dip;
 
+  // 2. Warm foley bus for real CC0 microphone recordings (silky 5.2 kHz roll-off + shared wooden room glue).
+  const foleyLp = ctx.createBiquadFilter();
+  foleyLp.type = "lowpass";
+  foleyLp.frequency.value = 5200;
+  foleyLp.Q.value = 0.5;
+  const foleyDry = ctx.createGain();
+  foleyDry.gain.value = 0.88;
+  const foleyWet = ctx.createGain();
+  foleyWet.gain.value = 0.16;
+  foleyLp.connect(foleyDry).connect(master);
+  foleyLp.connect(conv).connect(foleyWet).connect(master);
+  foleyBus = foleyLp;
+
   paperBuffer = buildPaperBuffer(ctx);
   nibBuffer = buildNibBuffer(ctx);
 
   modalCache = {
     pagePat: buildModal(ctx, 0.08, [[145, 0.22, 0.018, 0], [265, 0.09, 0.01, 0.5]], { dur: 0.009, amp: 0.1, alpha: 0.18 }, 0.004),
-    // Heavy matte hand-thrown ceramic coffee mug filled with hot coffee on woven linen (deep, warm, damped).
+    // Heavy matte hand-thrown ceramic coffee mug filled with hot coffee on woven linen.
     cup: buildModal(
       ctx,
       0.18,
@@ -290,7 +338,7 @@ function ensure(): AudioContext | null {
       { dur: 0.0032, amp: 0.28, alpha: 0.36 },
       0.0018,
     ),
-    // Damped brass cloth-curtain Leica M shutter (precision weight, zero shrill snap).
+    // Damped brass cloth-curtain Leica M shutter.
     shutterOpen: buildModal(
       ctx,
       0.05,
@@ -316,6 +364,7 @@ function ensure(): AudioContext | null {
     pop: buildModal(ctx, 0.06, [[510, 0.32, 0.012, 0], [890, 0.11, 0.006, 0.7]], { dur: 0.0028, amp: 0.12, alpha: 0.3 }, 0.0025),
   };
 
+  loadRealSamples(ctx);
   return ctx;
 }
 
@@ -356,6 +405,39 @@ function playModal(ac: AudioContext, key: string, gain: number, rate: number, at
   src.start(t0);
 }
 
+function playSample(
+  ac: AudioContext,
+  buf: AudioBuffer,
+  gain: number,
+  rate: number,
+  offset = 0,
+  dur?: number,
+  fadeIn = 0.004,
+): void {
+  if (!foleyBus) return;
+  const t0 = ac.currentTime;
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = rate;
+  const g = ac.createGain();
+  if (dur !== undefined) {
+    const playDur = dur / rate;
+    const fi = Math.min(fadeIn, playDur * 0.35);
+    const fo = Math.min(0.05, playDur * 0.35);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + fi);
+    g.gain.setValueAtTime(gain, t0 + Math.max(fi, playDur - fo));
+    g.gain.linearRampToValueAtTime(0.0001, t0 + playDur);
+    src.connect(g).connect(foleyBus);
+    src.start(t0, offset, dur);
+  } else {
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + fadeIn);
+    src.connect(g).connect(foleyBus);
+    src.start(t0, offset);
+  }
+}
+
 /** Minimum time between two plays of the same sound, ms: no voice can stutter. */
 const GAP: Record<SoundName, number> = {
   pen: 240,
@@ -370,11 +452,18 @@ const GAP: Record<SoundName, number> = {
 };
 
 const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
-  // Heavy 120gsm velvety cotton folio page turn: warm, unhurried, cushioned landing.
+  // Real CC0 recorded book page turns (rotating 3 distinct takes with subtle natural pitch drift).
   page(ac, v) {
+    if (realPageBuffers.length > 0) {
+      let idx = Math.floor(Math.random() * realPageBuffers.length);
+      if (realPageBuffers.length > 1 && idx === lastPageIdx) idx = (idx + 1) % realPageBuffers.length;
+      lastPageIdx = idx;
+      playSample(ac, realPageBuffers[idx], 0.3, 0.96 + (v - 0.96) * 0.75);
+      return;
+    }
+    // Instant procedural fallback while the small mp3s decode.
     playPaper(ac, { at: 0, dur: 0.11, attack: 0.032, gain: 0.12, hp: 900, from: 1750 * v, to: 2100 * v, q: 0.65 });
     playPaper(ac, { at: 0.06, dur: 0.3, attack: 0.095, hold: 0.17, gain: 0.3, hp: 460, from: 1180 * v, to: 760 * v, q: 0.5 });
-    playPaper(ac, { at: 0.09, dur: 0.24, attack: 0.08, gain: 0.11, hp: 1300, from: 2250 * v, to: 1450 * v, q: 0.65 });
     playPaper(ac, { at: 0.29, dur: 0.16, attack: 0.032, gain: 0.17, hp: 380, from: 860 * v, to: 520 * v, q: 0.5 });
     playModal(ac, "pagePat", 0.08, v, 0.32);
   },
@@ -402,8 +491,14 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
   key(ac, v) {
     playModal(ac, "key", 0.22, v);
   },
-  // Silky dry receipt paper sliding quietly from under cotton pages.
+  // Thin dry receipt paper sliding quietly from under cotton pages (soft paper glide segment).
   slip(ac, v) {
+    if (realPageBuffers.length > 0) {
+      const quickest = realPageBuffers.reduce((a, b) => (a.duration < b.duration ? a : b));
+      const off = Math.min(0.05, quickest.duration * 0.15);
+      playSample(ac, quickest, 0.22, 1.04 * v, off, Math.min(0.28, quickest.duration - off), 0.032);
+      return;
+    }
     playPaper(ac, { at: 0, dur: 0.26, attack: 0.055, hold: 0.14, gain: 0.24, hp: 850, from: 1750 * v, to: 1320 * v, q: 0.6 });
     playPaper(ac, { at: 0.025, dur: 0.21, attack: 0.045, gain: 0.09, hp: 1600, from: 2550 * v, to: 1950 * v, q: 0.75 });
   },
@@ -420,13 +515,14 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
 };
 
 /*
- * Wet gold fountain-pen nib gliding on heavy Midori cotton paper: velvety
- * low-contrast satin friction (1.1–3.4 kHz), modulated smoothly by hand speed.
+ * Fountain pen nib on heavy cotton paper: loops the real CC0 pen-writing
+ * recording (nib.mp3) once decoded, modulated smoothly by hand speed.
  */
-const STROKE_GAIN = 0.22;
+const REAL_STROKE_GAIN = 0.28;
+const FALLBACK_STROKE_GAIN = 0.22;
 const STROKE_IDLE = 50;
 
-let nib: { src: AudioBufferSourceNode; lp: BiquadFilterNode; body: GainNode } | null = null;
+let nib: { src: AudioBufferSourceNode; lp: BiquadFilterNode; body: GainNode; real: boolean } | null = null;
 let nibIdle = 0;
 let nibClose = 0;
 
@@ -490,37 +586,44 @@ export const sound = {
   },
   /** The nib is moving on the paper. speed: logical page units per millisecond. */
   stroke(speed: number): void {
-    if (!enabled || !ctx || !bus || !nibBuffer || ctx.state !== "running") return;
+    if (!enabled || !ctx || !bus || !foleyBus || !nibBuffer || ctx.state !== "running") return;
     const t = ctx.currentTime;
     if (!nib) {
+      const useReal = !!realNibBuffer;
       const src = ctx.createBufferSource();
-      src.buffer = nibBuffer;
+      src.buffer = useReal ? realNibBuffer : nibBuffer;
       src.loop = true;
-      const hp = ctx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.value = 1150;
-      hp.Q.value = 0.6;
-      const mid = ctx.createBiquadFilter();
-      mid.type = "peaking";
-      mid.frequency.value = 1750;
-      mid.Q.value = 0.9;
-      mid.gain.value = 3.5;
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.value = 2850;
+      lp.frequency.value = useReal ? 4800 : 2850;
       lp.Q.value = 0.6;
       const body = ctx.createGain();
       body.gain.value = 0;
-      src.connect(hp).connect(mid).connect(lp).connect(body).connect(bus);
-      src.start(t, Math.random() * 1.4);
-      nib = { src, lp, body };
+      if (useReal) {
+        src.connect(lp).connect(body).connect(foleyBus);
+      } else {
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 1150;
+        hp.Q.value = 0.6;
+        const mid = ctx.createBiquadFilter();
+        mid.type = "peaking";
+        mid.frequency.value = 1750;
+        mid.Q.value = 0.9;
+        mid.gain.value = 3.5;
+        src.connect(hp).connect(mid).connect(lp).connect(body).connect(bus);
+      }
+      const startMax = Math.max(0, (src.buffer?.duration ?? 1) - 0.2);
+      src.start(t, Math.random() * startMax);
+      nib = { src, lp, body, real: useReal };
     }
     clearTimeout(nibClose);
     nibClose = 0;
     const k = Math.min(1, Math.max(0, speed / 1.1));
-    nib.body.gain.setTargetAtTime(STROKE_GAIN * Math.pow(k, 0.75), t, 0.022);
-    nib.src.playbackRate.setTargetAtTime(0.86 + 0.24 * k, t, 0.03);
-    nib.lp.frequency.setTargetAtTime(2350 + 1050 * k, t, 0.03);
+    const maxGain = nib.real ? REAL_STROKE_GAIN : FALLBACK_STROKE_GAIN;
+    nib.body.gain.setTargetAtTime(maxGain * Math.pow(k, 0.72), t, 0.022);
+    nib.src.playbackRate.setTargetAtTime(0.86 + 0.28 * k, t, 0.03);
+    nib.lp.frequency.setTargetAtTime(nib.real ? 3600 + 2000 * k : 2350 + 1050 * k, t, 0.03);
     clearTimeout(nibIdle);
     nibIdle = window.setTimeout(quietNib, STROKE_IDLE);
   },
