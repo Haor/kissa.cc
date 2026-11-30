@@ -133,7 +133,7 @@
     "label": "A six-layer network drawn in fine lines; ink runs through it and ends on a guess",
     "action": "run pass →",
     "head": "forward pass",
-    "shape": "5 · 7 · 8 · 7 · 5 · 3",
+    "shape": "4 · 5 · 6 · 5 · 4 · 3",
     "guess": "guess",
     "thinking": "thinking ...",
     "pass": "pass",
