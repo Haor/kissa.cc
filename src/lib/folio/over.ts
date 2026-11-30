@@ -51,6 +51,8 @@ export type OverScene = {
   a: OverFace;
   b: OverFace;
   open: number;
+  /** Turn progress 0 .. 1, for easing in the destination gutter crease only as the leaf lands. */
+  progress: number;
   /** Leaves resting left and right of the spine, as a share of the block: the height of each arch. */
   stacks: [number, number];
   shadow: number;
@@ -360,6 +362,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.uniform4f(leaf.u("uFaceB"), s.b.paper, s.b.seed, inkB ? 1 : 0, 0);
         gl.uniform1f(leaf.u("uSkirt"), s.skirt);
         gl.uniform1f(leaf.u("uOpen"), s.open);
+        gl.uniform1f(leaf.u("uProgress"), s.progress);
         gl.uniform2f(leaf.u("uStacks"), s.stacks[0], s.stacks[1]);
         gl.uniform1f(leaf.u("uBleed"), s.bleed);
         gl.activeTexture(gl.TEXTURE3);

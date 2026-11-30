@@ -14,7 +14,7 @@
     "huggingface",
     "steam",
     "works",
-    "machinery",
+    "gear",
     "notes",
     "contact",
     "back",
@@ -1200,9 +1200,9 @@
         }
       }
     },
-    "machinery": {
+    "gear": {
       "type": "object",
-      "description": "Page 08: machinery.",
+      "description": "Page 08: gear.",
       "required": [
         "folio",
         "intro",

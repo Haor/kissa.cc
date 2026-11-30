@@ -2,7 +2,7 @@
   "$schema": "./site.schema.json",
   "meta": {
     "title": "Kissa · As I dreamed.",
-    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A six-leaf personal folio on a sunlit coffee table: ten pages of profile, feeds, works, machinery, notes and contact.",
+    "description": "Kissa (椎名晴樹), engineer and daydreamer based in Shenzhen. A six-leaf personal folio on a sunlit coffee table: ten pages of profile, feeds, works, gear, notes and contact.",
     "site": "KISSA.CC"
   },
   "identity": {
@@ -41,7 +41,7 @@
       { "page": "05", "title": "Hugging Face", "face": "p5" },
       { "page": "06", "title": "Steam", "face": "p6" },
       { "page": "07", "title": "Works", "face": "p7" },
-      { "page": "08", "title": "Machinery", "face": "p8" },
+      { "page": "08", "title": "Gear", "face": "p8" },
       { "page": "09", "title": "Notes", "face": "p9" },
       { "page": "10", "title": "Contact", "face": "p10" }
     ],
@@ -193,9 +193,9 @@
     "page": "07",
     "next": "Next →"
   },
-  "machinery": {
-    "folio": "08 · machinery",
-    "intro": "The hardware bridging the desk and the virtual world.",
+  "gear": {
+    "folio": "08 · gear",
+    "intro": "The hardware bridging the desk, the lens and the virtual world.",
     "groups": [
       {
         "label": "Workstation",
@@ -212,6 +212,14 @@
           { "key": "Input", "value": "Valve Index Knuckles" },
           { "key": "Tracking", "value": "HTC Vive Tracker 3.0 × 9" },
           { "key": "Face", "value": "Paper Tracker" }
+        ]
+      },
+      {
+        "label": "Photography",
+        "rows": [
+          { "key": "Body", "value": "Panasonic LUMIX S9" },
+          { "key": "AF", "value": "18-40 · 40 F2 · 75 F2" },
+          { "key": "Manual", "value": "26 F8 · 35 F1.4" }
         ]
       }
     ],
@@ -259,6 +267,7 @@
   "desk": {
     "cup": {
       "notes": [
+        "Panama Geisha\n93°C · hand-drip",
         "Ethiopia Guji\n92°C · hand-drip",
         "Kenya AA\nwashed · afternoon",
         "Colombia Huila\n89°C · slow pour"

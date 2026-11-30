@@ -5,7 +5,7 @@
 - 封面与封底是浅拿铁棉卡（`#D9CCB9`），封面贴一枚米白纸贴签（`#F7F3EB`）。
 - Page 01、Page 10 在封面卡的内侧，是燕麦奶白棉纸（`#F4EDE2`）；Page 02–09 是暖象牙棉纸（`#FAF6EE`）。
 - 桌面端共 7 个状态：封面 → Spread I（01 Profile | 02 X）→ Spread II（03 Instagram | 04 GitHub）→
-  Spread III（05 Hugging Face | 06 Steam）→ Spread IV（07 Works | 08 Machinery）→
+  Spread III（05 Hugging Face | 06 Steam）→ Spread IV（07 Works | 08 Gear）→
   Spread V（09 Notes | 10 Contact）→ 封底。
 - 窄屏（`< 768px`）是同一本六叶双面的书，只是凑近了看：一次取一页（封面 → 01 → … → 10 → 封底，共 12 个取景位置），
   页面几乎占满屏幕，另一侧留出书脊和对页的一条边。同一跨页的两页之间是横向平移越过书脊，跨到下一张纸叶时才翻页，
@@ -24,7 +24,7 @@
 | 05 Hugging Face | `@haor` | 六层网络的前向传播线图；悬停输入节点、点击或 `run pass →` 触发一轮并打出结果 |
 | 06 Steam | `haor233` | 纸上的小射击游戏：无人时自动演示，指针移入（或手指触碰）即接管，翻走自动暂停 |
 | 07 Works | 四个项目与两行附注 | — |
-| 08 Machinery | 设备清单 | — |
+| 08 Gear | 设备清单 | — |
 | 09 Notes | 点阵涂鸦页 | 可用鼠标或手指作画，也可把桌上的黄铜笔拿过来用笔尖画；笔速决定粗细；`Undo` / `Clear`；本次访问期间保留 |
 | 10 Contact | 联络方式与落款 | — |
 

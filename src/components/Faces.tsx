@@ -225,13 +225,13 @@ function Works() {
   );
 }
 
-function Machinery() {
-  const { machinery } = site;
+function Gear() {
+  const { gear } = site;
   return (
-    <section className="face" data-face="p8" data-paper="ivory" data-side="right" id="p8" aria-label="Page 08, machinery">
-      <p className="pagehead">{machinery.folio}</p>
-      <p className="intro">{machinery.intro}</p>
-      {machinery.groups.map((g) => (
+    <section className="face" data-face="p8" data-paper="ivory" data-side="right" id="p8" aria-label="Page 08, gear">
+      <p className="pagehead">{gear.folio}</p>
+      <p className="intro">{gear.intro}</p>
+      {gear.groups.map((g) => (
         <div className="spec" key={g.label}>
           <h2 className="subhead">{g.label}</h2>
           <dl className="spec-rows">
@@ -247,7 +247,7 @@ function Machinery() {
           </dl>
         </div>
       ))}
-      <PageFoot n={8} nav={machinery} />
+      <PageFoot n={8} nav={gear} />
     </section>
   );
 }
@@ -342,7 +342,7 @@ export function Faces() {
       <Platform n={5} data={huggingface} kind="forwardPass" action={{ name: "pass", label: huggingface.action }} />
       <Platform n={6} data={steam} kind="invaders" hold />
       <Works />
-      <Machinery />
+      <Gear />
       <Notes />
       <Contact />
       <BackCover />

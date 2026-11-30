@@ -66,7 +66,7 @@
     "prev", "page", "next"
   },
 
-  "machinery": {                                      // Page 08
+  "gear": {                                           // Page 08
     "folio", "intro",
     "groups": [{ "label", "rows": [{ "key", "value" }] }],
     "prev", "page", "next"

@@ -115,7 +115,7 @@ const PAGE_LABELS = [
   "Hugging Face",
   "Steam",
   "selected works and friends",
-  "machinery",
+  "gear",
   "notes",
   "contact",
 ];

@@ -534,6 +534,7 @@ uniform vec4 uFaceA;      // paper, seed, has ink
 uniform vec4 uFaceB;
 uniform float uSkirt;     // logical units of flat paper drawn over the DOM seam
 uniform float uOpen;
+uniform float uProgress;    // turn progress 0 .. 1
 uniform vec2 uStacks;     // leaves resting on the left, right of the spine, as a share of the block
 uniform float uBleed;     // show-through of the print on the far side
 uniform sampler2D uShade; // room and leaf shade, as drawn by SHADE_FS
@@ -579,16 +580,26 @@ void main() {
   nv.z = abs(nv.z);
 
   float lifted = smoothstep(0.0, 4.0, vZ);
-  float flatness = 1.0 - smoothstep(0.5, 6.0, vZ);
   vec2 fp = uv * uGeo.zw;
   vec3 c = paperSheet(face.x, fp, face.y);
   // The outside of the cover card keeps its cloth spine as it turns. It was
   // shaded for the side it rests on: face A on the leaf's own side, face B across.
   if (face.x < 0.5) c = spineBand(c, pageUV.x * uGeo.z, fp.y, uGeo.w, up ? uDir : -uDir);
-  float dist = abs(vCss.x - uGeo.x) / uUnit;
-  float sideNow = sign(vCss.x - uGeo.x);
-  float own = sideNow > 0.0 ? uStacks.y : uStacks.x;
-  c *= mix(1.0, gutterShade(dist, sideNow, uOpen, own, uStacks.x + uStacks.y - own), flatness);
+  // Gutter crease belongs strictly to the leaf's own sewn spine edge (vP.x = 0):
+  // - Face A (lifting side): only on the flat skirt resting on the home stack
+  //   (vD <= 0), fading out immediately past the fold so a tight diagonal curl
+  //   (uR -> 0) never stamps a vertical seam across lifted paper.
+  // - Face B (landing side): absent throughout the mid-turn arc, easing in only
+  //   as the leaf finishes aligning with the spine (uFold.w -> 0) and settling
+  //   flat onto the destination stack (uProgress -> 1), matching UNDER_FS at
+  //   hand-off without ever slicing across a tilted sheet or past the book head.
+  float flatZ = 1.0 - smoothstep(0.5, 6.0, vZ);
+  float gutterMask = up
+    ? (1.0 - smoothstep(0.0, 3.0, max(vD, 0.0))) * flatZ
+    : smoothstep(0.86, 0.995, uProgress) * smoothstep(0.28, 0.05, abs(uFold.w)) * flatZ;
+  float gSide = up ? uDir : -uDir;
+  float own = gSide > 0.0 ? uStacks.y : uStacks.x;
+  c *= mix(1.0, gutterShade(vP.x, gSide, uOpen, own, uStacks.x + uStacks.y - own), gutterMask);
   float edge = min(min(fp.x, uGeo.z - fp.x), min(fp.y, uGeo.w - fp.y));
   c *= edgeShade(edge);
 

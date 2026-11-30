@@ -796,6 +796,7 @@ export function mountFolio(root: HTMLElement): () => void {
         a: faceOf(upFace),
         b: faceOf(downFace),
         open,
+        progress,
         stacks,
         shadow: peeking ? 0.36 : 0.3,
         skirt: 1 / L.u,
