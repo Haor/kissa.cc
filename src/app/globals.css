@@ -677,6 +677,24 @@ html.js .face[data-face="cover"] {
   display: block;
   flex: none;
   width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Keep running heads, pagination, and hold-to-play / draw faces immune to iOS long-press selection. */
+.pagehead,
+.foot,
+.act,
+[data-face="p6"],
+[data-face="p6"] *,
+[data-face="p9"],
+[data-face="p9"] * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .face--plat .viz {

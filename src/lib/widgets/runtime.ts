@@ -234,6 +234,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       if (kind === "down") {
         if (e.button !== 0) return;
         e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
@@ -242,6 +243,10 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       }
     }
     widget.pointer(kind, toPoint(e), e);
+  }
+
+  function blockDefault(e: Event): void {
+    if (live && e.cancelable) e.preventDefault();
   }
 
   function onAct(e: MouseEvent): void {
@@ -257,6 +262,14 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
   faceEl.addEventListener("click", onAct);
   const events = ["pointerenter", "pointermove", "pointerleave", "pointerdown", "pointerup", "pointercancel"] as const;
   for (const name of events) canvas.addEventListener(name, onPointer);
+  canvas.addEventListener("contextmenu", blockDefault);
+  canvas.addEventListener("selectstart", blockDefault);
+  if (hold) {
+    // Stop iOS Safari from turning a long hold on a game/sketchpad canvas into
+    // text selection or the Copy/Look Up callout; pointer* and window touchend still fire.
+    canvas.addEventListener("touchstart", blockDefault, { passive: false });
+    canvas.addEventListener("touchmove", blockDefault, { passive: false });
+  }
   motion.addEventListener("change", wake);
   // Lettering needs its fonts; draw again once they are in.
   void document.fonts.ready.then(() => {
@@ -271,6 +284,12 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
     faceEl.removeEventListener("folio:live", onLive);
     faceEl.removeEventListener("click", onAct);
     for (const name of events) canvas.removeEventListener(name, onPointer);
+    canvas.removeEventListener("contextmenu", blockDefault);
+    canvas.removeEventListener("selectstart", blockDefault);
+    if (hold) {
+      canvas.removeEventListener("touchstart", blockDefault);
+      canvas.removeEventListener("touchmove", blockDefault);
+    }
     motion.removeEventListener("change", wake);
     widget.dispose?.();
   };
