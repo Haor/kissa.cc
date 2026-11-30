@@ -583,7 +583,7 @@
         },
         "frames": {
           "type": "array",
-          "description": "The five frames of the 35mm contact sheet: frame number, caption, monochrome print under public/film/, and default wax mark.",
+          "description": "Frames of the 35mm contact sheet: frame number, caption, monochrome print under public/film/, and default wax mark.",
           "items": {
             "type": "object",
             "required": [
@@ -600,7 +600,7 @@
                     "$ref": "#/definitions/text"
                   }
                 ],
-                "description": "Frame number in the edge print, e.g. \"34A\"."
+                "description": "Frame number in the edge print, e.g. \"27A\"."
               },
               "caption": {
                 "$ref": "#/definitions/text"
@@ -611,7 +611,7 @@
                     "$ref": "#/definitions/text"
                   }
                 ],
-                "description": "Path to the 3:2 grayscale frame image under public/, e.g. \"/film/34a.jpg\"."
+                "description": "Path to the 3:2 grayscale frame image under public/, e.g. \"/film/27a.jpg\"."
               },
               "keep": {
                 "type": "boolean",
@@ -619,8 +619,8 @@
               }
             }
           },
-          "minItems": 5,
-          "maxItems": 5
+          "minItems": 1,
+          "maxItems": 36
         },
         "prev": {
           "allOf": [

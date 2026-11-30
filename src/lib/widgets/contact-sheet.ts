@@ -1,6 +1,6 @@
 /**
  * Page 03 · Instagram — a strip of 35mm Tri-X contact prints laid on the page:
- * perforations, edge print, five real photographs toned into warm silver-gelatin
+ * perforations, edge print, real photographs toned into warm silver-gelatin
  * ink, and Magnum-style four-stroke terracotta wax pencil marks on keepers.
  *
  * The strip winds on one frame every three seconds (pausing while the pointer
@@ -15,7 +15,7 @@ import { clamp, ink, rng, typeFont, type Draw, type Maker, type Point } from "./
 
 const FRAMES = site.instagram.frames;
 const N = FRAMES.length;
-const STORE = "kissa:film:keep";
+const STORE = "kissa:film:keep:v2";
 
 /** 35mm film, scaled so the strip is FILM units tall: 1 mm = FILM / 35. */
 const FILM = 150;
