@@ -287,7 +287,7 @@
   "back": {
     "mark": "喫茶",
     "site": "KISSA.CC · NO. 03",
-    "restart": "↺ Open from the start"
+    "restart": "↺ Start over"
   },
   "desk": {
     "cup": {
@@ -299,12 +299,6 @@
       ]
     },
     "pen": { "hint": "sketch ↗", "face": "p9" },
-    "audio": {
-      "default": "airpods",
-      "models": { "player": "player", "airpods": "airpods" },
-      "between": " · ",
-      "label": "KISSA · A1"
-    },
     "slip": {
       "tab": "REC.",
       "title": "KISSA · AFTERNOON SLIP",

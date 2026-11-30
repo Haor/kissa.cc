@@ -1255,10 +1255,9 @@ html.js .face[data-face="cover"] {
   z-index: 2;
 }
 
-/* The line of small type that comes and goes beside the cup, beside the pen, and by the sound switch. */
+/* The line of small type that comes and goes beside the cup, beside the pen, and by the AirPods case. */
 .desk-note,
-.desk-hint,
-.desk-swap {
+.desk-hint {
   position: absolute;
   left: 0;
   top: 0;
@@ -1277,8 +1276,7 @@ html.js .face[data-face="cover"] {
 }
 
 .desk-note[data-on],
-.desk-hint[data-on],
-.desk-swap[data-on] {
+.desk-hint[data-on] {
   opacity: 1;
   transition-duration: 0.25s;
 }
@@ -1289,28 +1287,12 @@ html.js .face[data-face="cover"] {
   text-align: center;
 }
 
-.desk-hint,
-.desk-swap {
+.desk-hint {
   cursor: pointer;
 }
 
-.desk-hint[data-on],
-.desk-swap[data-on] {
+.desk-hint[data-on] {
   pointer-events: auto;
-}
-
-/* The two sound switches by name: the one on the table in full ink, the other paler until the pointer is on it. */
-.desk-swap span {
-  color: rgba(90, 79, 68, 0.5);
-  transition: color 0.2s var(--ease);
-}
-
-.desk-swap span[data-cur] {
-  color: #5a4f44;
-}
-
-.desk-swap:hover span:not([data-cur]) {
-  color: #3d342b;
 }
 
 /*

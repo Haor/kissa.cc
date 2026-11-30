@@ -1618,7 +1618,6 @@
       "required": [
         "cup",
         "pen",
-        "audio",
         "slip"
       ],
       "additionalProperties": false,
@@ -1663,59 +1662,6 @@
                 }
               ],
               "description": "Face the pen leads to on a double tap."
-            }
-          }
-        },
-        "audio": {
-          "type": "object",
-          "description": "The sound switch on the table: a tap turns the sound on or off, and the small type under it changes the object. Its on / off note uses profile.sound.",
-          "required": [
-            "default",
-            "models",
-            "between",
-            "label"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "default": {
-              "enum": [
-                "player",
-                "airpods"
-              ],
-              "description": "The object a first-time reader finds on the table. The reader's own choice is kept in localStorage (kissa:audio-prop); ?audio=player or ?audio=airpods overrides both."
-            },
-            "models": {
-              "type": "object",
-              "description": "Names of the two objects, as set in the small type under the object.",
-              "required": [
-                "player",
-                "airpods"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "player": {
-                  "$ref": "#/definitions/text"
-                },
-                "airpods": {
-                  "$ref": "#/definitions/text"
-                }
-              }
-            },
-            "between": {
-              "allOf": [
-                {
-                  "$ref": "#/definitions/text"
-                }
-              ],
-              "description": "Set between the two names."
-            },
-            "label": {
-              "allOf": [
-                {
-                  "$ref": "#/definitions/text"
-                }
-              ],
-              "description": "Silkscreen on the face of the player; one line, at most 12 characters."
             }
           }
         },

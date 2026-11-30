@@ -620,14 +620,14 @@ export function mountFolio(root: HTMLElement): () => void {
     t.radius = L.Wl * 0.145;
     t.commit = true;
     turn = t;
-    beginTurn(t.leaf);
+    beginTurn(t.leaf, rush);
   }
 
   /** A leaf leaves the table: hold the pages still and print them as they are now. */
-  function beginTurn(leaf: number): void {
+  function beginTurn(leaf: number, cascade = false): void {
     for (const id of FACE_IDS) setLive(id, false);
     printStale(leaf);
-    sound.play("page");
+    sound.play(cascade ? "riffle" : "page");
   }
 
   function release(now: number, commit: boolean): void {

@@ -13,7 +13,7 @@
  *   chain (-5.5 dB @ 3.1 kHz, 4.6 kHz roll-off, 165 ms warm wood room IR).
  */
 
-export type SoundName = "page" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
+export type SoundName = "page" | "riffle" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
 
 type Listener = (on: boolean) => void;
 type Mode = readonly [freq: number, amp: number, decay: number, phase?: number];
@@ -30,7 +30,7 @@ type Paper = {
   q?: number;
 };
 
-const PAGE_URLS = ["/sounds/page-1.mp3", "/sounds/page-2.mp3", "/sounds/page-3.mp3"] as const;
+const PAGE_URLS = ["/sounds/page-1.mp3?v=2", "/sounds/page-2.mp3?v=2", "/sounds/page-3.mp3?v=2"] as const;
 const NIB_URL = "/sounds/nib.mp3";
 
 let ctx: AudioContext | null = null;
@@ -39,9 +39,11 @@ let foleyBus: AudioNode | null = null;
 let paperBuffer: AudioBuffer | null = null;
 let nibBuffer: AudioBuffer | null = null;
 let realNibBuffer: AudioBuffer | null = null;
-const realPageBuffers: AudioBuffer[] = [];
+const realPageBuffers: Array<AudioBuffer | null> = [null, null, null];
 let samplesRequested = false;
 let lastPageIdx = -1;
+let lastPageAt = -1e9;
+let riffleStep = 0;
 let modalCache: Record<string, AudioBuffer> | null = null;
 let enabled = true;
 const listeners = new Set<Listener>();
@@ -261,11 +263,11 @@ function loadRealSamples(ac: AudioContext): void {
       return null;
     }
   };
-  for (const url of PAGE_URLS) {
+  PAGE_URLS.forEach((url, i) => {
     void load(url).then((buf) => {
-      if (buf) realPageBuffers.push(buf);
+      if (buf) realPageBuffers[i] = buf;
     });
-  }
+  });
   void load(NIB_URL).then((buf) => {
     if (buf) {
       realNibBuffer = buf;
@@ -502,18 +504,33 @@ const GAP: Record<SoundName, number> = {
   stamp: 70,
   slip: 260,
   page: 80,
+  riffle: 80,
   key: 30,
   pop: 50,
 };
 
 const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
-  // Real CC0 recorded book page turns (rotating 3 distinct takes with subtle natural pitch drift).
+  // Real CC0 / PD recorded book page turns (rotating 3 light single-arc takes;
+  // rapid turns within 420ms stay locked on the same take for cohesive cadence).
   page(ac, v) {
-    if (realPageBuffers.length > 0) {
-      let idx = Math.floor(Math.random() * realPageBuffers.length);
-      if (realPageBuffers.length > 1 && idx === lastPageIdx) idx = (idx + 1) % realPageBuffers.length;
+    const ready = realPageBuffers.map((b, i) => (b ? i : -1)).filter((i) => i >= 0);
+    if (ready.length > 0) {
+      const now = performance.now();
+      const rapid = now - lastPageAt < 420 && lastPageIdx >= 0 && realPageBuffers[lastPageIdx];
+      let idx: number;
+      if (rapid) {
+        idx = lastPageIdx;
+        riffleStep++;
+      } else {
+        riffleStep = 0;
+        const pool = ready.length > 1 ? ready.filter((i) => i !== lastPageIdx) : ready;
+        idx = pool[Math.floor(Math.random() * pool.length)];
+      }
       lastPageIdx = idx;
-      playSample(ac, realPageBuffers[idx], 0.3, 0.96 + (v - 0.96) * 0.75);
+      lastPageAt = now;
+      const buf = realPageBuffers[idx]!;
+      const rate = rapid ? 1.03 + Math.min(riffleStep, 6) * 0.012 : 0.96 + (v - 0.96) * 0.75;
+      playSample(ac, buf, rapid ? 0.25 : 0.3, rate);
       return;
     }
     // Instant procedural fallback while the small mp3s decode.
@@ -521,6 +538,20 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     playPaper(ac, { at: 0.06, dur: 0.3, attack: 0.095, hold: 0.17, gain: 0.3, hp: 460, from: 1180 * v, to: 760 * v, q: 0.5 });
     playPaper(ac, { at: 0.29, dur: 0.16, attack: 0.032, gain: 0.17, hp: 380, from: 860 * v, to: 520 * v, q: 0.5 });
     playModal(ac, "pagePat", 0.08, v, 0.32);
+  },
+  // Multi-leaf cascade (Start over / Index jump): repeat one single brisk take
+  // throughout the whole riffle so consecutive flips sound clean and unified.
+  riffle(ac, v) {
+    const buf = realPageBuffers[1] ?? realPageBuffers[0] ?? realPageBuffers[2];
+    if (buf) {
+      const now = performance.now();
+      riffleStep = now - lastPageAt < 450 ? riffleStep + 1 : 0;
+      lastPageAt = now;
+      lastPageIdx = realPageBuffers.indexOf(buf);
+      playSample(ac, buf, 0.25, 1.02 + Math.min(riffleStep, 6) * 0.012);
+      return;
+    }
+    VOICES.page(ac, v);
   },
   // Thick matte hand-thrown ceramic coffee cup on linen coaster.
   cup(ac, v) {
@@ -548,8 +579,9 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
   },
   // Thin dry receipt paper sliding quietly from under cotton pages (soft paper glide segment).
   slip(ac, v) {
-    if (realPageBuffers.length > 0) {
-      const quickest = realPageBuffers.reduce((a, b) => (a.duration < b.duration ? a : b));
+    const loaded = realPageBuffers.filter((b): b is AudioBuffer => b !== null);
+    if (loaded.length > 0) {
+      const quickest = loaded.reduce((a, b) => (a.duration < b.duration ? a : b));
       const off = Math.min(0.05, quickest.duration * 0.15);
       playSample(ac, quickest, 0.22, 1.04 * v, off, Math.min(0.28, quickest.duration - off), 0.032);
       return;
