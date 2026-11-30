@@ -300,7 +300,7 @@
     },
     "pen": { "hint": "sketch ↗", "face": "p9" },
     "audio": {
-      "default": "player",
+      "default": "airpods",
       "models": { "player": "player", "airpods": "airpods" },
       "between": " · ",
       "label": "KISSA · A1"

@@ -133,7 +133,7 @@ const AUDIO_GAP = 12;
  * swing: how far the lid turns back on its hinge (radians, about 100°).
  * rise: how much farther up the table the open lid reaches than the shut case.
  */
-const AIRPODS = { seam: -11, depth: 29.4, rise: 14 };
+const AIRPODS = { seam: -11, depth: 29.4, rise: 11 };
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
@@ -1322,7 +1322,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       /* storage is closed to this page */
     }
     const first = site.desk.audio.default;
-    return isModel(first) ? first : "player";
+    return isModel(first) ? first : "airpods";
   }
 
   const audioSprite = sprite(AUDIO_SPRITE, "audio");
@@ -1860,16 +1860,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const { seam, depth } = AIRPODS;
     const round = 20;
     const l = lightIn(turn);
-    // Rigid 3D lid swinging around the rear hinge (y = seam, z = 0) through 0..90°:
-    // the outer dome tips back smoothly (lidH * cosT) as the hollow opens (depth * sinT),
-    // so the top crown follows a single continuous arc with no mid-close collapse or jump.
+    // Exact 3D support function of a capsule-domed AirPods lid (semicircular crown
+    // radius = depth/2 over a short straight skirt = hh + seam - crownR) rotating
+    // around the rear hinge (y = seam, z = 0) through 0..90°: sleek at mid-swing,
+    // never bulging like a sharp-cornered box.
     const t = clamp(open, 0, 1.05);
     const angle = Math.min(t, 1) * (Math.PI / 2) + Math.max(0, t - 1) * 0.25;
     const cosT = Math.max(0, Math.cos(angle));
     const sinT = Math.sin(Math.min(angle, Math.PI / 2));
     const mouth = depth * sinT;
-    const lidH = (hh + seam) * cosT;
-    const lidTop = seam - mouth - lidH;
+    const crownR = depth * 0.5;
+    const skirt = hh + seam - crownR;
+    const reach = skirt * cosT + crownR * (1 + sinT);
+    const lidTop = seam - Math.max(mouth, reach);
     const topR = mix(round, 14, sinT);
     const shell = () => {
       ctx.beginPath();

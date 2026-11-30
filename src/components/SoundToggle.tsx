@@ -10,13 +10,16 @@ type Props = {
   face: string;
 };
 
-/** The only sound control: one line of small type, off until the reader asks. */
+/** The mobile sound control: one line of small type, synced with the desk switch. */
 export function SoundToggle({ off, on, face }: Props) {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const ref = useRef<HTMLButtonElement>(null);
   const first = useRef(true);
 
-  useEffect(() => sound.subscribe(setEnabled), []);
+  useEffect(() => {
+    setEnabled(sound.on);
+    return sound.subscribe(setEnabled);
+  }, []);
 
   useEffect(() => {
     if (first.current) {

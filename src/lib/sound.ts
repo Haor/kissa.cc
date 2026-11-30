@@ -1,7 +1,7 @@
 /**
- * Optional acoustic foley. Off until the reader turns it on from page 01;
- * neither the AudioContext nor the four small CC0 audio recordings in
- * public/sounds/ (~36 KB total) are allocated or fetched before that click.
+ * Acoustic foley. Enabled by default; to honor browser autoplay policy without
+ * console warnings, the AudioContext and the four small CC0 recordings in
+ * public/sounds/ (~36 KB total) unlock silently on the reader's first gesture.
  *
  * - Page turns (`page-1..3.mp3`), receipt slides and fountain-pen writing
  *   (`nib.mp3`) use real CC0 / public-domain studio recordings, with
@@ -43,9 +43,31 @@ const realPageBuffers: AudioBuffer[] = [];
 let samplesRequested = false;
 let lastPageIdx = -1;
 let modalCache: Record<string, AudioBuffer> | null = null;
-let enabled = false;
+let enabled = true;
 const listeners = new Set<Listener>();
 const lastPlayed = new Map<SoundName, number>();
+
+// Unlock Web Audio silently on the first real user gesture while sound is enabled,
+// so the very first page turn or tabletop tap plays immediately without warnings.
+if (typeof window !== "undefined") {
+  const gestures = ["pointerdown", "keydown", "touchstart"] as const;
+  const disarm = () => {
+    for (const ev of gestures) window.removeEventListener(ev, onGesture, true);
+  };
+  const onGesture = () => {
+    if (!enabled) return;
+    const ac = ensure();
+    if (!ac) return;
+    if (ac.state === "running") {
+      disarm();
+      return;
+    }
+    void ac.resume().then(() => {
+      if (ac.state === "running") disarm();
+    });
+  };
+  for (const ev of gestures) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+}
 
 function makeRng(seed: number): () => number {
   let s = seed >>> 0;
