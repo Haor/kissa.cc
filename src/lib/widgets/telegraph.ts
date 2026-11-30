@@ -36,18 +36,54 @@ export const telegraph: Maker = (host) => {
     host.wake();
   }
 
+  /** Feed the paper on by dt. */
+  function advance(dt: number): void {
+    if (host.reduced()) return;
+    if (boost > 0) {
+      const step = Math.min(boost, dt * 7);
+      feed += step;
+      boost -= step;
+    } else if (!hovered) {
+      feed += dt / EVERY;
+    }
+  }
+
+  /*
+   * The paper creeps: about a third of a device pixel between two refreshes
+   * of a 60 Hz screen, a sixth at 120 Hz. The strip is drawn again when the
+   * paper has moved a quarter of a device pixel, a letter was typed, the
+   * type head blinked or the pointer came or went; `shows` names that state,
+   * and a refresh that finds it unchanged draws nothing (see Widget.still).
+   * What is on the screen is so never more than a quarter of a device pixel
+   * behind the paper.
+   */
+  let shows = "";
+  let fed = false;
+  function showing(px: number, t: number): string {
+    const newest = Math.floor(feed + 1e-6);
+    let typed = 0;
+    for (let i = newest; i > newest - 14; i--) {
+      const at = born.get(i);
+      const length = thought(i).text.length;
+      // A thought not yet on the strip is new: it must be drawn.
+      typed += at === undefined ? -1e6 : clamp(Math.floor((t - at) * CPS), 0, length);
+    }
+    const head = born.get(newest);
+    const typing = head !== undefined && (t - head) * CPS < thought(newest).text.length;
+    const blink = typing || Math.floor(t * 1.9) % 2 === 0;
+    return `${Math.floor(feed * LINE * px * 4)} ${typed} ${blink ? 1 : 0} ${hovered ? 1 : 0}`;
+  }
+
   return {
-    frame({ ctx, w, h }, t, dt) {
+    still({ px }, t, dt) {
+      advance(dt);
+      fed = true;
+      return !host.reduced() && showing(px, t) === shows;
+    },
+    frame({ ctx, w, h, px }, t, dt) {
       const still = host.reduced();
-      if (!still) {
-        if (boost > 0) {
-          const step = Math.min(boost, dt * 7);
-          feed += step;
-          boost -= step;
-        } else if (!hovered) {
-          feed += dt / EVERY;
-        }
-      }
+      if (!fed) advance(dt);
+      fed = false;
       const newest = Math.floor(feed + 1e-6);
       const typingY = h - 20;
 
@@ -115,6 +151,7 @@ export const telegraph: Maker = (host) => {
       ctx.restore();
       seeded = true;
       for (const key of born.keys()) if (key < newest - 20) born.delete(key);
+      shows = showing(px, t);
       if (still) return null;
       // Typing and feeding want every frame; a held strip only blinks.
       return hovered && boost <= 0 && t - (born.get(newest) ?? 0) > 2 ? 260 : 0;

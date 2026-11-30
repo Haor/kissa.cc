@@ -41,6 +41,8 @@ export type DeskApi = {
   /** Ask the folio for a frame: the light follows the cup. */
   requestFrame(): void;
   reduced(): boolean;
+  /** Whether the folio keeps a slow steady beat of frames while the book rests, and calls Desk.beat on each. */
+  beats(): boolean;
 };
 
 export type Desk = {
@@ -51,6 +53,12 @@ export type Desk = {
    * the right; turning: a leaf is in the air.
    */
   book(left: number, right: number, slipRight: number | null, turning: boolean): void;
+  /**
+   * A frame of the folio (now: its time stamp). While nothing on the table
+   * moves but the steam of the cup, the table keeps no clock of its own: the
+   * steam goes on at each of these, in the frame that draws the light.
+   */
+  beat(now: number): void;
   /** Where the cup stands and the radius of its coaster (units), for the light it gathers. */
   cup(): { x: number; y: number; amount: number; radius: number };
   dispose(): void;
@@ -184,6 +192,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   let steamTimer = 0;
   let last = 0;
   let clock = 0;
+  // Nothing but steam is moving: the folio's beat (see Desk.beat) is the clock.
+  let slow = false;
 
   function sprite(size: number, name: string): Sprite {
     const canvas = document.createElement("canvas");
@@ -253,6 +263,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     noteTo: 0,
     drawn: -1,
   };
+  // What the folio is told of the cup (see Desk.cup): one object, filled in each time it asks.
+  const cupLight = { x: 0, y: 0, amount: 0, radius: 1 };
 
   /** The cup's canvas, addressed in the cup's own units whatever its scale. */
   const cupArt = (canvas: HTMLCanvasElement): Sprite => ({
@@ -767,6 +779,44 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   const PEN_CONE = 26;
   const PEN_POINT = 10;
 
+  /*
+   * Lying flat on the table the pen has one outline, whichever way it points,
+   * and so one shadow: the three soft layers under the barrel, and the shadow
+   * of the clip on the cap. Each is blurred once for a size of sprite, as the
+   * pen lies along its own length; a pen that spins or slides lays them down
+   * turned with it, each as far down the light as it falls, and blurs
+   * nothing. A pen lifted or pitched casts shadows that change from frame to
+   * frame, and those are drawn as they come.
+   */
+  type PenShade = { canvas: HTMLCanvasElement; room: number };
+  const penShades = { px: 0, lying: null as PenShade[] | null, clip: null as PenShade | null };
+  /** The layers under a pen that lies flat: strength, blur, and how far down the light (units). */
+  const PEN_LYING: ReadonlyArray<readonly [number, number, number]> = [
+    [0.2, 5.6, 5],
+    [0.27, 2.2, 2.3],
+    [0.32, 0.85, 0.65],
+  ];
+
+  /** The shadow of a shape drawn about the middle of the pen, with `room` units of table around the pen for it. */
+  function penShade(px: number, alpha: number, blur: number, shape: (ctx: CanvasRenderingContext2D) => void): PenShade {
+    const room = blur * 2 + 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil((PEN_LEN + 2 * room) * px);
+    canvas.height = Math.ceil((2 * PEN_R + 2 * room) * px);
+    const shade: Sprite = { canvas, ctx: canvas.getContext("2d")!, size: 0, px };
+    shade.ctx.setTransform(px, 0, 0, px, (PEN_LEN / 2 + room) * px, (PEN_R + room) * px);
+    castShadow(shade, `rgba(${SHADOW}, ${alpha.toFixed(3)})`, blur, 0, 0, () => {
+      shape(shade.ctx);
+      shade.ctx.fill();
+    });
+    return { canvas, room };
+  }
+
+  /** Lay a kept shadow down in the frame the pen is drawn in (its middle at the origin, along x). */
+  function layPenShade(ctx: CanvasRenderingContext2D, shade: PenShade, px: number): void {
+    ctx.drawImage(shade.canvas, -(PEN_LEN / 2 + shade.room), -(PEN_R + shade.room), shade.canvas.width / px, shade.canvas.height / px);
+  }
+
   function paintPen(): void {
     const s = penSprite;
     const ctx = begin(s);
@@ -813,11 +863,11 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const thick = (x: number, least: number) => Math.max(1, least / foreAt(x));
     const ARC = 12;
     /** The near half of the ring round the pen at x, from one edge of the barrel over its ridge to the other. */
-    const nearArc = (x: number, back: boolean): void => {
+    const nearArc = (x: number, back: boolean, c: CanvasRenderingContext2D = ctx): void => {
       const r = radius(x);
       for (let i = 0; i <= ARC; i++) {
         const [px, py] = see(x, r, ((back ? ARC - i : i) / ARC) * Math.PI);
-        ctx.lineTo(px, py);
+        c.lineTo(px, py);
       }
     };
     /** The surface between the rings at x0 and x1 (x1 nearer the point). */
@@ -832,9 +882,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const walnut = cylinder(a, theta, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
     const steel = cylinder(a, theta, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
     const clipBrass = cylinder(a, theta, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42);
+    // Along the barrel one band after another has the same width, and so the same gradient: each is made once.
+    const grads = new Map<Stops, Map<number, CanvasGradient>>();
     const grad = (stops: Stops, r: number) => {
-      const g = ctx.createLinearGradient(0, -r, 0, r);
-      for (const [t, c] of stops) g.addColorStop(t, c);
+      let byWidth = grads.get(stops);
+      if (!byWidth) grads.set(stops, (byWidth = new Map()));
+      let g = byWidth.get(r);
+      if (!g) {
+        g = ctx.createLinearGradient(0, -r, 0, r);
+        for (const [t, c] of stops) g.addColorStop(t, c);
+        byWidth.set(r, g);
+      }
       return g;
     };
 
@@ -847,32 +905,40 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const endR = PEN_R - PEN_BEVEL.inward * raised;
     const xCap = pxAt(xEnd);
     const rCap = rAt(xEnd);
-    const outline = () => {
+    const outline = (c: CanvasRenderingContext2D = ctx) => {
       const steps = 28;
       const edge = (i: number, phi: number) => {
         const x = mix(xEnd, cone0, i / steps);
         const [px, py] = see(x, radius(x), phi);
-        ctx.lineTo(px, py);
+        c.lineTo(px, py);
       };
-      ctx.beginPath();
-      ctx.moveTo(xCap + corner, -rCap);
+      c.beginPath();
+      c.moveTo(xCap + corner, -rCap);
       for (let i = 1; i <= steps; i++) edge(i, 0);
       const neck = half - PEN_POINT;
-      ctx.lineTo(...(see(neck, radius(neck), 0).slice(0, 2) as [number, number]));
-      nearArc(half, false);
-      ctx.lineTo(...(see(neck, radius(neck), Math.PI).slice(0, 2) as [number, number]));
+      c.lineTo(...(see(neck, radius(neck), 0).slice(0, 2) as [number, number]));
+      nearArc(half, false, c);
+      c.lineTo(...(see(neck, radius(neck), Math.PI).slice(0, 2) as [number, number]));
       for (let i = steps; i >= 1; i--) edge(i, Math.PI);
-      ctx.lineTo(xCap + corner, rCap);
+      c.lineTo(xCap + corner, rCap);
       // The far half of the ring where the barrel ends.
       const turns = 18;
       for (let i = 0; i <= turns; i++) {
         const [px, py] = see(xEnd, PEN_R, Math.PI * (1 + i / turns));
         const into = Math.abs(py) - (rCap - corner);
         const cut = into > 0 ? corner - Math.sqrt(Math.max(0, corner * corner - into * into)) : 0;
-        ctx.lineTo(px + cut, py);
+        c.lineTo(px + cut, py);
       }
-      ctx.closePath();
+      c.closePath();
     };
+
+    // Flat on the table, the pen's shadows are the ones kept for this size of sprite.
+    const flat = pitch === 0 && up === 0;
+    if (flat && penShades.px !== s.px) {
+      penShades.px = s.px;
+      penShades.lying = null;
+      penShades.clip = null;
+    }
 
     // 1. Its shadow. Lying on the table: three soft layers close under the
     // barrel. In the hand: the shadow of a rod that stands on its point, cast
@@ -880,7 +946,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // barrel at an angle, wider and softer the higher the pen is above it.
     const lying = 1 - smooth(0, 0.3, pitch);
     const standing = smooth(0.02, 0.3, pitch);
-    if (lying > 0) {
+    if (flat) {
+      penShades.lying ??= PEN_LYING.map(([alpha, blur]) => penShade(s.px, alpha, blur, outline));
+      PEN_LYING.forEach(([, , reach], i) => {
+        ctx.save();
+        ctx.translate(SX * reach, SY * reach);
+        ctx.rotate(a);
+        layPenShade(ctx, penShades.lying![i], s.px);
+        ctx.restore();
+      });
+    } else if (lying > 0) {
       ctx.save();
       ctx.rotate(a);
       for (const [alpha, blur, reach] of [
@@ -1046,19 +1121,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const round = Math.max(0.35, cosT);
     const c0 = ridge0 + w0 * round;
     const c1 = Math.max(c0 + 1, ridge1 - w1 * round);
-    const clip = () => {
-      ctx.beginPath();
-      ctx.moveTo(c0, -w0);
-      ctx.lineTo(c1, -w1);
-      ctx.ellipse(c1, 0, w1 * round, w1, 0, -Math.PI / 2, Math.PI / 2);
-      ctx.lineTo(c0, w0);
-      ctx.ellipse(c0, 0, w0 * round, w0, 0, Math.PI / 2, Math.PI * 1.5);
-      ctx.closePath();
+    const clip = (c: CanvasRenderingContext2D = ctx) => {
+      c.beginPath();
+      c.moveTo(c0, -w0);
+      c.lineTo(c1, -w1);
+      c.ellipse(c1, 0, w1 * round, w1, 0, -Math.PI / 2, Math.PI / 2);
+      c.lineTo(c0, w0);
+      c.ellipse(c0, 0, w0 * round, w0, 0, Math.PI / 2, Math.PI * 1.5);
+      c.closePath();
     };
-    castShadow(s, `rgba(${SHADOW}, ${0.3 + 0.08 * pitch})`, 1.1 + 0.5 * pitch, SX * (1.3 + 0.9 * pitch), SY * (1.3 + 0.9 * pitch), () => {
-      clip();
-      ctx.fill();
-    });
+    if (flat) {
+      penShades.clip ??= penShade(s.px, 0.3, 1.1, clip);
+      // 1.3 units down the light, which lies across the pen as the pen is turned.
+      const dx = SX * 1.3;
+      const dy = SY * 1.3;
+      ctx.save();
+      ctx.translate(dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a));
+      layPenShade(ctx, penShades.clip, s.px);
+      ctx.restore();
+    } else {
+      castShadow(s, `rgba(${SHADOW}, ${0.3 + 0.08 * pitch})`, 1.1 + 0.5 * pitch, SX * (1.3 + 0.9 * pitch), SY * (1.3 + 0.9 * pitch), () => {
+        clip();
+        ctx.fill();
+      });
+    }
     ctx.restore();
     clip();
     ctx.fillStyle = grad(clipBrass, Math.max(w0, w1));
@@ -1249,11 +1335,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /** The drawing of the notes page, while that page lies open. */
   let padCanvas: HTMLCanvasElement | null = null;
+  // Where that drawing lies in the window. A page that lies open and at rest
+  // does not move, so it is measured once each time the page comes to rest.
+  let padRect: DOMRect | null = null;
   function sketchPad(): HTMLCanvasElement | null {
-    if (!api.live(site.desk.pen.face)) return null;
-    if (!padCanvas?.isConnected) padCanvas = root.querySelector<HTMLCanvasElement>(`[data-face="${site.desk.pen.face}"] canvas[data-hold]`);
+    if (!api.live(site.desk.pen.face)) {
+      padRect = null;
+      return null;
+    }
+    if (!padCanvas?.isConnected) {
+      padCanvas = root.querySelector<HTMLCanvasElement>(`[data-face="${site.desk.pen.face}"] canvas[data-hold]`);
+      padRect = null;
+    }
     return padCanvas;
   }
+  const padBox = (pad: HTMLCanvasElement) => (padRect ??= pad.getBoundingClientRect());
 
   /** Lift the point off the paper, if it was writing. */
   function penUp(): void {
@@ -1387,28 +1483,215 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
    * the case over that hollow: two rounded heads, each with its dark vent,
    * and between them the two soft tips, end to end.
    */
-  function paintAirpods(art: Sprite, open: number, on: number): void {
-    const { ctx } = art;
-    const { w, h, turn } = AUDIO_BOX;
-    const hw = w / 2;
-    const hh = h / 2;
+  const CASE_ROUND = 20;
+  /**
+   * How the lid stands at a share of its swing: the exact 3D support function
+   * of a capsule-domed AirPods lid (semicircular crown radius = depth/2 over a
+   * short straight skirt = hh + seam - crownR) rotating around the rear hinge
+   * (y = seam, z = 0) through 0..90°: sleek at mid-swing, never bulging like a
+   * sharp-cornered box.
+   */
+  function lidAt(open: number): { cosT: number; sinT: number; mouth: number; lidTop: number; topR: number } {
     const { seam, depth } = AIRPODS;
-    const round = 20;
-    const l = lightIn(turn);
-    // Exact 3D support function of a capsule-domed AirPods lid (semicircular crown
-    // radius = depth/2 over a short straight skirt = hh + seam - crownR) rotating
-    // around the rear hinge (y = seam, z = 0) through 0..90°: sleek at mid-swing,
-    // never bulging like a sharp-cornered box.
     const t = clamp(open, 0, 1.05);
     const angle = Math.min(t, 1) * (Math.PI / 2) + Math.max(0, t - 1) * 0.25;
     const cosT = Math.max(0, Math.cos(angle));
     const sinT = Math.sin(Math.min(angle, Math.PI / 2));
     const mouth = depth * sinT;
     const crownR = depth * 0.5;
-    const skirt = hh + seam - crownR;
+    const skirt = AUDIO_BOX.h / 2 + seam - crownR;
     const reach = skirt * cosT + crownR * (1 + sinT);
-    const lidTop = seam - Math.max(mouth, reach);
-    const topR = mix(round, 14, sinT);
+    return { cosT, sinT, mouth, lidTop: seam - Math.max(mouth, reach), topR: mix(CASE_ROUND, 14, sinT) };
+  }
+
+  /*
+   * The shadow of the case on the table changes only with the reach of its
+   * lid, and softly. So it is blurred once for each of a few steps of the
+   * swing and kept, cut to the part of the sprite it can fall on; the lid
+   * shut and the lid open are two of those steps, so at rest it is exactly
+   * the shadow of the case as it stands. Kept shadows are for one size of
+   * sprite: a new size starts again.
+   */
+  const LID_STEPS = 24;
+  const caseShades = { px: 0, width: 0, x: 0, y: 0, w: 0, h: 0, at: new Map<number, HTMLCanvasElement>() };
+
+  /** The shadow of the case with its lid at step q of its swing, and where it goes on the sprite (device px). */
+  function caseShade(art: Sprite, q: number): HTMLCanvasElement {
+    const { w, h, turn } = AUDIO_BOX;
+    const hw = w / 2;
+    const hh = h / 2;
+    const c = caseShades;
+    if (c.px !== art.px || c.width !== art.canvas.width) {
+      c.at.clear();
+      c.px = art.px;
+      c.width = art.canvas.width;
+      // All the table the shadow can fall on, whatever the lid does: the case
+      // turned as it lies, its lid at its farthest, the reach of the wider
+      // blur, and the way down the light.
+      const top = AIRPODS.seam - AIRPODS.depth * 1.03;
+      const cos = Math.cos(turn);
+      const sin = Math.sin(turn);
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const [x, y] of [
+        [-hw, top],
+        [hw, top],
+        [hw, hh],
+        [-hw, hh],
+      ]) {
+        x0 = Math.min(x0, x * cos - y * sin);
+        x1 = Math.max(x1, x * cos - y * sin);
+        y0 = Math.min(y0, x * sin + y * cos);
+        y1 = Math.max(y1, x * sin + y * cos);
+      }
+      const soft = 12 * 2;
+      const mid = (art.size / 2) * art.px;
+      c.x = clamp(Math.floor(mid + (x0 - soft) * art.px), 0, art.canvas.width);
+      c.y = clamp(Math.floor(mid + (y0 - soft) * art.px), 0, art.canvas.height);
+      c.w = Math.max(1, clamp(Math.ceil(mid + (x1 + soft + SX * 8) * art.px), 0, art.canvas.width) - c.x);
+      c.h = Math.max(1, clamp(Math.ceil(mid + (y1 + soft + SY * 8) * art.px), 0, art.canvas.height) - c.y);
+    }
+    let canvas = c.at.get(q);
+    if (canvas) return canvas;
+    canvas = document.createElement("canvas");
+    canvas.width = c.w;
+    canvas.height = c.h;
+    const shade: Sprite = { canvas, ctx: canvas.getContext("2d")!, size: art.size, px: art.px };
+    const ctx = shade.ctx;
+    const mid = (art.size / 2) * art.px;
+    ctx.setTransform(art.px, 0, 0, art.px, mid - c.x, mid - c.y);
+    ctx.rotate(turn);
+    const { lidTop, topR } = lidAt(q / LID_STEPS);
+    /** The whole of it as it lies on the table: the case, and the lid as far as it reaches beyond. */
+    const lying = () => {
+      ctx.beginPath();
+      ctx.roundRect(-hw, lidTop, w, hh - lidTop, [topR, topR, CASE_ROUND, CASE_ROUND]);
+    };
+    castShadow(shade, `rgba(${SHADOW}, 0.18)`, 12, SX * 8, SY * 8, () => {
+      lying();
+      ctx.fill();
+    });
+    castShadow(shade, `rgba(${SHADOW}, 0.38)`, 2.8, SX * 2.4, SY * 2.4, () => {
+      lying();
+      ctx.fill();
+    });
+    c.at.set(q, canvas);
+    return canvas;
+  }
+
+  /*
+   * The earbuds do not move: only the lid and its shade pass over them. They
+   * are drawn once for a size of sprite, with the soft shadows they throw into
+   * the hollow, and laid into the opening of the lid from there.
+   */
+  let budsLayer: HTMLCanvasElement | null = null;
+  let budsPx = 0;
+
+  function buds(art: Sprite): HTMLCanvasElement {
+    if (budsLayer && budsPx === art.px && budsLayer.width === art.canvas.width) return budsLayer;
+    const canvas = budsLayer ?? document.createElement("canvas");
+    canvas.width = art.canvas.width;
+    canvas.height = art.canvas.height;
+    const layer: Sprite = { canvas, ctx: canvas.getContext("2d")!, size: art.size, px: art.px };
+    const ctx = begin(layer);
+    const { turn } = AUDIO_BOX;
+    const { seam } = AIRPODS;
+    const l = lightIn(turn);
+    ctx.rotate(turn);
+    for (const side of [-1, 1]) {
+      const head = () => {
+        ctx.beginPath();
+        ctx.ellipse(side * 22.0, seam - 5.2, 12.6, 10.6, side * -0.16, 0, Math.PI * 2);
+      };
+      // The soft silicone tip wraps over the earbud's inner neck and swells
+      // into a plump pillowy cushion facing its fellow, sitting cleanly below
+      // the glossy head's top crest.
+      const tipY = seam - 4.7;
+      const tip = () => {
+        ctx.beginPath();
+        ctx.moveTo(side * 12.6, tipY - 4.8);
+        ctx.bezierCurveTo(side * 9.8, tipY - 5.9, side * 5.2, tipY - 5.7, side * 3.1, tipY - 4.0);
+        ctx.bezierCurveTo(side * 1.9, tipY - 2.4, side * 1.9, tipY + 2.4, side * 3.1, tipY + 4.0);
+        ctx.bezierCurveTo(side * 5.2, tipY + 5.7, side * 9.8, tipY + 5.9, side * 12.6, tipY + 4.8);
+        ctx.quadraticCurveTo(side * 14.0, tipY, side * 12.6, tipY - 4.8);
+        ctx.closePath();
+      };
+      castShadow(layer, `rgba(${SHADOW}, 0.28)`, 3, SX * 2.4, SY * 2.4, () => {
+        head();
+        ctx.fill();
+        tip();
+        ctx.fill();
+      });
+      // 1. The earbud head first: gloss warm-white pebble rising above the tip.
+      const gx = side * 22.0 + l.x * 5;
+      const gy = seam - 6.4 + l.y * 5;
+      const skin = ctx.createRadialGradient(gx, gy, 0.5, side * 22.0, seam - 4.4, 15.5);
+      skin.addColorStop(0, "#ffffff");
+      skin.addColorStop(0.45, "#f7f3eb");
+      skin.addColorStop(1, "#cdc2b0");
+      head();
+      ctx.fillStyle = skin;
+      ctx.fill();
+      ctx.lineWidth = 0.35;
+      ctx.strokeStyle = "rgba(124, 102, 76, 0.32)";
+      ctx.stroke();
+      // Its dark acoustic vent set aslant near the upper-outer crest.
+      ctx.beginPath();
+      ctx.ellipse(side * 23.6, seam - 10.6, 3.1, 1.55, side * -0.58, 0, Math.PI * 2);
+      ctx.fillStyle = "#2a1f18";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(side * 23.6 + l.x * 0.45, seam - 10.6 + l.y * 0.45, 1.4, 0.45, side * -0.58, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 244, 228, 0.16)";
+      ctx.fill();
+      // Soft collar shadow where the silicone cuff wraps onto the glossy neck.
+      ctx.save();
+      head();
+      ctx.clip();
+      castShadow(layer, `rgba(${SHADOW}, 0.22)`, 1.6, side * 0.9, 0.3, () => {
+        tip();
+        ctx.fill();
+      });
+      ctx.restore();
+      // 2. The matte silicone ear tip drawn OVER the neck so its cuff hugs the head cleanly.
+      const cushion = ctx.createRadialGradient(side * 8.2 + l.x * 2.2, tipY - 2.2 + l.y * 1.5, 0.6, side * 7.8, tipY + 0.4, 9.2);
+      cushion.addColorStop(0, "#fdfaf3");
+      cushion.addColorStop(0.42, "#f3ece0");
+      cushion.addColorStop(0.8, "#e3d9c8");
+      cushion.addColorStop(1, "#cbbda9");
+      tip();
+      ctx.fillStyle = cushion;
+      ctx.fill();
+      ctx.lineWidth = 0.32;
+      ctx.strokeStyle = "rgba(124, 104, 80, 0.28)";
+      ctx.stroke();
+      // Soft recessed acoustic mouth dimple tucked inside the rolled inner silicone lip.
+      const mouthX = side * 3.2;
+      const dimple = ctx.createRadialGradient(mouthX - side * 0.35, tipY, 0.2, mouthX, tipY, 3.3);
+      dimple.addColorStop(0, "rgba(138, 122, 102, 0.42)");
+      dimple.addColorStop(0.6, "rgba(176, 160, 140, 0.22)");
+      dimple.addColorStop(1, "rgba(235, 226, 212, 0)");
+      ctx.beginPath();
+      ctx.ellipse(mouthX, tipY, 1.05, 3.0, 0, 0, Math.PI * 2);
+      ctx.fillStyle = dimple;
+      ctx.fill();
+    }
+    budsLayer = canvas;
+    budsPx = art.px;
+    return canvas;
+  }
+
+  function paintAirpods(art: Sprite, open: number, on: number): void {
+    const { ctx } = art;
+    const { w, h, turn } = AUDIO_BOX;
+    const hw = w / 2;
+    const hh = h / 2;
+    const { seam, depth } = AIRPODS;
+    const round = CASE_ROUND;
+    const l = lightIn(turn);
+    const { cosT, sinT, mouth, lidTop, topR } = lidAt(open);
     const shell = () => {
       ctx.beginPath();
       ctx.roundRect(-hw, -hh, w, h, round);
@@ -1419,20 +1702,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.lineTo(x1, y);
       ctx.stroke();
     };
-    /** The whole of it as it lies on the table: the case, and the lid as far as it reaches beyond. */
-    const lying = () => {
-      ctx.beginPath();
-      ctx.roundRect(-hw, lidTop, w, hh - lidTop, [topR, topR, round, round]);
-    };
+    // Its shadow on the table, as kept for the nearest step of the lid's swing; past the upright the lid reaches no farther.
+    const shade = caseShade(art, Math.round(clamp(open, 0, 1) * LID_STEPS));
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(shade, caseShades.x, caseShades.y);
+    ctx.restore();
     ctx.rotate(turn);
-    castShadow(art, `rgba(${SHADOW}, 0.18)`, 12, SX * 8, SY * 8, () => {
-      lying();
-      ctx.fill();
-    });
-    castShadow(art, `rgba(${SHADOW}, 0.38)`, 2.8, SX * 2.4, SY * 2.4, () => {
-      lying();
-      ctx.fill();
-    });
 
     const pebble = () => {
       shell();
@@ -1661,84 +1937,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       const clipR = Math.min(11.4, clipH * 0.5);
       ctx.roundRect(-hw + 2.6, clipTop, w - 5.2, clipH, [clipR, clipR, 0, 0]);
       ctx.clip();
-      for (const side of [-1, 1]) {
-        const head = () => {
-          ctx.beginPath();
-          ctx.ellipse(side * 22.0, seam - 5.2, 12.6, 10.6, side * -0.16, 0, Math.PI * 2);
-        };
-        // The soft silicone tip wraps over the earbud's inner neck and swells
-        // into a plump pillowy cushion facing its fellow, sitting cleanly below
-        // the glossy head's top crest.
-        const tipY = seam - 4.7;
-        const tip = () => {
-          ctx.beginPath();
-          ctx.moveTo(side * 12.6, tipY - 4.8);
-          ctx.bezierCurveTo(side * 9.8, tipY - 5.9, side * 5.2, tipY - 5.7, side * 3.1, tipY - 4.0);
-          ctx.bezierCurveTo(side * 1.9, tipY - 2.4, side * 1.9, tipY + 2.4, side * 3.1, tipY + 4.0);
-          ctx.bezierCurveTo(side * 5.2, tipY + 5.7, side * 9.8, tipY + 5.9, side * 12.6, tipY + 4.8);
-          ctx.quadraticCurveTo(side * 14.0, tipY, side * 12.6, tipY - 4.8);
-          ctx.closePath();
-        };
-        castShadow(art, `rgba(${SHADOW}, 0.28)`, 3, SX * 2.4, SY * 2.4, () => {
-          head();
-          ctx.fill();
-          tip();
-          ctx.fill();
-        });
-        // 1. The earbud head first: gloss warm-white pebble rising above the tip.
-        const gx = side * 22.0 + l.x * 5;
-        const gy = seam - 6.4 + l.y * 5;
-        const skin = ctx.createRadialGradient(gx, gy, 0.5, side * 22.0, seam - 4.4, 15.5);
-        skin.addColorStop(0, "#ffffff");
-        skin.addColorStop(0.45, "#f7f3eb");
-        skin.addColorStop(1, "#cdc2b0");
-        head();
-        ctx.fillStyle = skin;
-        ctx.fill();
-        ctx.lineWidth = 0.35;
-        ctx.strokeStyle = "rgba(124, 102, 76, 0.32)";
-        ctx.stroke();
-        // Its dark acoustic vent set aslant near the upper-outer crest.
-        ctx.beginPath();
-        ctx.ellipse(side * 23.6, seam - 10.6, 3.1, 1.55, side * -0.58, 0, Math.PI * 2);
-        ctx.fillStyle = "#2a1f18";
-        ctx.fill();
-        ctx.beginPath();
-        ctx.ellipse(side * 23.6 + l.x * 0.45, seam - 10.6 + l.y * 0.45, 1.4, 0.45, side * -0.58, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 244, 228, 0.16)";
-        ctx.fill();
-        // Soft collar shadow where the silicone cuff wraps onto the glossy neck.
-        ctx.save();
-        head();
-        ctx.clip();
-        castShadow(art, `rgba(${SHADOW}, 0.22)`, 1.6, side * 0.9, 0.3, () => {
-          tip();
-          ctx.fill();
-        });
-        ctx.restore();
-        // 2. The matte silicone ear tip drawn OVER the neck so its cuff hugs the head cleanly.
-        const cushion = ctx.createRadialGradient(side * 8.2 + l.x * 2.2, tipY - 2.2 + l.y * 1.5, 0.6, side * 7.8, tipY + 0.4, 9.2);
-        cushion.addColorStop(0, "#fdfaf3");
-        cushion.addColorStop(0.42, "#f3ece0");
-        cushion.addColorStop(0.8, "#e3d9c8");
-        cushion.addColorStop(1, "#cbbda9");
-        tip();
-        ctx.fillStyle = cushion;
-        ctx.fill();
-        ctx.lineWidth = 0.32;
-        ctx.strokeStyle = "rgba(124, 104, 80, 0.28)";
-        ctx.stroke();
-        // Soft recessed acoustic mouth dimple tucked inside the rolled inner silicone lip.
-        const mouthX = side * 3.2;
-        const dimple = ctx.createRadialGradient(mouthX - side * 0.35, tipY, 0.2, mouthX, tipY, 3.3);
-        dimple.addColorStop(0, "rgba(138, 122, 102, 0.42)");
-        dimple.addColorStop(0.6, "rgba(176, 160, 140, 0.22)");
-        dimple.addColorStop(1, "rgba(235, 226, 212, 0)");
-        ctx.beginPath();
-        ctx.ellipse(mouthX, tipY, 1.05, 3.0, 0, 0, Math.PI * 2);
-        ctx.fillStyle = dimple;
-        ctx.fill();
-      }
+      // The earbuds as buds() drew them, pixel for pixel: the opening of the lid shows what it lets through.
+      const layer = buds(art);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer, 0, 0);
+      ctx.restore();
       // Soft shadow cast by the closing lid rim down onto the earbuds as it closes over them.
       if (cosT > 0.05) {
         const lidShade = ctx.createLinearGradient(0, clipTop, 0, clipTop + 5.5);
@@ -1905,6 +2109,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     drawn: number;
     fx: number;
     fy: number;
+    /** Its shadow as it lies unturned (see petalShade), for the sprite as it is sized now. */
+    shade: HTMLCanvasElement | null;
   };
   // Eight fallen cherry petals scattered across the sunlit oak beside the book, clear of the sound switch and its small type.
   const petals: Petal[] = [
@@ -1916,30 +2122,66 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     { fx: -0.24, fy: 0.35, a: 1.2, tone: 0.75, scale: 0.9 },
     { fx: -0.62, fy: 0.73, a: -0.58, tone: 0.2, scale: 1.05 },
     { fx: -0.3, fy: 0.91, a: -1.9, tone: 0.5, scale: 0.95 },
-  ].map((p, i) => ({ ...p, sprite: sprite(72, `petal${i}`), x: 0, y: 0, vx: 0, vy: 0, va: 0, drawn: NaN }));
+  ].map((p, i) => ({
+    ...p,
+    sprite: sprite(72, `petal${i}`),
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    va: 0,
+    drawn: NaN,
+    shade: null as HTMLCanvasElement | null,
+  }));
   // Petals lie flat on the wood, under the tall ceramic cup and the pen.
   for (const p of petals) host.insertBefore(p.sprite.canvas, cupSprite.canvas);
   let petalsPlaced = false;
 
+  const petalShape = (ctx: CanvasRenderingContext2D, len: number, wide: number) => {
+    ctx.beginPath();
+    ctx.moveTo(0, len / 2);
+    ctx.bezierCurveTo(wide * 0.95, len * 0.28, wide * 1.05, -len * 0.28, wide * 0.3, -len / 2);
+    ctx.quadraticCurveTo(0, -len * 0.38, -wide * 0.3, -len / 2);
+    ctx.bezierCurveTo(-wide * 1.05, -len * 0.28, -wide * 0.95, len * 0.28, 0, len / 2);
+    ctx.closePath();
+  };
+
+  /**
+   * The soft shadow of a petal, as it lies unturned: blurred once for a size
+   * of sprite. A blurred shape turned is the turned shape blurred, so a petal
+   * that turns in the air of the room lays this down turned with it, down
+   * the light, and nothing is blurred again while it moves.
+   */
+  function petalShade(p: Petal): HTMLCanvasElement {
+    const s = p.sprite;
+    if (p.shade && p.shade.width === s.canvas.width) return p.shade;
+    const canvas = p.shade ?? document.createElement("canvas");
+    canvas.width = s.canvas.width;
+    canvas.height = s.canvas.height;
+    const shade: Sprite = { canvas, ctx: canvas.getContext("2d")!, size: s.size, px: s.px };
+    const ctx = begin(shade);
+    castShadow(shade, `rgba(${SHADOW}, 0.34)`, 2.4, 0, 0, () => {
+      petalShape(ctx, PETAL_LEN * p.scale, 9.4 * p.scale);
+      ctx.fill();
+    });
+    p.shade = canvas;
+    return canvas;
+  }
+
   function paintPetal(p: Petal): void {
     const s = p.sprite;
+    const shade = petalShade(p);
     const ctx = begin(s);
     const len = PETAL_LEN * p.scale;
     const wide = 9.4 * p.scale;
-    const shape = () => {
-      ctx.beginPath();
-      ctx.moveTo(0, len / 2);
-      ctx.bezierCurveTo(wide * 0.95, len * 0.28, wide * 1.05, -len * 0.28, wide * 0.3, -len / 2);
-      ctx.quadraticCurveTo(0, -len * 0.38, -wide * 0.3, -len / 2);
-      ctx.bezierCurveTo(-wide * 1.05, -len * 0.28, -wide * 0.95, len * 0.28, 0, len / 2);
-      ctx.closePath();
-    };
-    ctx.rotate(p.a);
+    const shape = () => petalShape(ctx, len, wide);
     // A petal curls a little off the table, so its shadow stands clear of it.
-    castShadow(s, `rgba(${SHADOW}, 0.34)`, 2.4, SX * 2, SY * 2, () => {
-      shape();
-      ctx.fill();
-    });
+    ctx.save();
+    ctx.translate(SX * 2, SY * 2);
+    ctx.rotate(p.a);
+    ctx.drawImage(shade, -s.size / 2, -s.size / 2, s.size, s.size);
+    ctx.restore();
+    ctx.rotate(p.a);
     const wash = ctx.createLinearGradient(0, len / 2, 0, -len / 2);
     const warm = (a: number[], b: number[]) => a.map((v, k) => Math.round(mix(v, b[k], p.tone)));
     const foot = warm([231, 212, 198], [226, 204, 190]);
@@ -2157,7 +2399,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const y = e.clientY;
     if (pen.poised) {
       const pad = sketchPad();
-      if (pad && e.target === pad && inBox(pad.getBoundingClientRect(), x, y)) {
+      if (pad && e.target === pad && inBox(padBox(pad), x, y)) {
         // On the drawing: the point comes down, and the press is the pen's.
         const p = penPoint();
         // A finger gives no word of where it is until it lands: the pen is there with it.
@@ -2353,6 +2595,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   }
 
   window.addEventListener("keydown", onKey);
+  document.addEventListener("visibilitychange", onVisibility);
   root.addEventListener("folio:breeze", onBreeze);
   root.addEventListener("pointerdown", onDown, true);
   root.addEventListener("pointermove", onMove, true);
@@ -2415,13 +2658,35 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       clearTimeout(steamTimer);
       steamTimer = 0;
     }
-    if (!raf && !disposed && L.show) raf = requestAnimationFrame(tick);
+    if (!raf && !disposed && L.show && !document.hidden) raf = requestAnimationFrame(frame);
   }
 
-  function tick(now: number): void {
+  function frame(now: number): void {
     raf = 0;
+    tick(now, false);
+  }
+
+  /** A tab out of sight draws nothing and keeps no timer; back in sight, the table starts from a still clock. */
+  function onVisibility(): void {
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      clearTimeout(steamTimer);
+      steamTimer = 0;
+    } else {
+      last = 0;
+      wake();
+    }
+  }
+
+  /**
+   * beat: a frame of the folio's slow beat, with nothing but steam moving.
+   * Steam is slow: on that beat the clock of the table runs at a quarter of
+   * the time that passes, as it always has while only the steam was moving.
+   */
+  function tick(now: number, beat: boolean): void {
     if (disposed || !L.show) return;
-    const dt = last ? clamp((now - last) / 1000, 0, 0.04) : 1 / 60;
+    const dt = beat ? clamp((now - last) / 1000, 0, 0.1) * 0.25 : last ? clamp((now - last) / 1000, 0, 0.04) : 1 / 60;
     last = now;
     clock += dt;
     let moving = false;
@@ -2601,7 +2866,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // On the notes page the point comes down and writes; elsewhere it stays above the paper.
       const pad = sketchPad();
       const p = penPoint();
-      const rect = pad?.getBoundingClientRect();
+      const rect = pad ? padBox(pad) : null;
       const ready = Math.hypot(p.x - hand.x, p.y - hand.y) < 5 * L.u && turned < 0.12;
       let touch = false;
       if (pad && rect && inBox(rect, p.x, p.y)) {
@@ -2740,10 +3005,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       if (!(Math.abs(p.a - p.drawn) < 0.02)) paintPetal(p);
     }
 
+    slow = false;
     if (moving && !onlySteam) {
-      raf = requestAnimationFrame(tick);
+      if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
+    } else if (moving && api.beats()) {
+      // Nothing but steam is moving: it goes on with the folio's own slow beat.
+      slow = true;
     } else if (moving) {
-      // Nothing but steam is moving: a slow clock is enough.
+      // The folio keeps no beat (it draws no light of its own): a slow clock here is enough.
       last = 0;
       steamTimer = window.setTimeout(() => {
         steamTimer = 0;
@@ -2792,12 +3061,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       book.left = book.to.left = l.book.left;
       book.right = book.to.right = l.book.right;
       slipState.right = l.book.slipRight;
+      padRect = null;
       if (!l.show) {
         cancelAnimationFrame(raf);
         clearTimeout(steamTimer);
         steamTimer = 0;
         raf = 0;
         last = 0;
+        slow = false;
         placeSlip();
         return;
       }
@@ -2872,14 +3143,26 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         placeSlip();
       }
       if (left === book.to.left && right === book.to.right) return;
+      // The book is on the move, and the page to write on with it.
+      padRect = null;
       book.to.left = left;
       book.to.right = right;
       sweepBook(performance.now());
       wake();
     },
-    cup: () => ({ x: cup.x, y: cup.y, amount: L.show ? 1 : 0, radius: COASTER_R * cup.k }),
+    beat(now) {
+      if (slow && !raf) tick(now, true);
+    },
+    cup() {
+      cupLight.x = cup.x;
+      cupLight.y = cup.y;
+      cupLight.amount = L.show ? 1 : 0;
+      cupLight.radius = COASTER_R * cup.k;
+      return cupLight;
+    },
     dispose() {
       disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       cancelAnimationFrame(raf);
       clearTimeout(steamTimer);
       clearTimeout(cup.noteTimer);

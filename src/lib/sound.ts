@@ -62,46 +62,106 @@ function prefetchRaw(url: string): Promise<ArrayBuffer | null> {
   return p;
 }
 
+/**
+ * A sound asked for while the context is not yet running is kept this long
+ * and played when it starts. A phone opens its audio session only some
+ * hundreds of milliseconds after the tap that asked for it; a sound older
+ * than this would come too late to belong to what the reader did.
+ */
+const PENDING_MS = 500;
+
 function flushPending(ac: AudioContext): void {
   if (!pendingPlay || !enabled || ac.state !== "running") return;
   const { name, at } = pendingPlay;
   pendingPlay = null;
-  if (performance.now() - at > 240) return;
+  if (performance.now() - at > PENDING_MS) return;
   const now = performance.now();
   if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
   lastPlayed.set(name, now);
   VOICES[name](ac, 0.96 + Math.random() * 0.08);
 }
 
-// Unlock Web Audio silently on the first real user gesture while sound is enabled,
-// so the very first click, drag or keypress plays immediately (including Safari
-// where AudioContext.resume() resolves asynchronously a few ms after pointerdown).
+/*
+ * Web Audio is unlocked silently on a real user gesture while sound is
+ * enabled, so the very first tap, drag or keypress is heard. No context is
+ * made before that gesture: a page that only loads logs no autoplay warning.
+ *
+ * Which event counts as the gesture differs. iOS Safari refuses resume() in
+ * touchstart and pointerdown and grants it in touchend and click, so the
+ * listeners stay on every one of these until the context has in fact started
+ * to run. They come back whenever it stops again: a phone suspends or
+ * interrupts the context when the tab goes to the background, and only a new
+ * gesture brings it back.
+ */
+const GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown", "touchstart"] as const;
+let armed = false;
+let silence: AudioBuffer | null = null;
+// A call to resume() made outside a gesture that has not been answered yet: one at a time is enough.
+let resuming: Promise<void> | null = null;
+
+function arm(): void {
+  if (armed || typeof window === "undefined") return;
+  armed = true;
+  for (const ev of GESTURES) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+}
+
+function disarm(): void {
+  if (!armed) return;
+  armed = false;
+  for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
+}
+
+/** The context runs: the gesture listeners have done their work, and a sound that waited for it plays. */
+function settle(ac: AudioContext): void {
+  if (ac.state !== "running") return;
+  disarm();
+  flushPending(ac);
+}
+
+/**
+ * Inside a gesture: ask the context to run, and start one silent sample
+ * straight into its output. That sample is what makes iOS open the audio
+ * session; resume() alone is not always enough there.
+ */
+function unlock(ac: AudioContext): Promise<void> {
+  try {
+    silence ??= ac.createBuffer(1, 1, ac.sampleRate);
+    const src = ac.createBufferSource();
+    src.buffer = silence;
+    src.connect(ac.destination);
+    src.start(0);
+  } catch {
+    /* a context that is closing takes no source */
+  }
+  return ac.resume().then(
+    () => settle(ac),
+    () => {},
+  );
+}
+
+function onGesture(): void {
+  if (!enabled) return;
+  const ac = ensure();
+  if (!ac) return;
+  if (ac.state === "running") settle(ac);
+  else void unlock(ac);
+}
+
 if (typeof window !== "undefined") {
   // Prefetch the two small recordings (~19 KB) as raw bytes (no AudioContext yet)
   // so the very first gesture decodes them immediately with zero network wait.
   for (const url of [PAGE_URL, NIB_URL]) void prefetchRaw(url);
-
-  const gestures = ["pointerdown", "pointerup", "click", "keydown", "touchstart"] as const;
-  const disarm = () => {
-    for (const ev of gestures) window.removeEventListener(ev, onGesture, true);
-  };
-  const onGesture = () => {
-    if (!enabled) return;
-    const ac = ensure();
-    if (!ac) return;
-    if (ac.state === "running") {
-      disarm();
-      flushPending(ac);
-      return;
-    }
-    void ac.resume().then(() => {
-      if (ac.state === "running") {
-        disarm();
-        flushPending(ac);
-      }
-    });
-  };
-  for (const ev of gestures) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+  arm();
+  // Back in sight: a desktop browser lets the context run again at once; a phone waits for a gesture.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !ctx || !enabled || ctx.state === "running" || ctx.state === "closed") return;
+    arm();
+    const ac = ctx;
+    void ac.resume().then(
+      () => settle(ac),
+      () => {},
+    );
+  });
 }
 
 function makeRng(seed: number): () => number {
@@ -281,6 +341,13 @@ function ensure(): AudioContext | null {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   ctx = new Ctor();
+  // Running, it needs no gesture; suspended or interrupted (a phone does
+  // both when the tab leaves the screen), it needs the next one.
+  const ac = ctx;
+  ac.addEventListener("statechange", () => {
+    if (ac.state === "running") settle(ac);
+    else if (ac.state !== "closed") arm();
+  });
 
   const conv = ctx.createConvolver();
   conv.buffer = buildRoomIR(ctx);
@@ -660,7 +727,7 @@ export const sound = {
     if (on) {
       const ac = ensure();
       if (!ac) return;
-      ready = ac.resume();
+      ready = unlock(ac);
     } else {
       closeNib();
     }
@@ -677,14 +744,27 @@ export const sound = {
   },
   play(name: SoundName): void {
     if (!enabled) return;
-    const active = typeof navigator !== "undefined" && (navigator as { userActivation?: { isActive?: boolean } }).userActivation?.isActive;
-    if (!ctx && active) ensure();
+    // No context is made outside a gesture (see onGesture): before the first one, nothing sounds.
+    if (!ctx && typeof navigator !== "undefined" && (navigator as { userActivation?: { isActive?: boolean } }).userActivation?.isActive) ensure();
     if (!ctx) return;
     if (ctx.state !== "running") {
+      // The context exists, so a gesture has asked for it; it may still be
+      // on its way up. Keep the sound for when it runs, and ask again:
+      // whether this call still counts as part of that gesture is for the
+      // browser to say (Safari tells nothing, or forgets before the frame
+      // in which a page turn starts).
       pendingPlay = { name, at: performance.now() };
-      if (active) {
+      if (!resuming) {
         const ac = ctx;
-        void ac.resume().then(() => flushPending(ac));
+        resuming = ac
+          .resume()
+          .then(
+            () => settle(ac),
+            () => {},
+          )
+          .finally(() => {
+            resuming = null;
+          });
       }
       return;
     }

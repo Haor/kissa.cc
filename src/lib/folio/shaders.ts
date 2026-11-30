@@ -19,6 +19,7 @@
 const HEADER = /* glsl */ `#version 300 es
 precision highp float;
 precision highp sampler2D;
+precision highp usampler2D;
 `;
 
 const COMMON = /* glsl */ `
@@ -201,9 +202,89 @@ void main() {
 }
 `;
 
+/* -------------------------------------------------------------------- oak */
+
+/*
+ * The table does not move, and its grain is the costliest thing on it: seven
+ * lattices of noise at every pixel. So the grain is drawn once for a size of
+ * window (OAK_FS, into a texture as large as the view) and UNDER_FS reads it
+ * back, one texel a pixel. What is kept is the tone of the wood and the sheen
+ * of its finish, sixteen bits each: far finer than the eight the screen shows.
+ */
+const OAK = /* glsl */ `
+const float BOARD = 292.0;
+const float OAK_TONE = 32768.0;   // tone 0 .. 2 in sixteen bits
+const float OAK_SHEEN = 524288.0; // sheen 0 .. 0.125 in sixteen bits
+
+// Boards run across the view, a touch off square, sized in page units.
+vec2 oakPlane(vec2 css) {
+  vec2 c = css - 0.5 * (uView / uDpr);
+  return vec2(c.x * 0.99966 + c.y * 0.02618, -c.x * 0.02618 + c.y * 0.99966) / uUnit;
+}
+// The row of boards a point lies in.
+float oakRow(vec2 css) {
+  return floor(oakPlane(css).y / BOARD + 0.41);
+}
+
+// x: the tone of the wood (rings, fibres, pores, the joints between boards);
+// y: the sheen its oil finish adds towards the window.
+vec2 oakGrain(vec2 css) {
+  vec2 vp = uView / uDpr;
+  vec2 w = oakPlane(css);
+  float ry = w.y / BOARD + 0.41;
+  float row = floor(ry);
+  float fy = fract(ry);
+  float h1 = hash12(vec2(row, 7.31));
+  float h2 = hash12(vec2(row, 19.17));
+  float len = 1700.0 + 700.0 * h1;
+  float rx = (w.x + h2 * 2600.0) / len;
+  float seg = floor(rx);
+  float fx = fract(rx);
+  float id = hash12(vec2(row * 3.17 + 1.0, seg * 5.31 + 2.0));
+  vec2 g = w + vec2(id * 937.0, id * 411.0);
+
+  // Growth rings: long lines that wander slowly along the board.
+  float flow = vnoise(g * vec2(0.0017, 0.0095)) + 0.32 * vnoise(g * vec2(0.0058, 0.031));
+  float v = g.y * (0.07 + 0.028 * id) + flow * 6.2;
+  float ring = 0.5 + 0.5 * sin(v * 2.0 * PI);
+  ring = ring * ring * (3.0 - 2.0 * ring);
+  // Fibres and the open pores of oak, no finer than the screen can hold.
+  float fs = uUnit * uDpr / 2.4;
+  float fibre = 0.6 * vnoise(g * vec2(0.04, 0.5 * fs + 0.12)) + 0.4 * vnoise(g * vec2(0.1, fs) + 13.0);
+  float pore = smoothstep(0.64, 0.9, vnoise(g * vec2(0.17, 0.9 * fs) + 31.7)) * (0.4 + 0.6 * (1.0 - ring));
+  float mottle = vnoise(g * vec2(0.0034, 0.015) + 5.0) - 0.5;
+
+  float tone = 1.0 + (id - 0.5) * 0.085 + mottle * 0.07 + (ring - 0.5) * 0.05 + (fibre - 0.5) * 0.06 - pore * 0.06;
+
+  // Joints between boards: a hairline and the slight ease of its edges.
+  float dy = min(fy, 1.0 - fy) * BOARD;
+  float dx = min(fx, 1.0 - fx) * len;
+  float joint = 0.12 * exp(-dy / 0.55) + 0.028 * exp(-dy / 2.8) + 0.08 * exp(-dx / 0.55) + 0.02 * exp(-dx / 2.4);
+
+  float toWindow = 1.0 - smoothstep(-0.1, 1.15, dot(css / vp, vec2(0.6, 0.8)));
+  return vec2(tone * (1.0 - joint), toWindow * (0.012 + 0.03 * (fibre - 0.4)));
+}
+`;
+
+/** The grain of the table for every pixel of the view, drawn once for a size of window. */
+export const OAK_FS = HEADER + COMMON + OAK + /* glsl */ `
+out uvec4 outGrain;
+void main() {
+  vec2 css = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y) / uDpr;
+  vec2 grain = clamp(oakGrain(css), vec2(0.0), vec2(1.9999, 0.12499));
+  outGrain = uvec4(uvec2(grain * vec2(OAK_TONE, OAK_SHEEN) + 0.5), 0u, 1u);
+}
+`;
+
 /* ------------------------------------------------------------------ under */
 
-export const UNDER_FS = HEADER + COMMON + /* glsl */ `
+/**
+ * baked: the grain of the oak comes from the texture OAK_FS drew. Without it
+ * (a context that cannot draw into that texture) it is worked out here, at
+ * every pixel of every frame.
+ */
+export const underFs = (baked: boolean) => HEADER + (baked ? "#define OAK_BAKED\n" : "") + COMMON + OAK + /* glsl */ `
+uniform highp usampler2D uOak; // grain of the table, as OAK_FS drew it
 uniform vec4 uGeo;     // spine x, top y (CSS px), page W, H (logical)
 uniform vec4 uRight;   // present, paper, seed, leaves in the stack
 uniform vec4 uLeft;    // present, paper, seed, leaves in the stack
@@ -252,49 +333,20 @@ float coverage(vec2 p, vec4 r) {
   return cx * cy;
 }
 
-// Pale oak boards with a matte oil finish, in full sun, linear colour.
+// Pale oak boards with a matte oil finish, in full sun, linear colour: the
+// grain as OAK_FS baked it for this pixel, in the tint of its row of boards.
 vec3 oakTable(vec2 css) {
-  vec2 vp = uView / uDpr;
-  vec2 c = css - 0.5 * vp;
-  // Boards run across the view, a touch off square, sized in page units.
-  vec2 w = vec2(c.x * 0.99966 + c.y * 0.02618, -c.x * 0.02618 + c.y * 0.99966) / uUnit;
-  const float BOARD = 292.0;
-  float ry = w.y / BOARD + 0.41;
-  float row = floor(ry);
-  float fy = fract(ry);
-  float h1 = hash12(vec2(row, 7.31));
-  float h2 = hash12(vec2(row, 19.17));
-  float len = 1700.0 + 700.0 * h1;
-  float rx = (w.x + h2 * 2600.0) / len;
-  float seg = floor(rx);
-  float fx = fract(rx);
-  float id = hash12(vec2(row * 3.17 + 1.0, seg * 5.31 + 2.0));
-  vec2 g = w + vec2(id * 937.0, id * 411.0);
-
-  // Growth rings: long lines that wander slowly along the board.
-  float flow = vnoise(g * vec2(0.0017, 0.0095)) + 0.32 * vnoise(g * vec2(0.0058, 0.031));
-  float v = g.y * (0.07 + 0.028 * id) + flow * 6.2;
-  float ring = 0.5 + 0.5 * sin(v * 2.0 * PI);
-  ring = ring * ring * (3.0 - 2.0 * ring);
-  // Fibres and the open pores of oak, no finer than the screen can hold.
-  float fs = uUnit * uDpr / 2.4;
-  float fibre = 0.6 * vnoise(g * vec2(0.04, 0.5 * fs + 0.12)) + 0.4 * vnoise(g * vec2(0.1, fs) + 13.0);
-  float pore = smoothstep(0.64, 0.9, vnoise(g * vec2(0.17, 0.9 * fs) + 31.7)) * (0.4 + 0.6 * (1.0 - ring));
-  float mottle = vnoise(g * vec2(0.0034, 0.015) + 5.0) - 0.5;
-
-  float tone = 1.0 + (id - 0.5) * 0.085 + mottle * 0.07 + (ring - 0.5) * 0.05 + (fibre - 0.5) * 0.06 - pore * 0.06;
+#ifdef OAK_BAKED
+  uvec2 baked = texelFetch(uOak, ivec2(gl_FragCoord.xy), 0).rg;
+  vec2 grain = vec2(baked) / vec2(OAK_TONE, OAK_SHEEN);
+#else
+  vec2 grain = oakGrain(css);
+#endif
+  float h1 = hash12(vec2(oakRow(css), 7.31));
   vec3 col = toLinear(vec3(0.89804, 0.84706, 0.77255)); // #E5D8C5
-  col *= vec3(1.0 + (h1 - 0.5) * 0.02, 1.0, 1.0 - (h1 - 0.5) * 0.03) * tone;
-
-  // Joints between boards: a hairline and the slight ease of its edges.
-  float dy = min(fy, 1.0 - fy) * BOARD;
-  float dx = min(fx, 1.0 - fx) * len;
-  float joint = 0.12 * exp(-dy / 0.55) + 0.028 * exp(-dy / 2.8) + 0.08 * exp(-dx / 0.55) + 0.02 * exp(-dx / 2.4);
-  col *= 1.0 - joint;
-
+  col *= vec3(1.0 + (h1 - 0.5) * 0.02, 1.0, 1.0 - (h1 - 0.5) * 0.03) * grain.x;
   // The oil finish answers the window with a faint sheen along the grain.
-  float toWindow = 1.0 - smoothstep(-0.1, 1.15, dot(css / vp, vec2(0.6, 0.8)));
-  col += vec3(1.0, 0.965, 0.9) * toWindow * (0.012 + 0.03 * (fibre - 0.4));
+  col += vec3(1.0, 0.965, 0.9) * grain.y;
   return col;
 }
 
@@ -342,57 +394,20 @@ void main() {
   float top = uGeo.y;
   float W = uGeo.z * u;
   float H = uGeo.w * u;
-  vec3 col = oakTable(css);
 
   vec4 rr = vec4(spine, top, spine + W, top + H);
   vec4 rl = vec4(spine - W, top, spine, top + H);
   float covR = coverage(css, rr);
   float covL = coverage(css, rl);
-  bool curlR = uCurl.x > 0.5 && uCurl.y > 0.0;
-  bool curlL = uCurl.x > 0.5 && uCurl.y < 0.0;
 
-  bool bareR = uRight.x < 0.5;
-  bool bareL = uLeft.x < 0.5;
-  // Signed distance past the fold of a lifting leaf, in its own frame.
-  vec2 pcTurn = vec2((css.x - spine) * (curlL ? -1.0 : 1.0), css.y - top) / u;
-  float foldD = dot(pcTurn - uFold.xy, uFold.zw);
-
-  // The folio's shadow follows the paper that still rests. A side with no
-  // paper casts none. When the last leaf of a stack lifts, its shadow keeps
-  // to the part that lies flat, inside the page and past its edges alike.
-  float wR = stackWidth(uRight.w) * step(uGeo.z - 0.5, uExtent.y);
-  float wL = stackWidth(uLeft.w) * step(uGeo.z - 0.5, uExtent.x);
-  float shR = uDrop.y * dropShadow(css, vec4(spine, top, spine + (uExtent.y + wR) * u, top + H), u, uRight.w / 6.0);
-  float shL = uDrop.x * dropShadow(css, vec4(spine - (uExtent.x + wL) * u, top, spine, top + H), u, uLeft.w / 6.0);
-  if (bareR) shR *= curlR ? smoothstep(2.0, -10.0, foldD) : 0.0;
-  if (bareL) shL *= curlL ? smoothstep(2.0, -10.0, foldD) : 0.0;
-  // Where the open spine arches off the table, at its head and its foot, the
-  // oak under it is a little darker: more so at the foot, away from the window.
-  vec2 arch = (css - vec2(spine, top)) / u;
-  float thick = (uLeft.w + uRight.w) / 6.0;
-  float archSh = exp(-pow(arch.x / (10.0 + 5.0 * thick), 2.0))
-               * (0.1 * exp(-pow((arch.y - uGeo.w - 2.2) / 3.4, 2.0)) + 0.045 * exp(-pow((arch.y + 1.2) / 2.2, 2.0)));
-  // The two halves of an open folio are one object: their shadows add up to
-  // one shadow, with no gap under the spine where each of them ends.
-  // A shadow on oak stays warm: it takes more blue than red.
-  col *= 1.0 - min(shR + shL + archSh * uOpen * min(uDrop.x, uDrop.y), 0.8) * vec3(0.9, 1.0, 1.12);
-
-  // The rim of the card comes and goes with the shadow of its stack, and the
-  // rim of a last leaf that is lifting stays with the part of it that lies flat.
-  if (uRight.w > 0.0 && (!bareR || curlR)) {
-    col = stackEdges(col, css, rr, 1.0, uRight.w, u, uDrop.y * (bareR ? smoothstep(1.0, -1.0, foldD) : 1.0));
-  }
-  if (uLeft.w > 0.0 && (!bareL || curlL)) {
-    col = stackEdges(col, css, rl, -1.0, uLeft.w, u, uDrop.x * (bareL ? smoothstep(1.0, -1.0, foldD) : 1.0));
-  }
-
+  // The paper first. Both sides of the spine are composited by exact
+  // separable sub-pixel coverage, so a moving or fractional spine never drops
+  // the left page and exposes dark oak/shadow as a 1-pixel crack along the
+  // centre crease.
+  vec3 pageCol = vec3(0.0);
+  float pageCov = 0.0;
+  float pageUnder = 0.0;
   if (covR > 0.0 || covL > 0.0) {
-    // Composite both sides of the spine by exact separable sub-pixel coverage so
-    // a moving or fractional spine never drops the left page and exposes dark
-    // oak/shadow as a 1-pixel crack along the centre crease.
-    vec3 pageCol = vec3(0.0);
-    float pageCov = 0.0;
-    float pageUnder = 0.0;
     vec2 stacks = vec2(uLeft.w, uRight.w) / 6.0;
     float ek = uUnit * uDpr / 0.9;
     for (int si = 0; si < 2; si++) {
@@ -438,11 +453,53 @@ void main() {
       }
       pageUnder += under * cov;
     }
-    if (pageCov > 0.0) {
-      col = mix(col, pageCol / pageCov, min(pageCov, 1.0));
-    }
-    col *= 1.0 - min(pageUnder, 1.0) * vec3(0.92, 1.0, 1.1);
   }
+
+  vec3 col;
+  if (pageCov >= 1.0) {
+    // Paper covers the whole pixel: the table and the shadows on it are out of sight.
+    col = pageCol / pageCov;
+  } else {
+    col = oakTable(css);
+    bool curlR = uCurl.x > 0.5 && uCurl.y > 0.0;
+    bool curlL = uCurl.x > 0.5 && uCurl.y < 0.0;
+    bool bareR = uRight.x < 0.5;
+    bool bareL = uLeft.x < 0.5;
+    // Signed distance past the fold of a lifting leaf, in its own frame.
+    vec2 pcTurn = vec2((css.x - spine) * (curlL ? -1.0 : 1.0), css.y - top) / u;
+    float foldD = dot(pcTurn - uFold.xy, uFold.zw);
+
+    // The folio's shadow follows the paper that still rests. A side with no
+    // paper casts none. When the last leaf of a stack lifts, its shadow keeps
+    // to the part that lies flat, inside the page and past its edges alike.
+    float wR = stackWidth(uRight.w) * step(uGeo.z - 0.5, uExtent.y);
+    float wL = stackWidth(uLeft.w) * step(uGeo.z - 0.5, uExtent.x);
+    float shR = uDrop.y * dropShadow(css, vec4(spine, top, spine + (uExtent.y + wR) * u, top + H), u, uRight.w / 6.0);
+    float shL = uDrop.x * dropShadow(css, vec4(spine - (uExtent.x + wL) * u, top, spine, top + H), u, uLeft.w / 6.0);
+    if (bareR) shR *= curlR ? smoothstep(2.0, -10.0, foldD) : 0.0;
+    if (bareL) shL *= curlL ? smoothstep(2.0, -10.0, foldD) : 0.0;
+    // Where the open spine arches off the table, at its head and its foot, the
+    // oak under it is a little darker: more so at the foot, away from the window.
+    vec2 arch = (css - vec2(spine, top)) / u;
+    float thick = (uLeft.w + uRight.w) / 6.0;
+    float archSh = exp(-pow(arch.x / (10.0 + 5.0 * thick), 2.0))
+                 * (0.1 * exp(-pow((arch.y - uGeo.w - 2.2) / 3.4, 2.0)) + 0.045 * exp(-pow((arch.y + 1.2) / 2.2, 2.0)));
+    // The two halves of an open folio are one object: their shadows add up to
+    // one shadow, with no gap under the spine where each of them ends.
+    // A shadow on oak stays warm: it takes more blue than red.
+    col *= 1.0 - min(shR + shL + archSh * uOpen * min(uDrop.x, uDrop.y), 0.8) * vec3(0.9, 1.0, 1.12);
+
+    // The rim of the card comes and goes with the shadow of its stack, and the
+    // rim of a last leaf that is lifting stays with the part of it that lies flat.
+    if (uRight.w > 0.0 && (!bareR || curlR)) {
+      col = stackEdges(col, css, rr, 1.0, uRight.w, u, uDrop.y * (bareR ? smoothstep(1.0, -1.0, foldD) : 1.0));
+    }
+    if (uLeft.w > 0.0 && (!bareL || curlL)) {
+      col = stackEdges(col, css, rl, -1.0, uLeft.w, u, uDrop.x * (bareL ? smoothstep(1.0, -1.0, foldD) : 1.0));
+    }
+    if (pageCov > 0.0) col = mix(col, pageCol / pageCov, min(pageCov, 1.0));
+  }
+  if (covR > 0.0 || covL > 0.0) col *= 1.0 - min(pageUnder, 1.0) * vec3(0.92, 1.0, 1.1);
 
   vec3 outc = toSrgb(col) + (ign(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(outc, 1.0);
@@ -557,6 +614,7 @@ uniform sampler2D uShade; // room and leaf shade, as drawn by SHADE_FS
 uniform vec2 uSpare;      // how much of the shade face A, face B is spared
 uniform sampler2D uCast;  // the blurred shadow the leaf casts, as laid on the page by COMPOSITE_FS
 uniform float uCastGain;
+uniform vec2 uOrigin;     // where the target this is drawn into starts on the canvas, device px
 out vec4 outColor;
 
 // Share of a pixel that lies past an edge, from the distance to it and how fast that distance changes.
@@ -640,14 +698,15 @@ void main() {
   float glow = 0.04 * lifted * (1.0 - abs(nv.z));
   vec3 lin = toLinear(s) * (lam / lam0) + vec3(1.0, 0.95, 0.84) * (sheen + glow);
   // The leaf takes its own share of the shade: it is drawn over the light of LIGHT_FS.
-  float veil = VEIL * texture(uShade, gl_FragCoord.xy / uView).r * (1.0 - (up ? uSpare.x : uSpare.y));
+  vec2 screen = (gl_FragCoord.xy + uOrigin) / uView;
+  float veil = VEIL * texture(uShade, screen).r * (1.0 - (up ? uSpare.x : uSpare.y));
   vec3 rgb = toSrgb(lin) * (1.0 - veil) + UMBER * veil;
   // Just past the fold the paper still lies under the part that has curled
   // over it, in the same shadow as the flat part beside it; it comes out of
   // that shadow as it rises to the crest. Without this the fold shows as a
   // step from shaded to sunlit paper.
   float under = (up && vD < 0.5 * PI * uR) ? 1.0 - smoothstep(0.1, 1.25, vD / max(uR, 1e-4)) : (vD <= 0.0 ? 1.0 : 0.0);
-  float dim = texture(uCast, gl_FragCoord.xy / uView).r * uCastGain * under;
+  float dim = texture(uCast, screen).r * uCastGain * under;
   rgb = rgb * (1.0 - dim) + vec3(0.12157, 0.09804, 0.07059) * dim;
   outColor = vec4(rgb, 1.0) * (seam * sheet);
 }
@@ -712,6 +771,19 @@ out vec4 outColor;
 void main() {
   float a = texture(uSrc, vUV).r * uStrength;
   outColor = vec4(vec3(0.12157, 0.09804, 0.07059) * a, a);
+}
+`;
+
+/**
+ * The lifted leaf, as resolved from its own multisampled target, laid over
+ * the canvas texel for pixel.
+ */
+export const PASTE_FS = HEADER + /* glsl */ `
+uniform sampler2D uSrc;
+uniform vec2 uOrigin;  // where the target starts on the canvas, device px
+out vec4 outColor;
+void main() {
+  outColor = texelFetch(uSrc, ivec2(gl_FragCoord.xy - uOrigin), 0);
 }
 `;
 

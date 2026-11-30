@@ -128,6 +128,13 @@ const DIAG = { x: -0.6, y: -0.8 };
 
 /** Largest print of one face, in texture pixels: twelve of them live on the GPU. */
 const MAX_INK_PIXELS = 1.7e6;
+/**
+ * The drifting light is drawn thirty times a second while the book rests: in
+ * the first frame that begins at least this long after the one that drew it
+ * last. That is every second refresh of a 60 Hz screen and every fourth at
+ * 120 Hz, so the light keeps an even beat on either.
+ */
+const LIGHT_BEAT = 29;
 /** A pointer that has not moved for this long before it lifts is let go at rest, not flung. */
 const STILL_MS = 70;
 /** Table beside the open spread, CSS px, below which the objects on it are put away. */
@@ -195,7 +202,11 @@ export function mountFolio(root: HTMLElement): () => void {
   let fontsDone = false;
   let revealed = false;
   let revealTimer = 0;
-  let underDirty = true;
+  let veilTimer = 0;
+  // When the light was last drawn (the time stamp of that frame).
+  let lightAt = -Infinity;
+  // The frame asked for has no other reason than the beat of the light (see wakeIdle).
+  let onBeat = false;
   let lastNow = 0;
   let raf = 0;
   let idleTimer = 0;
@@ -220,9 +231,10 @@ export function mountFolio(root: HTMLElement): () => void {
 
   // Every face starts untouchable; the first frame wakes the ones in view,
   // and the drawings on them with it (folio:live).
-  const domCache = {} as Record<FaceId, { transform: string; clip: string; visible: boolean; live: boolean; warm: boolean }>;
+  // x, top: where the face was last put, in thousandths of a CSS px.
+  const domCache = {} as Record<FaceId, { x: number; top: number; clip: string; visible: boolean; live: boolean; warm: boolean }>;
   for (const id of FACE_IDS) {
-    domCache[id] = { transform: "", clip: "", visible: true, live: false, warm: false };
+    domCache[id] = { x: NaN, top: NaN, clip: "", visible: true, live: false, warm: false };
     faces[id].inert = true;
     // Child drawings mount before the folio effect runs and start live; pause
     // them now so hidden pages never tick or emit sound while the book is shut.
@@ -302,7 +314,6 @@ export function mountFolio(root: HTMLElement): () => void {
     root.dataset.layout = L.mode;
     under?.resize(L.vw, L.vh, L.glDpr);
     over?.resize(L.vw, L.vh, L.glDpr);
-    underDirty = true;
     // The cup, the pen and the petals need table to lie on: beside the open
     // spread on a wide screen, nowhere on a narrow one.
     const show = !!under && L.mode === "desktop" && L.vw - (L.cx + L.W) >= DESK_MIN_MARGIN;
@@ -677,7 +688,6 @@ export function mountFolio(root: HTMLElement): () => void {
       rush = false;
     }
     if (was !== `${s}/${page}`) announce();
-    underDirty = true;
   }
 
   function stepTurn(now: number, dt: number, spine: number): boolean {
@@ -871,10 +881,12 @@ export function mountFolio(root: HTMLElement): () => void {
         setLive(id, false, id === "p6" && warmP6);
         continue;
       }
-      const transform = `translate(${p.x.toFixed(3)}px, ${L.top.toFixed(3)}px)`;
-      if (c.transform !== transform) {
-        el.style.transform = transform;
-        c.transform = transform;
+      const x = Math.round(p.x * 1000);
+      const top = Math.round(L.top * 1000);
+      if (c.x !== x || c.top !== top) {
+        el.style.transform = `translate(${p.x.toFixed(3)}px, ${L.top.toFixed(3)}px)`;
+        c.x = x;
+        c.top = top;
       }
       const clip = p.clip ?? "";
       if (c.clip !== clip) {
@@ -909,8 +921,11 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /* --------------------------------------------------------------- frame */
 
+  const fr: Frame = { dpr: 1, time: 0, drift: 1, unit: 1 };
+
   function requestFrame(): void {
-    if (disposed) return;
+    if (disposed || document.hidden) return;
+    onBeat = false;
     if (idleTimer) {
       clearTimeout(idleTimer);
       idleTimer = 0;
@@ -921,6 +936,14 @@ export function mountFolio(root: HTMLElement): () => void {
   function frame(now: number): void {
     raf = 0;
     if (disposed) return;
+    if (onBeat && now - lightAt < LIGHT_BEAT) {
+      // Asked for between two refreshes of the screen, a frame can come at
+      // once, with the time of the refresh already past: too early for the
+      // light. The frame after it comes with the next refresh, on the beat.
+      raf = requestAnimationFrame(frame);
+      return;
+    }
+    onBeat = false;
     const dt = Math.min(0.05, lastNow ? (now - lastNow) / 1000 : 1 / 60);
     lastNow = now;
     let active = false;
@@ -1000,32 +1023,31 @@ export function mountFolio(root: HTMLElement): () => void {
     if (desk) {
       const at = bookEdges(spine, scene.under, now);
       desk.book(at.left, at.right, at.slipRight, at.turning);
+      // The steam of the cup keeps the slow beat of the light (see Desk.beat).
+      desk.beat(now);
     }
 
-    const fr: Frame = {
-      view: [underCanvas!.width, underCanvas!.height],
-      dpr: underCanvas!.width / Math.max(1, L.vw),
-      time: now / 1000,
-      drift: reduced ? 0 : 1,
-      unit: L.u,
-    };
-    if (under && !under.lost()) {
-      if (active || underDirty) {
-        under.draw(fr, scene.under);
-        underDirty = false;
-        if (!glReady) {
-          glReady = true;
-          root.dataset.gl = "1";
-          // Page 01 prints its sound switch only where the table has none.
-          stale.add("p1");
-        }
-      }
+    fr.dpr = underCanvas!.width / Math.max(1, L.vw);
+    fr.time = now / 1000;
+    fr.drift = reduced ? 0 : 1;
+    fr.unit = L.u;
+    // `under` draws only when what it shows has changed: at rest, never.
+    if (under && !under.lost() && under.draw(fr, scene.under) && !glReady) {
+      glReady = true;
+      root.dataset.gl = "1";
+      // Page 01 prints its sound switch only where the table has none.
+      stale.add("p1");
     }
     if (over && !over.lost()) {
       if (scene.over && turn?.leaf === 3 && inksReady && stale.has("p6")) {
         syncLiveCanvas("p6");
       }
-      over.draw({ ...fr, view: [overCanvas!.width, overCanvas!.height] }, scene.over, lightScene(spine, scene.under));
+      // `over` draws every frame a leaf is in the air; without one, when the
+      // light lies differently on the pages, and otherwise on its slow beat,
+      // however often a frame is asked for (a pointer on the move asks for
+      // one at every refresh).
+      const due = !reduced && now - lightAt >= LIGHT_BEAT;
+      if (over.draw(fr, scene.over, lightScene(spine, scene.under), due)) lightAt = now;
     }
     if (!firstFrame) {
       firstFrame = true;
@@ -1034,12 +1056,28 @@ export function mountFolio(root: HTMLElement): () => void {
 
     if (active) {
       requestFrame();
-    } else if (over && !reduced) {
-      // The window tree shadows keep drifting smoothly (~30 fps at 1/4 res) while the book rests.
-      idleTimer = window.setTimeout(() => {
-        idleTimer = 0;
-        requestFrame();
-      }, 33);
+    } else if (over && !reduced && !document.hidden) {
+      // The shadows of the tree at the window keep drifting while the book rests.
+      idleTimer = window.setTimeout(wakeIdle, Math.max(0, now + LIGHT_BEAT - performance.now()));
+    }
+  }
+
+  function wakeIdle(): void {
+    idleTimer = 0;
+    requestFrame();
+    onBeat = true;
+  }
+
+  /** A tab out of sight draws nothing and keeps no timer; back in sight, it starts from a still clock. */
+  function onVisibility(): void {
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      clearTimeout(idleTimer);
+      idleTimer = 0;
+    } else {
+      lastNow = 0;
+      requestFrame();
     }
   }
 
@@ -1482,15 +1520,23 @@ export function mountFolio(root: HTMLElement): () => void {
 
   /* -------------------------------------------------------------- inks */
 
-  /** Patch only a face's animated <canvas> sub-rect into its GPU ink texture (~0.2 ms). */
-  function syncLiveCanvas(id: FaceId): void {
-    if (!over || !over.hasInk(id)) return;
+  /**
+   * Where the drawing on a face lies in the print of that face (texture
+   * pixels): where it is drawn (d), and the whole pixels that takes (p).
+   */
+  type LivePatch = { viz: HTMLCanvasElement; dx: number; dy: number; dw: number; dh: number; px: number; py: number; pw: number; ph: number };
+  // Measured once for a print of the face: nothing on a face moves until it is printed again.
+  const livePatches = new Map<FaceId, LivePatch | null>();
+  // Faces whose DOM changed since they were printed: a patch of the drawing alone would not bring them up to date.
+  const domStale = new Set<FaceId>();
+
+  function measureLive(id: FaceId): LivePatch | null {
     const face = faces[id];
     const viz = face.querySelector<HTMLCanvasElement>("canvas.viz");
-    if (!viz || viz.width < 1 || viz.height < 1) return;
+    if (!viz) return null;
     const box = face.getBoundingClientRect();
     const r = viz.getBoundingClientRect();
-    if (box.width < 1 || box.height < 1 || r.width < 1 || r.height < 1) return;
+    if (box.width < 1 || box.height < 1 || r.width < 1 || r.height < 1) return null;
     const tw = Math.max(1, Math.round(box.width * L.texScale));
     const th = Math.max(1, Math.round(box.height * L.texScale));
     const sx = tw / box.width;
@@ -1501,20 +1547,30 @@ export function mountFolio(root: HTMLElement): () => void {
     const dh = r.height * sy;
     const px = Math.max(0, Math.floor(dx));
     const py = Math.max(0, Math.floor(dy));
-    const px2 = Math.min(tw, Math.ceil(dx + dw));
-    const py2 = Math.min(th, Math.ceil(dy + dh));
-    const pw = px2 - px;
-    const ph = py2 - py;
-    if (pw < 1 || ph < 1) return;
-    if (patchScratch.width !== pw || patchScratch.height !== ph) {
-      patchScratch.width = pw;
-      patchScratch.height = ph;
+    const pw = Math.min(tw, Math.ceil(dx + dw)) - px;
+    const ph = Math.min(th, Math.ceil(dy + dh)) - py;
+    if (pw < 1 || ph < 1) return null;
+    return { viz, dx, dy, dw, dh, px, py, pw, ph };
+  }
+
+  /** Patch only a face's animated <canvas> sub-rect into its GPU ink texture (~0.2 ms). */
+  function syncLiveCanvas(id: FaceId): void {
+    if (!over || !over.hasInk(id) || domStale.has(id)) return;
+    let p = livePatches.get(id);
+    if (p === undefined) {
+      p = measureLive(id);
+      livePatches.set(id, p);
+    }
+    if (!p || p.viz.width < 1 || p.viz.height < 1) return;
+    if (patchScratch.width !== p.pw || patchScratch.height !== p.ph) {
+      patchScratch.width = p.pw;
+      patchScratch.height = p.ph;
     }
     const pctx = patchScratch.getContext("2d");
     if (!pctx) return;
-    pctx.clearRect(0, 0, pw, ph);
-    pctx.drawImage(viz, dx - px, dy - py, dw, dh);
-    if (over.patchInk(id, patchScratch, px, py)) {
+    pctx.clearRect(0, 0, p.pw, p.ph);
+    pctx.drawImage(p.viz, p.dx - p.px, p.dy - p.py, p.dw, p.dh);
+    if (over.patchInk(id, patchScratch, p.px, p.py)) {
       stale.delete(id);
     }
   }
@@ -1529,6 +1585,8 @@ export function mountFolio(root: HTMLElement): () => void {
       delete root.dataset.painting;
     }
     stale.delete(id);
+    domStale.delete(id);
+    livePatches.delete(id);
   }
 
   /**
@@ -1551,7 +1609,14 @@ export function mountFolio(root: HTMLElement): () => void {
     await document.fonts.ready;
     await new Promise<void>((r) => requestAnimationFrame(() => r()));
     if (disposed || token !== paintToken) return;
-    for (const id of FACE_IDS) printFace(id);
+    // One face to a task, the faces in view first and then outwards from
+    // them: twelve prints in a row would hold up every frame due meanwhile.
+    const near = (id: FaceId) => Math.abs(stateOfFace(id) - s);
+    for (const id of [...FACE_IDS].sort((a, b) => near(a) - near(b))) {
+      printFace(id);
+      await new Promise<void>((r) => window.setTimeout(r, 0));
+      if (disposed || token !== paintToken) return;
+    }
     inksReady = true;
     scheduleHint();
     requestFrame();
@@ -1569,7 +1634,10 @@ export function mountFolio(root: HTMLElement): () => void {
 
   function onInkChange(e: Event): void {
     const id = (e as CustomEvent<{ face?: FaceId }>).detail?.face;
-    if (id && FACE_IDS.includes(id)) stale.add(id);
+    if (id && FACE_IDS.includes(id)) {
+      stale.add(id);
+      domStale.add(id);
+    }
   }
 
   function onGoto(e: Event): void {
@@ -1626,7 +1694,6 @@ export function mountFolio(root: HTMLElement): () => void {
   function onMotionChange(): void {
     reduced = motionMQ.matches;
     hint = null;
-    underDirty = true;
     requestFrame();
   }
 
@@ -1651,6 +1718,11 @@ export function mountFolio(root: HTMLElement): () => void {
         if (disposed) return;
         root.dataset.ready = "1";
         document.documentElement.classList.add("js-ready");
+        // Once it has faded the veil is taken away, and its sweep, which never ends, with it.
+        veilTimer = window.setTimeout(() => {
+          const veil = root.querySelector<HTMLElement>("[data-veil]");
+          if (veil) veil.style.display = "none";
+        }, 900);
       });
     };
     if (wait > 16) revealTimer = window.setTimeout(lift, wait);
@@ -1665,6 +1737,7 @@ export function mountFolio(root: HTMLElement): () => void {
       live: (face) => domCache[face as FaceId]?.live ?? false,
       requestFrame,
       reduced: () => reduced,
+      beats: () => !!over && !reduced,
     });
   }
   applyLayout();
@@ -1696,6 +1769,7 @@ export function mountFolio(root: HTMLElement): () => void {
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
   motionMQ.addEventListener("change", onMotionChange);
+  document.addEventListener("visibilitychange", onVisibility);
   underCanvas.addEventListener("webglcontextlost", onContextLost);
   overCanvas.addEventListener("webglcontextlost", onContextLost);
 
@@ -1706,6 +1780,8 @@ export function mountFolio(root: HTMLElement): () => void {
     clearTimeout(resizeTimer);
     clearTimeout(hintTimer);
     clearTimeout(revealTimer);
+    clearTimeout(veilTimer);
+    document.removeEventListener("visibilitychange", onVisibility);
     root.removeEventListener("dragstart", onDragStart);
     root.removeEventListener("pointerdown", onPointerDown);
     root.removeEventListener("pointermove", onPointerMove);

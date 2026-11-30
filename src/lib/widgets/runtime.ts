@@ -35,6 +35,15 @@ export type Widget = {
    * (0 = next animation frame), or null to rest until something wakes it.
    */
   frame(d: Draw, t: number, dt: number): number | null;
+  /**
+   * For a drawing that moves more slowly than the screen refreshes. Called
+   * before each frame of its clock: move the drawing on by dt, and return
+   * true if it would draw just what the canvas already shows. The canvas is
+   * then left as it is for this refresh (nothing is cleared, drawn or sent to
+   * the screen) and the clock runs on; frame() is not called, and when it
+   * next is, it must not move the drawing on a second time.
+   */
+  still?(d: Draw, t: number, dt: number): boolean;
   pointer?(kind: "enter" | "move" | "leave" | "down" | "up", p: Point, e: PointerEvent): void;
   /** A [data-act] control on the same face was pressed. */
   act?(name: string, e?: MouseEvent, el?: HTMLElement): void;
@@ -156,6 +165,10 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
     clock += dt;
+    if (draw && widget.still?.(draw, clock, dt)) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     const next = paint(dt);
     if (next === null) {
       last = 0;

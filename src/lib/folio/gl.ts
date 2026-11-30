@@ -1,8 +1,15 @@
 /** Small WebGL2 helpers shared by the two renderers. */
 
-export type Program = {
+/** The uniforms of COMMON (shaders.ts), which most programs share. */
+const COMMON_UNIFORMS = ["uView", "uDpr", "uTime", "uDrift", "uUnit", "uFiber"] as const;
+type CommonUniform = (typeof COMMON_UNIFORMS)[number];
+
+export type Program<U extends string = never> = {
   program: WebGLProgram;
-  u: (name: string) => WebGLUniformLocation | null;
+  /** Uniform locations, looked up once when the program is linked. */
+  loc: Readonly<Record<U | CommonUniform, WebGLUniformLocation | null>>;
+  /** What setCommon last gave this program: view w, h, dpr, unit, drift, time. */
+  common: Float64Array;
 };
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -18,12 +25,17 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
   return shader;
 }
 
-export function createProgram(
+/**
+ * uniforms: the names this program is given values for, besides those of
+ * COMMON. The fiber map, where a program reads it, is always on unit 0.
+ */
+export function createProgram<U extends string = never>(
   gl: WebGL2RenderingContext,
   vs: string,
   fs: string,
   attribs: Record<string, number>,
-): Program {
+  uniforms: readonly U[] = [],
+): Program<U> {
   const program = gl.createProgram();
   if (!program) throw new Error("folio: cannot create program");
   const v = compile(gl, gl.VERTEX_SHADER, vs);
@@ -37,14 +49,11 @@ export function createProgram(
   }
   gl.deleteShader(v);
   gl.deleteShader(f);
-  const cache = new Map<string, WebGLUniformLocation | null>();
-  return {
-    program,
-    u: (name) => {
-      if (!cache.has(name)) cache.set(name, gl.getUniformLocation(program, name));
-      return cache.get(name) ?? null;
-    },
-  };
+  const loc = {} as Record<U | CommonUniform, WebGLUniformLocation | null>;
+  for (const name of [...COMMON_UNIFORMS, ...uniforms]) loc[name] = gl.getUniformLocation(program, name);
+  gl.useProgram(program);
+  gl.uniform1i(loc.uFiber, 0);
+  return { program, loc, common: new Float64Array(6).fill(NaN) };
 }
 
 /** One oversized triangle covering the viewport, attribute location 0. */
@@ -75,20 +84,43 @@ export function fiberTexture(gl: WebGL2RenderingContext, data: Uint8Array, size:
   return tex;
 }
 
-/** Shared scene parameters, set once per frame on every program that uses COMMON. */
+/** Shared scene parameters of a frame; each renderer adds the size of its own target. */
 export type Frame = {
-  view: [number, number];
+  /** Device px per CSS px. */
   dpr: number;
+  /** Seconds. */
   time: number;
+  /** 0 holds the light still. */
   drift: number;
+  /** CSS px per logical unit. */
   unit: number;
 };
 
-export function setCommon(gl: WebGL2RenderingContext, p: Program, f: Frame, fiberUnit: number): void {
-  gl.uniform2f(p.u("uView"), f.view[0], f.view[1]);
-  gl.uniform1f(p.u("uDpr"), f.dpr);
-  gl.uniform1f(p.u("uTime"), f.time);
-  gl.uniform1f(p.u("uDrift"), f.drift);
-  gl.uniform1f(p.u("uUnit"), f.unit);
-  gl.uniform1i(p.u("uFiber"), fiberUnit);
+/**
+ * Give the program in use the uniforms of COMMON for a target of w × h device
+ * pixels. A program keeps its uniforms, so only those that changed are sent.
+ */
+export function setCommon<U extends string>(gl: WebGL2RenderingContext, p: Program<U>, w: number, h: number, dpr: number, f: Frame): void {
+  const c = p.common;
+  if (c[0] !== w || c[1] !== h) {
+    gl.uniform2f(p.loc.uView, w, h);
+    c[0] = w;
+    c[1] = h;
+  }
+  if (c[2] !== dpr) {
+    gl.uniform1f(p.loc.uDpr, dpr);
+    c[2] = dpr;
+  }
+  if (c[3] !== f.unit) {
+    gl.uniform1f(p.loc.uUnit, f.unit);
+    c[3] = f.unit;
+  }
+  if (c[4] !== f.drift) {
+    gl.uniform1f(p.loc.uDrift, f.drift);
+    c[4] = f.drift;
+  }
+  if (c[5] !== f.time) {
+    gl.uniform1f(p.loc.uTime, f.time);
+    c[5] = f.time;
+  }
 }
