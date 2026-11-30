@@ -872,27 +872,37 @@ void main() {
   // over 3 real botanical silhouette plates (R near ~1.4 m, G mid ~2.6 m, B far ~4.5 m)
   // packed into public/textures/canopy.png. Keeps the entire viewport inside one unique
   // botanical frame from mobile portrait through 32:9 ultrawide with large sunlit pools.
+  // On portrait phones, rigidly rotate the sampling frame by -90 deg and stagger the 3
+  // planes across the width so branches drape naturally top-to-bottom instead of piling
+  // up at the top edge; on desktop (vp.x >= vp.y) portrait is strictly 0.
   float focus = smoothstep(0.75, -0.6, q.y + 0.28 * q.x);
-  float halfW = (0.5 * vp.x) / (uUnit * 588.0);
-  float sx = min(0.42, 0.43 / max(halfW, 0.001));
-  float sy = min(0.50, sx * 1.18);
+  float portrait = smoothstep(0.95, 0.72, vp.x / max(vp.y, 1.0));
+  float rot = -portrait * 1.5707963;
+  float rc = cos(rot), rs = sin(rot);
+  vec2 qp = vec2(rc * q.x - rs * q.y, rs * q.x + rc * q.y);
+  float halfLong = (0.5 * max(vp.x, vp.y)) / (uUnit * 588.0);
+  float sx = mix(min(0.42, 0.43 / max(halfLong, 0.001)), min(0.46, 0.43 / max(halfLong, 0.001)), portrait);
+  float sy = mix(min(0.50, sx * 1.18), sx * 1.08, portrait);
 
   // Plane 0 (R): closer courtyard boughs (D ~ 1.4 m) — realistic ~6-8 cm leaves & ~6.5 mm penumbra.
   float ang0 = 0.022 * sin(t * 0.52) + 0.013 * sin(t * 1.04 + 0.5) * (0.35 + 0.65 * gust);
   vec2 drift0 = gustVec * 0.020 + vec2(0.006 * sin(t * 0.44), 0.0045 * cos(t * 0.37));
-  vec2 uv0 = rigidSway(q * vec2(sx, sy) + vec2(0.50, 0.43), vec2(-0.10, -0.08), ang0, drift0);
+  vec2 c0 = mix(vec2(0.50, 0.43), vec2(0.48, 0.36), portrait);
+  vec2 uv0 = rigidSway(qp * vec2(sx, sy) + c0, vec2(-0.10, -0.08), ang0, drift0);
   float near = sampleSolarPenumbra(uv0, mix(0.0115, 0.0058, focus), mix(1.75, 0.95, focus)).r;
 
   // Plane 1 (G): midground canopy (D ~ 2.6 m) — distinct pivot, slower period, ~12 mm penumbra.
   float ang1 = 0.015 * sin(t * 0.36 + 1.9) + 0.008 * sin(t * 0.74 + 2.3) * (0.3 + 0.7 * gust);
   vec2 drift1 = gustVec * 0.012 + vec2(0.0042 * sin(t * 0.30 + 2.1), 0.0032 * cos(t * 0.26 + 1.2));
-  vec2 uv1 = rigidSway(q * vec2(sx * 0.97, sy * 0.98) + vec2(0.50, 0.50), vec2(1.12, -0.14), ang1, drift1);
+  vec2 c1 = mix(vec2(0.50, 0.50), vec2(0.52, 0.60), portrait);
+  vec2 uv1 = rigidSway(qp * vec2(sx * 0.97, sy * 0.98) + c1, vec2(1.12, -0.14), ang1, drift1);
   float mid = sampleSolarPenumbra(uv1, mix(0.018, 0.0105, focus), mix(2.45, 1.70, focus)).g;
 
   // Plane 2 (B): far outer crown (D ~ 4.5 m) — slowest gentle parallax, ~21 mm bokeh penumbra.
   float ang2 = 0.009 * sin(t * 0.23 + 4.1);
   vec2 drift2 = gustVec * 0.0065 + vec2(0.003 * sin(t * 0.19 + 3.7), 0.0024 * cos(t * 0.17 + 2.5));
-  vec2 uv2 = rigidSway(q * vec2(sx * 0.94, sy * 0.95) + vec2(0.50, 0.52), vec2(-0.18, 1.10), ang2, drift2);
+  vec2 c2 = mix(vec2(0.50, 0.52), vec2(0.50, 0.48), portrait);
+  vec2 uv2 = rigidSway(qp * vec2(sx * 0.94, sy * 0.95) + c2, vec2(-0.18, 1.10), ang2, drift2);
   float far = sampleSolarPenumbra(uv2, mix(0.028, 0.0185, focus), mix(3.10, 2.45, focus)).b;
 
   // Physical multiplicative light transmission (~1.3 stops dynamic range on oak after film curve,
