@@ -84,8 +84,8 @@ const PEN_LEN = 270;
 const PEN_R = 5.2;
 /** Table kept in the pen's canvas around it, for its shadow: the widest one, of a pen held above the page. */
 const PEN_ROOM = 44;
-/** How a pen is held to write: the point up and to the right, the hand below it. */
-const PEN_WRITE = -0.84;
+/** How a right-handed writer holds a pen: the nib pointing up-left (~10:20), barrel extending down-right. */
+const PEN_WRITE = -2.42;
 /** How far the cover card stands out past the pages of the open book. */
 const RIM = 2.5;
 /** How far into the page the point of a pen carried in from the table goes before it writes, and the hand speed (units a second) under which it comes down. */

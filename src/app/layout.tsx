@@ -17,9 +17,11 @@ export const viewport: Viewport = {
 // Self-hosted subsets from scripts/gen-fonts.ts; @font-face lives in globals.css.
 const FONTS = ["kissa-type-400", "kissa-type-700", "kissa-mincho-400", "kissa-marks-400"];
 
-// Runs before first paint, so the folio layout applies without a flash of
-// the no-script page list.
-const JS_FLAG = "document.documentElement.classList.add('js')";
+// Runs before first paint, so the folio layout and loading veil apply without
+// flashing the unstyled cover or no-script page list; a 2.8s safety timer lifts
+// the veil if JS hydration ever fails on a broken network.
+const JS_FLAG =
+  "var d=document.documentElement;d.classList.add('js');window.__kissaBoot=performance.now();setTimeout(function(){if(!d.classList.contains('js-ready'))d.classList.add('js-ready');},2800);";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

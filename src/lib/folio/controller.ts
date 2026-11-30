@@ -191,6 +191,10 @@ export function mountFolio(root: HTMLElement): () => void {
   let hint: number | null = null;
   let hintTimer = 0;
   let glReady = false;
+  let firstFrame = false;
+  let fontsDone = false;
+  let revealed = false;
+  let revealTimer = 0;
   let underDirty = true;
   let lastNow = 0;
   let raf = 0;
@@ -995,6 +999,10 @@ export function mountFolio(root: HTMLElement): () => void {
     if (over && !over.lost()) {
       over.draw({ ...fr, view: [overCanvas!.width, overCanvas!.height] }, scene.over, lightScene(spine, scene.under));
     }
+    if (!firstFrame) {
+      firstFrame = true;
+      maybeReveal();
+    }
 
     if (active) {
       requestFrame();
@@ -1491,6 +1499,24 @@ export function mountFolio(root: HTMLElement): () => void {
     requestFrame();
   }
 
+  function maybeReveal(): void {
+    if (revealed || disposed || !firstFrame || !fontsDone) return;
+    revealed = true;
+    const boot = (window as unknown as { __kissaBoot?: number }).__kissaBoot ?? performance.now();
+    const minDwell = reduced ? 0 : 260;
+    const wait = Math.max(0, minDwell - (performance.now() - boot));
+    const lift = () => {
+      if (disposed) return;
+      requestAnimationFrame(() => {
+        if (disposed) return;
+        root.dataset.ready = "1";
+        document.documentElement.classList.add("js-ready");
+      });
+    };
+    if (wait > 16) revealTimer = window.setTimeout(lift, wait);
+    else lift();
+  }
+
   /* ------------------------------------------------------------- start */
 
   if (deskHost) {
@@ -1505,6 +1531,13 @@ export function mountFolio(root: HTMLElement): () => void {
   announce();
   requestFrame();
   void repaint();
+  void Promise.race([
+    document.fonts.ready,
+    new Promise<void>((r) => window.setTimeout(r, 900)),
+  ]).then(() => {
+    fontsDone = true;
+    maybeReveal();
+  });
 
   root.addEventListener("pointerdown", onPointerDown);
   root.addEventListener("pointermove", onPointerMove);
@@ -1530,6 +1563,7 @@ export function mountFolio(root: HTMLElement): () => void {
     clearTimeout(idleTimer);
     clearTimeout(resizeTimer);
     clearTimeout(hintTimer);
+    clearTimeout(revealTimer);
     root.removeEventListener("pointerdown", onPointerDown);
     root.removeEventListener("pointermove", onPointerMove);
     root.removeEventListener("pointerup", onPointerUp);
