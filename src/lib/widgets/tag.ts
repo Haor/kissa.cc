@@ -112,8 +112,9 @@ export const tag: Maker = (host) => {
   let speed = 0;
   /** 0 front face (GEAR / DAILY KIT) .. 1 back face (KISSA / HANDLE WITH CARE). */
   const flip = { x: kept.back ? 1 : 0, v: 0 };
-  let knot: Point = { x: 48, y: 5.5 };
+  let knot: Point = { x: 68, y: 15.5 };
   let last: { p: Point; t: number } | null = null;
+  let overCard = false;
 
   const moving = () => Math.abs(swing) > 0.003 || Math.abs(speed) > 0.02;
   const flipping = () => Math.abs(flip.x - (kept.back ? 1 : 0)) > 0.002 || Math.abs(flip.v) > 0.01;
@@ -155,7 +156,7 @@ export const tag: Maker = (host) => {
 
   return {
     resize({ w }) {
-      knot = { x: w / 2, y: 5.5 };
+      knot = { x: w / 2, y: 15.5 };
     },
     frame({ ctx, px }, _t, dt) {
       let flipBusy = false;
@@ -362,6 +363,11 @@ export const tag: Maker = (host) => {
     },
     pointer(kind, p, e) {
       tap(kind, p);
+      const onNow = kind !== "leave" && hit(onCard(p));
+      if (onNow !== overCard) {
+        overCard = onNow;
+        host.canvas.style.cursor = overCard ? "pointer" : "";
+      }
       if (kind === "leave" || kind === "enter") {
         last = kind === "enter" ? { p, t: e.timeStamp } : null;
         return;
@@ -385,6 +391,10 @@ export const tag: Maker = (host) => {
       host.wake();
     },
     rest() {
+      if (overCard) {
+        overCard = false;
+        host.canvas.style.cursor = "";
+      }
       const target = kept.back ? 1 : 0;
       if (!moving() && flip.x === target && flip.v === 0) return false;
       swing = 0;

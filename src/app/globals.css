@@ -1001,14 +1001,15 @@ html.js .face[data-face="cover"] {
 
 /* ----------------------------------------------------------- page 08 */
 
-/* The inspection tag hangs in the upper outer corner; the opening lines keep clear of it. */
+/* The inspection tag hangs in the upper outer corner; the opening lines keep clear of it.
+   The canvas carries generous margin around the card so its soft shadow never clips while swinging or flipping. */
 .face .viz--tag {
   position: absolute;
-  top: calc(var(--u) * 14);
-  right: calc(var(--u) * 20);
-  width: calc(var(--u) * 96);
-  height: calc(var(--u) * 92);
-  cursor: pointer;
+  top: calc(var(--u) * 4);
+  right: 0;
+  width: calc(var(--u) * 136);
+  height: calc(var(--u) * 128);
+  cursor: default;
 }
 
 .face--gear .intro {
@@ -1496,7 +1497,7 @@ html.js .face[data-face="cover"] {
   }
 
   .face .viz--tag {
-    right: calc(var(--u) * 12);
+    right: calc(var(--u) * -8);
   }
 
   .face--gear .intro {
