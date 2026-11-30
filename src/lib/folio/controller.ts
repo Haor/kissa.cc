@@ -1620,6 +1620,8 @@ export function mountFolio(root: HTMLElement): () => void {
     maybeReveal();
   });
 
+  const onDragStart = (e: DragEvent) => e.preventDefault();
+  root.addEventListener("dragstart", onDragStart);
   root.addEventListener("pointerdown", onPointerDown);
   root.addEventListener("pointermove", onPointerMove);
   root.addEventListener("pointerup", onPointerUp);
@@ -1645,6 +1647,7 @@ export function mountFolio(root: HTMLElement): () => void {
     clearTimeout(resizeTimer);
     clearTimeout(hintTimer);
     clearTimeout(revealTimer);
+    root.removeEventListener("dragstart", onDragStart);
     root.removeEventListener("pointerdown", onPointerDown);
     root.removeEventListener("pointermove", onPointerMove);
     root.removeEventListener("pointerup", onPointerUp);

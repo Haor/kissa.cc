@@ -135,6 +135,11 @@ button {
   position: relative;
 }
 
+.folio a {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
 .folio-canvas {
   display: none;
 }

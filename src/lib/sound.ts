@@ -46,11 +46,40 @@ let modalCache: Record<string, AudioBuffer> | null = null;
 let enabled = true;
 const listeners = new Set<Listener>();
 const lastPlayed = new Map<SoundName, number>();
+let pendingPlay: { name: SoundName; at: number } | null = null;
+const rawSamples = new Map<string, Promise<ArrayBuffer | null>>();
+
+function prefetchRaw(url: string): Promise<ArrayBuffer | null> {
+  let p = rawSamples.get(url);
+  if (!p) {
+    p = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    rawSamples.set(url, p);
+  }
+  return p;
+}
+
+function flushPending(ac: AudioContext): void {
+  if (!pendingPlay || !enabled || ac.state !== "running") return;
+  const { name, at } = pendingPlay;
+  pendingPlay = null;
+  if (performance.now() - at > 240) return;
+  const now = performance.now();
+  if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
+  lastPlayed.set(name, now);
+  VOICES[name](ac, 0.96 + Math.random() * 0.08);
+}
 
 // Unlock Web Audio silently on the first real user gesture while sound is enabled,
-// so the very first page turn or tabletop tap plays immediately without warnings.
+// so the very first click, drag or keypress plays immediately (including Safari
+// where AudioContext.resume() resolves asynchronously a few ms after pointerdown).
 if (typeof window !== "undefined") {
-  const gestures = ["pointerdown", "keydown", "touchstart"] as const;
+  // Prefetch the four small recordings (~32 KB) as raw bytes (no AudioContext yet)
+  // so the very first gesture decodes them immediately with zero network wait.
+  for (const url of [...PAGE_URLS, NIB_URL]) void prefetchRaw(url);
+
+  const gestures = ["pointerdown", "pointerup", "click", "keydown", "touchstart"] as const;
   const disarm = () => {
     for (const ev of gestures) window.removeEventListener(ev, onGesture, true);
   };
@@ -60,10 +89,14 @@ if (typeof window !== "undefined") {
     if (!ac) return;
     if (ac.state === "running") {
       disarm();
+      flushPending(ac);
       return;
     }
     void ac.resume().then(() => {
-      if (ac.state === "running") disarm();
+      if (ac.state === "running") {
+        disarm();
+        flushPending(ac);
+      }
     });
   };
   for (const ev of gestures) window.addEventListener(ev, onGesture, { capture: true, passive: true });
@@ -221,9 +254,9 @@ function loadRealSamples(ac: AudioContext): void {
   samplesRequested = true;
   const load = async (url: string): Promise<AudioBuffer | null> => {
     try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      return await ac.decodeAudioData(await res.arrayBuffer());
+      const raw = await prefetchRaw(url);
+      if (!raw) return null;
+      return await ac.decodeAudioData(raw.slice(0));
     } catch {
       return null;
     }
@@ -600,7 +633,18 @@ export const sound = {
     return () => listeners.delete(fn);
   },
   play(name: SoundName): void {
-    if (!enabled || !ctx || ctx.state !== "running") return;
+    if (!enabled) return;
+    const active = typeof navigator !== "undefined" && (navigator as { userActivation?: { isActive?: boolean } }).userActivation?.isActive;
+    if (!ctx && active) ensure();
+    if (!ctx) return;
+    if (ctx.state !== "running") {
+      pendingPlay = { name, at: performance.now() };
+      if (active) {
+        const ac = ctx;
+        void ac.resume().then(() => flushPending(ac));
+      }
+      return;
+    }
     const now = performance.now();
     if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
     lastPlayed.set(name, now);

@@ -180,7 +180,7 @@
       },
       {
         "title": "Avatar Publisher",
-        "note": "Frontend tooling for publishing VRChat avatars.",
+        "note": "Tool for publishing VRChat avatars.",
         "links": [{ "label": "Source", "href": "https://github.com/Haor/avatar-publisher-frontend" }]
       }
     ],
