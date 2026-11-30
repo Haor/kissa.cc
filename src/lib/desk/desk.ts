@@ -133,7 +133,7 @@ const AUDIO_GAP = 12;
  * swing: how far the lid turns back on its hinge (radians, about 100°).
  * rise: how much farther up the table the open lid reaches than the shut case.
  */
-const AIRPODS = { seam: -11, depth: 29.4, rise: 10 };
+const AIRPODS = { seam: -11, depth: 29.4, rise: 14 };
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
@@ -1860,15 +1860,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const { seam, depth } = AIRPODS;
     const round = 20;
     const l = lightIn(turn);
-    // True hinged lid flip around the seam: first the front exterior tips up to
-    // edge-on (open 0 .. 0.42), then the ivory hollow unfolds behind the earbuds
-    // (0.42 .. 1), never stacking a second floating lid strip above the hollow.
-    const t = clamp(open, 0, 1.08);
-    const pivot = 0.42;
-    const front = t < pivot ? Math.cos((t / pivot) * (Math.PI / 2)) : 0;
-    const back = t > pivot ? Math.sin(Math.min(1.06, (t - pivot) / (1 - pivot)) * (Math.PI / 2)) : 0;
-    const mouth = depth * back;
-    const lidTop = t < pivot ? seam - (hh + seam) * front : seam - mouth;
+    // Rigid 3D lid swinging around the rear hinge (y = seam, z = 0) through 0..90°:
+    // the outer dome tips back smoothly (lidH * cosT) as the hollow opens (depth * sinT),
+    // so the top crown follows a single continuous arc with no mid-close collapse or jump.
+    const t = clamp(open, 0, 1.05);
+    const angle = Math.min(t, 1) * (Math.PI / 2) + Math.max(0, t - 1) * 0.25;
+    const cosT = Math.max(0, Math.cos(angle));
+    const sinT = Math.sin(Math.min(angle, Math.PI / 2));
+    const mouth = depth * sinT;
+    const lidH = (hh + seam) * cosT;
+    const lidTop = seam - mouth - lidH;
+    const topR = mix(round, 14, sinT);
     const shell = () => {
       ctx.beginPath();
       ctx.roundRect(-hw, -hh, w, h, round);
@@ -1881,7 +1883,6 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     };
     /** The whole of it as it lies on the table: the case, and the lid as far as it reaches beyond. */
     const lying = () => {
-      const topR = Math.min(t < pivot ? 20 * front : 14 * back, Math.max(0, (seam - lidTop) * 0.5));
       ctx.beginPath();
       ctx.roundRect(-hw, lidTop, w, hh - lidTop, [topR, topR, round, round]);
     };
@@ -1939,7 +1940,83 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.stroke();
     };
 
-    // The hollow of the lid, from its front edge (above) back to the hinge at
+    // 1. The outer dome of the lid, behind its open mouth: drawn as one continuous
+    // rounded shell from lidTop down to the seam so it smoothly merges into the
+    // closed pebble at 0° and tucks flush behind the open rim at 90° with no
+    // floating corners or double-lid gap.
+    if (cosT > 0.005) {
+      const botR = Math.min(14 * sinT, Math.max(0, (seam - lidTop) * 0.45));
+      const dome = () => {
+        ctx.beginPath();
+        ctx.roundRect(-hw, lidTop, w, seam - lidTop + (sinT < 0.01 ? 1 : 0), [topR, topR, botR, botR]);
+      };
+      ctx.save();
+      dome();
+      ctx.clip();
+      ctx.fillStyle = downLight(
+        ctx,
+        l,
+        50,
+        [
+          [0, "#fefcf8"],
+          [0.5, "#f6f1e7"],
+          [1, "#e0d7c7"],
+        ],
+        0,
+        (lidTop + seam) * 0.5,
+      );
+      ctx.fillRect(-hw, lidTop, w, seam - lidTop + 2);
+      // Soft edge rounding like pebble(), scaled cleanly to the lid's present shape.
+      ctx.translate(l.x * 3, l.y * 3);
+      ctx.strokeStyle = "rgba(112, 90, 62, 0.024)";
+      for (let i = 1; i <= 7; i++) {
+        ctx.lineWidth = i * 2.6;
+        dome();
+        ctx.stroke();
+      }
+      ctx.translate(-l.x * 3, -l.y * 3);
+      const bx = l.x * 20;
+      const by = (lidTop + seam) * 0.5 + l.y * 10;
+      const bloom = ctx.createRadialGradient(bx, by, 0, bx, by, 24);
+      bloom.addColorStop(0, `rgba(255, 255, 252, ${0.8 * cosT})`);
+      bloom.addColorStop(1, "rgba(255, 255, 252, 0)");
+      ctx.fillStyle = bloom;
+      ctx.fillRect(-hw, lidTop, w, seam - lidTop + 2);
+      // Gently shades darker as the lid's outer face tips away from the window.
+      if (sinT > 0.01) {
+        ctx.fillStyle = `rgba(112, 90, 62, ${0.18 * sinT})`;
+        ctx.fillRect(-hw, lidTop, w, seam - lidTop + 2);
+      }
+      ctx.restore();
+      // Crisp inner highlight & outer contour along the rounded dome.
+      ctx.beginPath();
+      ctx.roundRect(-hw + 0.7, lidTop + 0.7, w - 1.4, Math.max(0.5, seam - lidTop - 0.7), [
+        Math.max(0, topR - 0.7),
+        Math.max(0, topR - 0.7),
+        Math.max(0, botR - 0.7),
+        Math.max(0, botR - 0.7),
+      ]);
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = downLight(
+        ctx,
+        l,
+        46,
+        [
+          [0, `rgba(255, 255, 253, ${0.85 * cosT})`],
+          [0.45, "rgba(255, 255, 253, 0)"],
+          [1, "rgba(255, 255, 253, 0)"],
+        ],
+        0,
+        (lidTop + seam) * 0.5,
+      );
+      ctx.stroke();
+      dome();
+      ctx.lineWidth = 0.45;
+      ctx.strokeStyle = "rgba(124, 102, 76, 0.36)";
+      ctx.stroke();
+    }
+
+    // 2. The hollow of the lid, from its front edge (above) back to the hinge at
     // the seam: drawn at its full depth, and seen as shallow as the angle makes it.
     if (mouth > 0.3) {
       ctx.save();
@@ -2037,10 +2114,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
       ctx.restore();
 
-      // The earbuds, reaching out of the case over the hollow: no farther than the lid has yet uncovered.
+      // 3. The earbuds, emerging cleanly inside the rounded opening of the lid
+      // hollow so the closing rim smoothly tucks over them with a soft lip shade.
       ctx.save();
       ctx.beginPath();
-      ctx.rect(-hw + 2, seam - mouth, w - 4, mouth + 0.4);
+      const clipTop = seam - mouth + 2.2 * sinT;
+      const clipH = Math.max(0.1, seam + 0.4 - clipTop);
+      const clipR = Math.min(11.4, clipH * 0.5);
+      ctx.roundRect(-hw + 2.6, clipTop, w - 5.2, clipH, [clipR, clipR, 0, 0]);
       ctx.clip();
       for (const side of [-1, 1]) {
         const head = () => {
@@ -2120,6 +2201,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         ctx.fillStyle = dimple;
         ctx.fill();
       }
+      // Soft shadow cast by the closing lid rim down onto the earbuds as it closes over them.
+      if (cosT > 0.05) {
+        const lidShade = ctx.createLinearGradient(0, clipTop, 0, clipTop + 5.5);
+        lidShade.addColorStop(0, `rgba(74, 56, 36, ${0.34 * cosT})`);
+        lidShade.addColorStop(1, "rgba(74, 56, 36, 0)");
+        ctx.fillStyle = lidShade;
+        ctx.fillRect(-hw, clipTop, w, 5.5);
+      }
       // Where they go down into the case, its edge shades them.
       const sunk = ctx.createLinearGradient(0, seam - 3.2, 0, seam);
       sunk.addColorStop(0, "rgba(96, 76, 52, 0)");
@@ -2129,22 +2218,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.restore();
     }
 
-    // The front of the lid while it is still tipping upright (before passing vertical).
-    if (front > 0.015) {
-      ctx.save();
-      ctx.translate(0, seam);
-      ctx.scale(1, front);
-      ctx.translate(0, -seam);
-      ctx.beginPath();
-      ctx.rect(-hw - 2, -hh - 2, w + 4, hh + seam + 2);
-      ctx.clip();
-      pebble();
-      shell();
-      ctx.fillStyle = `rgba(112, 90, 62, ${0.26 * (1 - front)})`;
-      ctx.fill();
-      ctx.restore();
-    }
-    // The case below the seam.
+    // 4. The case below the seam (and at fully shut, the whole seamless pebble).
     ctx.save();
     ctx.beginPath();
     ctx.rect(-hw - 2, seam, w + 4, hh - seam + 2);
@@ -2865,7 +2939,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   function tick(now: number): void {
     raf = 0;
     if (disposed || !L.show) return;
-    const dt = last ? Math.min(0.04, (now - last) / 1000) : 1 / 20;
+    const dt = last ? clamp((now - last) / 1000, 0, 0.04) : 1 / 60;
     last = now;
     clock += dt;
     let moving = false;
@@ -2950,8 +3024,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       audio.open = openTo;
       audio.vel = 0;
     } else if (audio.open !== openTo || audio.vel !== 0) {
-      audio.vel += (210 * (openTo - audio.open) - 19 * audio.vel) * dt;
-      audio.open += audio.vel * dt;
+      // First frame out of idle steam sleep must not teleport the lid with a 40ms step;
+      // sub-step the spring cleanly so open and close both run smoothly frame-by-frame.
+      const span = audio.vel === 0 ? Math.min(dt, 1 / 60) : dt;
+      const steps = Math.max(1, Math.ceil(span * 120));
+      const h = span / steps;
+      const damp = openTo === 0 ? 26 : 19;
+      for (let i = 0; i < steps; i++) {
+        audio.vel += (210 * (openTo - audio.open) - damp * audio.vel) * h;
+        audio.open += audio.vel * h;
+        if (openTo === 0 && audio.open <= 0.002) {
+          audio.open = 0;
+          audio.vel = 0;
+          break;
+        }
+      }
       if (Math.abs(openTo - audio.open) < 0.002 && Math.abs(audio.vel) < 0.02) {
         audio.open = openTo;
         audio.vel = 0;
