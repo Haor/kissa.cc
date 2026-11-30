@@ -344,14 +344,16 @@ export const contactSheet: Maker = (host) => {
     const r = x + FRAME_W + 4;
     const b = y + FRAME_H + 2.0;
     const third = (r - l) / 3;
+    const x0 = l + 8 + j(0);
+    const y0 = t + v(1);
     ctx.beginPath();
-    ctx.moveTo(l + 8 + j(0), t + v(1));
+    ctx.moveTo(x0, y0);
     ctx.bezierCurveTo(l + third, t + v(2) * 0.5, r - third, t + v(11) * 0.5, r - 6, t + v(3));
     ctx.quadraticCurveTo(r + 3 + j(4), (t + b) / 2, r - 3 + j(5), b - v(12));
     ctx.bezierCurveTo(r - third, b - v(6) * 0.5, l + third, b - v(13) * 0.5, l + 6, b - v(7));
-    ctx.quadraticCurveTo(l - 4 + j(8), (t + b) / 2, l + 3 + j(9), t + v(10));
-    // The hand closes the ring a little past where it began.
-    ctx.quadraticCurveTo(l + 8, t + 0.35, l + 19 + j(14), t + v(15));
+    ctx.quadraticCurveTo(l - 4 + j(8), (t + b) / 2, l + 1.5 + j(9) * 0.35, t + v(10) + 3.5);
+    ctx.quadraticCurveTo(l + 1.5, y0, x0, y0);
+    ctx.closePath();
     ctx.stroke();
   }
 
