@@ -1,19 +1,33 @@
 /**
  * Acoustic foley. Enabled by default; to honor browser autoplay policy without
- * console warnings, the AudioContext and the two small CC0 recordings in
- * public/sounds/ (~19 KB total) unlock silently on the reader's first gesture.
+ * console warnings, the AudioContext and the seven small CC0 recordings in
+ * public/sounds/ (~37 KB total) unlock silently on the reader's first gesture.
  *
- * - Page turns, receipt slides (`page-1.mp3`, with subtle per-turn pitch/tilt
- *   variation so every leaf sounds like the same light booklet) and fountain-pen
- *   writing (`nib.mp3`) use real CC0 studio recordings, with procedural velvet
- *   cotton-paper synthesis as an instant fallback while decoding or offline.
- * - Rigid contacts (matte stoneware cup, solid brass pen on oak, wooden hanko
- *   stamp, vintage typewriter key, cloth-curtain Leica shutter, wooden tick)
- *   use soft-attack damped modal impulses through a velvet analog master
- *   chain (-5.5 dB @ 3.1 kHz, 4.6 kHz roll-off, 165 ms warm wood room IR).
+ * - Page turns, receipt slides (`page-1.mp3`), fountain-pen writing (`nib.mp3`),
+ *   matte stoneware cup (`cup.mp3`), vintage film shutter (`shutter.mp3`),
+ *   mechanical typewriter key (`key.mp3`), wooden stamp (`stamp.mp3`), and
+ *   brass pen settle (`pen.mp3`) use real CC0 studio recordings routed through
+ *   the shared warm wooden-room IR, with procedural modal/paper synthesis as an
+ *   instant fallback while decoding or offline.
+ * - Micro-voices (`drip`, `petal`, `pop`) remain lightweight procedural models
+ *   through the same velvet analog master chain (-5.5 dB @ 3.1 kHz, 165 ms IR).
  */
 
-export type SoundName = "page" | "riffle" | "cup" | "drip" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
+export type SoundName =
+  | "page"
+  | "riffle"
+  | "cup"
+  | "drip"
+  | "pen"
+  | "petal"
+  | "card"
+  | "stamp"
+  | "mark"
+  | "key"
+  | "lid"
+  | "slip"
+  | "shutter"
+  | "pop";
 
 type Listener = (on: boolean) => void;
 type Mode = readonly [freq: number, amp: number, decay: number, phase?: number];
@@ -32,6 +46,20 @@ type Paper = {
 
 const PAGE_URL = "/sounds/page-1.mp3?v=5";
 const NIB_URL = "/sounds/nib.mp3";
+type FoleyKey = "cup" | "shutter" | "key" | "stamp" | "mark" | "lid" | "card" | "pen" | "petal" | "pop" | "drip";
+const FOLEY_URLS: Readonly<Record<FoleyKey, string>> = {
+  cup: "/sounds/cup.mp3?v=2",
+  shutter: "/sounds/shutter.mp3",
+  key: "/sounds/key.mp3?v=2",
+  stamp: "/sounds/stamp.mp3?v=3",
+  mark: "/sounds/mark.mp3?v=1",
+  lid: "/sounds/lid.mp3?v=1",
+  card: "/sounds/card.mp3?v=1",
+  pen: "/sounds/pen.mp3?v=2",
+  petal: "/sounds/petal.mp3?v=2",
+  pop: "/sounds/pop.mp3?v=2",
+  drip: "/sounds/drip.mp3?v=2",
+};
 
 let ctx: AudioContext | null = null;
 let bus: AudioNode | null = null;
@@ -40,6 +68,7 @@ let paperBuffer: AudioBuffer | null = null;
 let nibBuffer: AudioBuffer | null = null;
 let realNibBuffer: AudioBuffer | null = null;
 let realPageBuffer: AudioBuffer | null = null;
+const realFoley: Partial<Record<FoleyKey, AudioBuffer>> = {};
 let samplesRequested = false;
 let lastVariant = -1;
 let lastPageAt = -1e9;
@@ -148,9 +177,9 @@ function onGesture(): void {
 }
 
 if (typeof window !== "undefined") {
-  // Prefetch the two small recordings (~19 KB) as raw bytes (no AudioContext yet)
+  // Prefetch the small CC0 recordings (~37 KB total) as raw bytes (no AudioContext yet)
   // so the very first gesture decodes them immediately with zero network wait.
-  for (const url of [PAGE_URL, NIB_URL]) void prefetchRaw(url);
+  for (const url of [PAGE_URL, NIB_URL, ...Object.values(FOLEY_URLS)]) void prefetchRaw(url);
   arm();
   // Back in sight: a desktop browser lets the context run again at once; a phone waits for a gesture.
   document.addEventListener("visibilitychange", () => {
@@ -353,6 +382,11 @@ function loadRealSamples(ac: AudioContext): void {
       closeNib();
     }
   });
+  for (const [k, url] of Object.entries(FOLEY_URLS) as Array<[FoleyKey, string]>) {
+    void load(url).then((buf) => {
+      if (buf) realFoley[k] = buf;
+    });
+  }
 }
 
 function ensure(): AudioContext | null {
@@ -606,12 +640,15 @@ const GAP: Record<SoundName, number> = {
   cup: 180,
   drip: 110,
   petal: 180,
+  card: 140,
   shutter: 140,
-  stamp: 70,
+  stamp: 90,
+  mark: 55,
   slip: 260,
   page: 80,
   riffle: 80,
   key: 30,
+  lid: 120,
   pop: 50,
 };
 
@@ -655,33 +692,81 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     }
     VOICES.page(ac, v);
   },
-  // Thick matte hand-thrown ceramic coffee cup on linen coaster.
+  // Thick matte hand-thrown ceramic coffee cup on woven linen coaster (Lumina SFX sculpted).
   cup(ac, v) {
+    if (realFoley.cup) {
+      playSample(ac, realFoley.cup, 0.34, 0.96 + (v - 0.96) * 0.9, 0, undefined, 0.002, -0.4 + (v - 1) * 10);
+      return;
+    }
     playModal(ac, "cup", 0.24, v);
   },
   // Warm coffee droplet splashing and soaking quietly into heavy cotton paper.
   drip(ac, v) {
+    if (realFoley.drip) {
+      playSample(ac, realFoley.drip, 0.24, v * (0.94 + Math.random() * 0.14), 0, undefined, 0.002, -0.6);
+      return;
+    }
     playModal(ac, "drip", 0.22, v * (0.94 + Math.random() * 0.14));
     playPaper(ac, { at: 0.006, dur: 0.055, attack: 0.01, gain: 0.075, hp: 900, from: 1450 * v, to: 920 * v, q: 0.65 });
   },
-  // Heavy solid brushed brass pen laid onto oiled oak (warm two-point settle).
+  // Heavy solid brushed brass & walnut pen laid onto oiled oak (warm two-point settle).
   pen(ac, v) {
+    if (realFoley.pen) {
+      playSample(ac, realFoley.pen, 0.32, v, 0, undefined, 0.002, -0.2 + (v - 1) * 10);
+      return;
+    }
     playModal(ac, "penA", 0.25, v, 0);
     playModal(ac, "penB", 0.11, v * 1.01, 0.038 + (v - 1) * 0.02);
   },
-  // Whisper-soft translucent Japanese washi / vellum flutter.
+  // Whisper-soft translucent tracing paper / vellum flutter (Page 01 pressed flower).
   petal(ac, v) {
+    if (realFoley.petal) {
+      playSample(ac, realFoley.petal, 0.24, v, 0, undefined, 0.004, 0.5 + (v - 1) * 12);
+      return;
+    }
     playPaper(ac, { at: 0, dur: 0.095, attack: 0.028, gain: 0.13, hp: 1100, from: 2050 * v, to: 1550 * v, q: 0.7 });
     playPaper(ac, { at: 0.07, dur: 0.11, attack: 0.032, gain: 0.09, hp: 1300, from: 2350 * v, to: 1650 * v, q: 0.7 });
     playPaper(ac, { at: 0.145, dur: 0.105, attack: 0.03, gain: 0.055, hp: 1400, from: 2150 * v, to: 1500 * v, q: 0.65 });
   },
-  // Small wooden hanko stamp pressing onto cotton paper + whisper unstick.
+  // Crisp cardstock / kraft hang-tag flip & specimen swatch fold (Pages 07 & 08).
+  card(ac, v) {
+    if (realFoley.card) {
+      playSample(ac, realFoley.card, 0.3, v, 0, undefined, 0.002, 0.2 + (v - 1) * 10);
+      return;
+    }
+    VOICES.petal(ac, v);
+  },
+  // Ceremonial cushioned wooden postmark stamp pressing onto cotton paper (Page 10).
   stamp(ac, v) {
+    if (realFoley.stamp) {
+      playSample(ac, realFoley.stamp, 0.4, v, 0, undefined, 0.002, -0.8 + (v - 1) * 8);
+      return;
+    }
     playModal(ac, "stamp", 0.26, v);
     playPaper(ac, { at: 0.058, dur: 0.06, attack: 0.012, gain: 0.13, hp: 850, from: 1550 * v, to: 1150 * v, q: 0.75 });
   },
-  // Plush quiet vintage typewriter keystroke.
+  // Light, crisp dry ink-dot dab for GitHub commit grid & neural-net teaching (Pages 04 & 05).
+  mark(ac, v) {
+    if (realFoley.mark) {
+      playSample(ac, realFoley.mark, 0.28, 0.97 + (v - 0.96) * 1.2, 0, undefined, 0.002, 0.2 + (v - 1) * 12);
+      return;
+    }
+    playModal(ac, "pop", 0.22, v * 1.15);
+  },
+  // Plush, hushed gasket-mount mechanical keystroke (Page 02 ticker, Page 05 verdict, Page 06 cues).
   key(ac, v) {
+    if (realFoley.key) {
+      playSample(ac, realFoley.key, 0.26, 0.96 + (v - 0.96) * 1.2, 0, undefined, 0.002, -0.4 + (v - 1) * 14);
+      return;
+    }
+    playModal(ac, "key", 0.22, v);
+  },
+  // Magnetic matte case lid detent for AirPods Pro sound toggle.
+  lid(ac, v) {
+    if (realFoley.lid) {
+      playSample(ac, realFoley.lid, 0.3, v, 0, undefined, 0.002, 0.3);
+      return;
+    }
     playModal(ac, "key", 0.22, v);
   },
   // Thin dry receipt paper sliding quietly from under cotton pages (soft paper glide segment).
@@ -694,14 +779,22 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     playPaper(ac, { at: 0, dur: 0.26, attack: 0.055, hold: 0.14, gain: 0.24, hp: 850, from: 1750 * v, to: 1320 * v, q: 0.6 });
     playPaper(ac, { at: 0.025, dur: 0.21, attack: 0.045, gain: 0.09, hp: 1600, from: 2550 * v, to: 1950 * v, q: 0.75 });
   },
-  // Damped precision cloth-curtain Leica M shutter + quiet film advance.
+  // Damped precision cloth-curtain film shutter.
   shutter(ac, v) {
+    if (realFoley.shutter) {
+      playSample(ac, realFoley.shutter, 0.25, v, 0, undefined, 0.002, 0.4 + (v - 1) * 10);
+      return;
+    }
     playModal(ac, "shutterOpen", 0.24, v, 0);
     playModal(ac, "shutterClose", 0.21, v, 0.048);
     playPaper(ac, { at: 0.09, dur: 0.095, attack: 0.02, gain: 0.08, hp: 1200, from: 2100 * v, to: 1650 * v, q: 1 });
   },
-  // Ultra-soft warm woodblock breath for HF & Steam.
+  // Ultra-soft warm felt micro-tick for HF & Steam.
   pop(ac, v) {
+    if (realFoley.pop) {
+      playSample(ac, realFoley.pop, 0.24, 0.96 + (v - 0.96) * 1.1, 0, undefined, 0.002, -0.4);
+      return;
+    }
     playModal(ac, "pop", 0.16, v);
   },
 };
@@ -760,7 +853,7 @@ export const sound = {
     }
     enabled = on;
     for (const fn of listeners) fn(enabled);
-    void ready?.then(() => sound.play("key"));
+    void ready?.then(() => sound.play("lid"));
   },
   toggle(): void {
     sound.set(!enabled);

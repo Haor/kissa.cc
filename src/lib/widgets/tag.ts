@@ -149,7 +149,7 @@ export const tag: Maker = (host) => {
       // A finger spinning the tag gives it a gentle nudge on the cord too.
       speed = clamp(speed + (q.x >= 0 ? -1 : 1) * 0.42, -FAST, FAST);
     }
-    sound.play("petal");
+    sound.play("card");
     host.wake();
   }
   const tap = tapper(press);
@@ -387,7 +387,6 @@ export const tag: Maker = (host) => {
       const push = clamp((p.x - before.p.x) / ms, -1.4, 1.4) * 0.5 * clamp((q.y + 14) / 70, 0.25, 1);
       if (Math.abs(push) < 0.012) return;
       speed = clamp(speed - push, -FAST, FAST);
-      if (Math.abs(push) > 0.16) sound.play("petal");
       host.wake();
     },
     rest() {

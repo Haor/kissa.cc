@@ -45,9 +45,8 @@
 
 ## 声音
 
-- 翻页、抽小票与手写作画使用 2 条 CC0 真实棚录素材（`public/sounds/page-1.mp3` 与 `nib.mp3`，合计约 19 KB；翻页附带轻微音高与明暗微调使整本纸感统一自然）。
-- 刚性接触与滴溅（陶杯、黄铜笔、木章、机械键、布帘快门、水滴渗纸 `drip`）由 Web Audio 物理建模现场合成，共享 165 ms 暖木桌早期反射与模拟柔化母带；同类声音带最短间隔防连响。
-- `AudioContext` 在首次用户手势时静默创建并解锁（兼容 iOS Safari `touchend` + 1-sample 静音脉冲 + 500 ms 待播窗口与切后台自动重挂），避免控制台自动播放警告。
+- 全站交互按材质拆分 13 条真实采样 / 棚录塑形音频（`public/sounds/*.mp3`，共约 53 KB：`page-1` 翻页与抽小票、`nib` 钢笔走纸、`shutter` 机械布帘快门、`cup` 陶杯落垫、`pen` 黄铜胡桃木笔、`stamp` 重木邮戳、`mark` 轻点干墨点、`lid` 磁吸耳机盒盖、`card` 卡纸/吊牌翻转、`petal` 干花与蜡笔、`key` 机械键、`pop` 软触反馈、`drip` 咖啡水滴），Page 08 吊牌仅点击翻面发声、悬停摆动静音。
+- 所有采样经统一 Web Audio 暖木桌早期反射总线播放并带最短防连响间隔，素材未就绪时无缝回退至轻量物理建模合成；`AudioContext` 在首次用户手势时静默解锁（兼容 iOS Safari `touchend` + 1-sample 静音脉冲与切后台自动重挂），避免控制台自动播放警告。
 
 ## 技术栈
 
@@ -58,6 +57,7 @@
   - Kissa Mincho：Zen Old Mincho（SIL OFL），仅含 `喫茶椎名晴樹`。
   - Kissa Marks：Magda 缺失的 `↗ ↺ ✓`，由 `scripts/gen-marks.py` 按同等字宽（550）与笔画（70）绘制。
 - 胶片原图位于 `public/film/`（11 张压缩灰度图，合计约 228 KB；首屏仅加载并调色可见的 3 帧，其余帧在空闲时段错峰加载）。
+- 窗外树影使用 `public/textures/canopy.png`（1024×1024 无损三通道植物剪影图版，约 98.5 KB，`<head>` 预加载）：R/G/B 分别对应窗外 `~1.4 m / 2.6 m / 4.5 m` 三层独立景深枝叶，在 `SHADE_FS` 中以刚体摆动视差与太阳圆盘半影卷积渲染，配合 `LIGHT_FS` / `LEAF_FS` 共用的 35mm 老胶片暖调柔光（halation），桌面光影无平铺重复、无流体噪点、翻合页零跳变。
 
 ## 本地开发
 
@@ -113,7 +113,7 @@ page → Folio
 | [`src/lib/folio/bus.ts`](src/lib/folio/bus.ts) | 手帖、页内小图与桌面物件之间的事件总线与 `stale` 脏页标记 |
 | [`src/lib/widgets/`](src/lib/widgets/) | 页内小图：`runtime.ts`（尺寸/时钟/指针）、`paper.ts`（07/08/10 折痕/弹簧/磨损）、`cat.ts`（Page 09 小猫笔画），其余一页一文件 |
 | [`src/lib/desk/desk.ts`](src/lib/desk/desk.ts) · [`spill.ts`](src/lib/desk/spill.ts) | 桌面物件物理与绘制、咖啡杯离垫晃动、飞溅水滴与纸面水彩渍/背面透墨 |
-| [`src/lib/sound.ts`](src/lib/sound.ts) | CC0 棚录 + Web Audio 物理建模音效与移动端首触解锁 |
+| [`src/lib/sound.ts`](src/lib/sound.ts) | 13 路分材质棚录采样 + Web Audio 回退总线与移动端首触解锁 |
 
 ## 交互
 

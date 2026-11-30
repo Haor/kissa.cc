@@ -240,7 +240,7 @@ export const commitGrid: Maker = (host) => {
       if (kind === "down" && hover >= 0) {
         stamps.add(hover);
         fresh.set(hover, host.now());
-        sound.play("stamp");
+        sound.play("mark");
         try {
           window.localStorage.setItem(STORE, JSON.stringify([...stamps]));
         } catch {

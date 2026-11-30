@@ -31,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {FONTS.map((f) => (
           <link key={f} rel="preload" href={`/fonts/${f}.woff2`} as="font" type="font/woff2" crossOrigin="anonymous" />
         ))}
+        <link rel="preload" href="/textures/canopy.png?v=2" as="image" type="image/png" />
       </head>
       <body>{children}</body>
     </html>

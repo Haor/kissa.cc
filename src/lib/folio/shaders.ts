@@ -76,9 +76,34 @@ float fbm(vec2 p) {
 }
 // The moment the light rests on when it is held still (reduced motion).
 const float STILL = 6.0;
-// Shade is a warm umber veil, so shaded oak lands on #C7B49B and not on grey.
-const vec3 UMBER = vec3(0.365, 0.204, 0.024);
-const float VEIL = 0.22;
+// Shade is a warm vintage-film sepia veil, paired with soft creamy-gold sun bloom
+// and a subtle warm-hour wash (35mm Japanese cinema komorebi). Strictly R > G > B.
+const vec3 UMBER = vec3(0.305, 0.168, 0.038);
+const vec3 SUN_BLOOM = vec3(1.0, 0.932, 0.788);
+const vec3 WARM_WASH = vec3(1.0, 0.862, 0.628);
+const float VEIL = 0.35;
+
+// Shared 9-tap optical halation kernel & glow curves so LIGHT_FS (flat DOM pages)
+// and LEAF_FS (3D curling pages) match bit-for-bit with zero brightness pop on landing.
+float sampleBloom(sampler2D tex, vec2 uv, float center) {
+  vec2 step1 = (uUnit * 10.5) / (uView / uDpr);
+  vec2 step2 = step1 * 2.15;
+  return center * 0.36
+    + (texture(tex, uv + vec2( step1.x,  step1.y)).g
+     + texture(tex, uv + vec2(-step1.x,  step1.y)).g
+     + texture(tex, uv + vec2( step1.x, -step1.y)).g
+     + texture(tex, uv + vec2(-step1.x, -step1.y)).g) * 0.10
+    + (texture(tex, uv + vec2( step2.x, 0.0)).g
+     + texture(tex, uv + vec2(-step2.x, 0.0)).g
+     + texture(tex, uv + vec2(0.0,  step2.y)).g
+     + texture(tex, uv + vec2(0.0, -step2.y)).g) * 0.06;
+}
+float komorebiGlowA(float bloom, float shade, float spared) {
+  return clamp(bloom * mix(0.34, 0.125, spared) + (1.0 - shade) * mix(0.098, 0.044, spared), 0.0, 0.50);
+}
+vec3 komorebiGlowCol(float bloom) {
+  return mix(WARM_WASH, SUN_BLOOM, clamp(bloom * 1.42, 0.0, 1.0));
+}
 
 float ign(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -697,10 +722,16 @@ void main() {
   float sheen = max(pow(max(dot(nv, hv), 0.0), 28.0) - pow(hv.z, 28.0), 0.0) * 0.05;
   float glow = 0.04 * lifted * (1.0 - abs(nv.z));
   vec3 lin = toLinear(s) * (lam / lam0) + vec3(1.0, 0.95, 0.84) * (sheen + glow);
-  // The leaf takes its own share of the shade: it is drawn over the light of LIGHT_FS.
+  // The leaf takes its own share of the shade and warm komorebi bloom, matching LIGHT_FS identically.
   vec2 screen = (gl_FragCoord.xy + uOrigin) / uView;
-  float veil = VEIL * texture(uShade, screen).r * (1.0 - (up ? uSpare.x : uSpare.y));
+  vec2 sh = texture(uShade, screen).rg;
+  float bloom = sampleBloom(uShade, screen, sh.g);
+  float leafSpare = up ? uSpare.x : uSpare.y;
+  float veil = VEIL * sh.r * (1.0 - leafSpare);
   vec3 rgb = toSrgb(lin) * (1.0 - veil) + UMBER * veil;
+  float glowA = komorebiGlowA(bloom, sh.r, leafSpare);
+  vec3 glowCol = komorebiGlowCol(bloom);
+  rgb = rgb * (1.0 - glowA) + glowCol * glowA;
   // Just past the fold the paper still lies under the part that has curled
   // over it, in the same shadow as the flat part beside it; it comes out of
   // that shadow as it rises to the crest. Without this the fold shows as a
@@ -790,28 +821,35 @@ void main() {
 /* ------------------------------------------------------------------ light */
 
 /**
- * How much of the sun is taken away at each point, 0 (full sun) .. 1 (room
- * shade). Leaf shadows are soft by nature, so this is drawn at a fraction of
- * the screen resolution and enlarged by LIGHT_FS.
+ * Afternoon komorebi light map (quarter resolution, RG8):
+ *   .r = shade (0 full sun .. 1 deep canopy/room shade)
+ *   .g = sunlit bokeh bloom source (optically blurred by LIGHT_FS for soft film halation)
+ *
+ * Uses a 3-plane baked botanical branch-and-leaf gobo (uCanopy: R near, G mid,
+ * B far) animated with rigid pendulum sway & multi-layer depth parallax — zero
+ * domain-warped fluid noise — convolved by a circular solar-aperture kernel so
+ * penumbra softens naturally with optical distance from the window.
  */
 export const SHADE_FS = HEADER + COMMON + /* glsl */ `
+uniform sampler2D uCanopy;
 out vec4 outColor;
 
-// Gaps in the foliage throw round, soft images of the sun.
-float sunDiscs(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 f = fract(p);
-  float sum = 0.0;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 o = vec2(float(i), float(j));
-      vec2 h = hash22(cell + o);
-      float size = 0.2 + 0.3 * hash12(cell + o + 7.7);
-      vec2 dlt = (o + 0.15 + 0.7 * h - f) * vec2(1.0, 0.86);
-      sum = max(sum, (1.0 - smoothstep(size * 0.35, size, length(dlt))) * step(0.42, h.x + h.y * 0.5));
-    }
-  }
-  return sum;
+// Rigid rotation around an off-screen upper-left tree pivot plus gentle breeze translation.
+vec2 rigidSway(vec2 uv, vec2 pivot, float ang, vec2 drift) {
+  vec2 d = uv - pivot;
+  float c = cos(ang), s = sin(ang);
+  return pivot + vec2(c * d.x - s * d.y, s * d.x + c * d.y) - drift;
+}
+
+// 5-tap circular solar-disk penumbra convolution on one channel of uCanopy.
+vec3 sampleSolarPenumbra(vec2 uv, float radius, float lod) {
+  vec2 r1 = vec2(radius * 0.866, radius * 0.5);
+  vec2 r2 = vec2(-radius * 0.5, radius * 0.866);
+  return textureLod(uCanopy, uv, lod).rgb * 0.28
+    + (textureLod(uCanopy, uv + r1, lod).rgb
+     + textureLod(uCanopy, uv - r1, lod).rgb
+     + textureLod(uCanopy, uv + r2, lod).rgb
+     + textureLod(uCanopy, uv - r2, lod).rgb) * 0.18;
 }
 
 void main() {
@@ -822,35 +860,53 @@ void main() {
   // Held still, the light rests on one chosen moment.
   float t = mix(STILL, uTime, uDrift);
 
-  // The room: sun by the window at the upper left, shade towards the lower right.
-  float along = dot(q, vec2(0.76, 0.65)) + 0.1 * (vnoise(q * 1.3 + 2.0) - 0.5);
-  float room = smoothstep(-0.2, 1.15, along);
+  // The room: warm golden sun pouring from the upper-left window, deepening toward lower right.
+  float along = dot(q, vec2(0.76, 0.65));
+  float room = smoothstep(-0.28, 1.16, along);
 
-  // The tree outside: gentle afternoon gusts swell in from the upper-left window
-  // (shared with desk.ts petals & steam), swaying branches and fluttering leaves.
-  float g = pow(0.5 + 0.5 * sin(t * 0.42 + 0.6 * sin(t * 0.17)), 2.2);
-  vec2 breeze = vec2(0.78, 0.62) * (0.065 * g + 0.026 * sin(t * 0.85) * (0.35 + 0.65 * g));
-  vec2 sway = vec2(
-    0.072 * sin(t * 0.52) + 0.034 * sin(t * 0.31 + 1.7),
-    0.056 * cos(t * 0.44) + 0.026 * sin(t * 0.27 + 0.8)
-  ) + breeze;
-  vec2 p = q * 1.9 - sway;
-  float flutter = 0.055 * t + 0.12 * sin(t * 1.15) * g;
-  vec2 warp = vec2(
-    fbm(p * 0.85 + vec2(flutter * 0.45, flutter * 0.65)),
-    fbm(p * 0.85 + vec2(5.2, 1.3) - vec2(flutter * 0.55, -flutter * 0.3))
-  ) - 0.5;
-  vec2 pp = p + (0.64 + 0.14 * g) * warp;
-  float canopy = fbm(pp * 1.15 + 3.1 - breeze * 0.4);
-  float leaves = fbm(pp * 3.3 + 0.95 * warp + vec2(11.0 - flutter * 0.4, flutter * 0.95));
-  float cover = smoothstep(0.43, 0.6, canopy * 0.64 + leaves * 0.36);
-  float discs = sunDiscs(pp * 2.7 + 0.45 * warp + vec2(flutter * 0.35, flutter * 0.2));
-  cover *= 1.0 - 0.72 * discs;
-  // More of the tree towards the top of the window, open sun near its foot.
-  cover *= 0.55 + 0.45 * smoothstep(0.75, -0.55, q.y + 0.25 * q.x);
+  // Shared afternoon gust curve (synced with desk.ts petals & coffee steam).
+  float gust = pow(0.5 + 0.5 * sin(t * 0.42 + 0.6 * sin(t * 0.17)), 2.2);
+  vec2 gustVec = vec2(0.78, 0.62) * gust;
 
-  float sun = (1.0 - room) * (1.0 - 0.8 * cover);
-  outColor = vec4(1.0 - sun);
+  // Physical solar-aperture penumbra (theta_sun = 0.53 deg -> penumbra radius ~ D * 0.0046)
+  // over 3 real botanical silhouette plates (R near ~1.4 m, G mid ~2.6 m, B far ~4.5 m)
+  // packed into public/textures/canopy.png. Keeps the entire viewport inside one unique
+  // botanical frame from mobile portrait through 32:9 ultrawide with large sunlit pools.
+  float focus = smoothstep(0.75, -0.6, q.y + 0.28 * q.x);
+  float halfW = (0.5 * vp.x) / (uUnit * 588.0);
+  float sx = min(0.42, 0.43 / max(halfW, 0.001));
+  float sy = min(0.50, sx * 1.18);
+
+  // Plane 0 (R): closer courtyard boughs (D ~ 1.4 m) — realistic ~6-8 cm leaves & ~6.5 mm penumbra.
+  float ang0 = 0.022 * sin(t * 0.52) + 0.013 * sin(t * 1.04 + 0.5) * (0.35 + 0.65 * gust);
+  vec2 drift0 = gustVec * 0.020 + vec2(0.006 * sin(t * 0.44), 0.0045 * cos(t * 0.37));
+  vec2 uv0 = rigidSway(q * vec2(sx, sy) + vec2(0.50, 0.43), vec2(-0.10, -0.08), ang0, drift0);
+  float near = sampleSolarPenumbra(uv0, mix(0.0115, 0.0058, focus), mix(1.75, 0.95, focus)).r;
+
+  // Plane 1 (G): midground canopy (D ~ 2.6 m) — distinct pivot, slower period, ~12 mm penumbra.
+  float ang1 = 0.015 * sin(t * 0.36 + 1.9) + 0.008 * sin(t * 0.74 + 2.3) * (0.3 + 0.7 * gust);
+  vec2 drift1 = gustVec * 0.012 + vec2(0.0042 * sin(t * 0.30 + 2.1), 0.0032 * cos(t * 0.26 + 1.2));
+  vec2 uv1 = rigidSway(q * vec2(sx * 0.97, sy * 0.98) + vec2(0.50, 0.50), vec2(1.12, -0.14), ang1, drift1);
+  float mid = sampleSolarPenumbra(uv1, mix(0.018, 0.0105, focus), mix(2.45, 1.70, focus)).g;
+
+  // Plane 2 (B): far outer crown (D ~ 4.5 m) — slowest gentle parallax, ~21 mm bokeh penumbra.
+  float ang2 = 0.009 * sin(t * 0.23 + 4.1);
+  vec2 drift2 = gustVec * 0.0065 + vec2(0.003 * sin(t * 0.19 + 3.7), 0.0024 * cos(t * 0.17 + 2.5));
+  vec2 uv2 = rigidSway(q * vec2(sx * 0.94, sy * 0.95) + vec2(0.50, 0.52), vec2(-0.18, 1.10), ang2, drift2);
+  float far = sampleSolarPenumbra(uv2, mix(0.028, 0.0185, focus), mix(3.10, 2.45, focus)).b;
+
+  // Physical multiplicative light transmission (~1.3 stops dynamic range on oak after film curve,
+  // cushioned to ~0.55 stops on open reading paper via SHADE_EASE).
+  float t0 = 1.0 - smoothstep(0.06, 0.68, near) * mix(0.38, 0.65, focus);
+  float t1 = 1.0 - smoothstep(0.06, 0.68, mid) * mix(0.42, 0.58, focus);
+  float t2 = 1.0 - smoothstep(0.08, 0.70, far) * 0.48;
+  float foliageSun = t0 * t1 * t2;
+
+  float sun = (1.0 - room * 0.74) * foliageSun;
+  float shade = clamp(1.0 - sun, 0.0, 1.0);
+  // Bright aligned openings through the leaves produce warm golden-hour optical bloom.
+  float bloom = clamp(pow(sun, 1.5) * 1.42, 0.0, 1.0);
+  outColor = vec4(shade, bloom, 0.0, 1.0);
 }
 `;
 
@@ -902,7 +958,9 @@ float cupGlow(vec2 l, float t) {
 
 void main() {
   vec2 css = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y) / uDpr;
-  float shade = texture(uShade, vUV).r;
+  vec2 sh0 = texture(uShade, vUV).rg;
+  float shade = sh0.r;
+  float bloom = sampleBloom(uShade, vUV, sh0.g);
 
   float W = uGeo.z * uUnit;
   float H = uGeo.w * uUnit;
@@ -925,14 +983,21 @@ void main() {
     }
     spared += share * covR;
   }
-  float a = VEIL * shade * (1.0 - spared);
-  vec3 rgb = UMBER * a;
+  // Composite warm soft-focus bloom over the sepia-umber shade veil.
+  // Strictly valid premultiplied RGBA (0 <= rgb <= a <= 1) so no browser clamps
+  // highlights and flat DOM handoff matches LEAF_FS bit-for-bit.
+  float aS = VEIL * shade * (1.0 - spared);
+  vec3 cS = UMBER * aS;
+  float aB = komorebiGlowA(bloom, shade, spared);
+  vec3 cB = komorebiGlowCol(bloom) * aB;
+  vec3 rgb = cB + cS * (1.0 - aB);
+  float a = aB + aS * (1.0 - aB);
 
   if (uCup.z > 0.0) {
     float t = mix(STILL, uTime, uDrift);
     // The cup stands in the sun: its light fades with the shade.
     float g = cupGlow((css - uCup.xy) / (uUnit * max(uCup.w, 1.0)), t) * uCup.z * (1.0 - shade);
-    rgb += vec3(1.0, 0.82, 0.5) * g * 0.34;
+    rgb += vec3(1.0, 0.84, 0.54) * g * 0.36;
   }
 
   float n = (ign(gl_FragCoord.xy) - 0.5) / 255.0;

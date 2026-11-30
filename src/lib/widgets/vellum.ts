@@ -54,7 +54,7 @@ export const vellum: Maker = (host) => {
       turn.x = goal();
       turn.v = 0;
     }
-    sound.play("petal");
+    sound.play("card");
     host.wake();
   }
   const tap = tapper(toggle);

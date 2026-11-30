@@ -356,7 +356,7 @@ export const forwardPass: Maker = (host) => {
     backTarget = target;
     statusNote = `backprop · ${candidateName(target)} · loss ${lossBefore.toFixed(2)} → ${lossAfter.toFixed(2)}`;
     statusUntil = now + 7.5;
-    if (host.audible()) sound.play("pop");
+    if (host.audible()) sound.play("mark");
 
     // Start the confirmation forward pass right as the backward wave finishes reaching inputs.
     const fwdDelay = host.reduced() ? 0 : BACKPROP_DUR * 0.92;

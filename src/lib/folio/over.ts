@@ -61,6 +61,8 @@ const UNIT_BLUR = 5;
 const UNIT_LEAF = 6;
 /** For making and filling textures, so that no unit above loses what is bound to it. */
 const UNIT_SCRATCH = 7;
+/** 3-plane seamless botanical tree-canopy gobo (R near, G mid, B far) with mipmaps. */
+const UNIT_CANOPY = 8;
 
 /** spare: the share of the room's shade this paper is spared (see LIGHT_FS). */
 export type OverFace = { paper: number; seed: number; ink: string | null; spare: number };
@@ -208,7 +210,7 @@ function reach(s: OverScene, unit: number, vw: number, vh: number, leaf: Float64
   cast[3] = sy1 + SUN_Y * zMax * unit + 2;
 }
 
-export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
+export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanopy?: () => void): Over {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
     premultipliedAlpha: true,
@@ -248,13 +250,40 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   gl.uniform1i(composite.loc.uSrc, UNIT_CAST);
   const paste = createProgram(gl, FULLSCREEN_VS, PASTE_FS, { aPos: 0 }, ["uSrc", "uOrigin"]);
   gl.uniform1i(paste.loc.uSrc, UNIT_LEAF);
-  const shade = createProgram(gl, FULLSCREEN_VS, SHADE_FS, { aPos: 0 });
+  const shade = createProgram(gl, FULLSCREEN_VS, SHADE_FS, { aPos: 0 }, ["uCanopy"]);
+  gl.uniform1i(shade.loc.uCanopy, UNIT_CANOPY);
   const lightProg = createProgram(gl, FULLSCREEN_VS, LIGHT_FS, { aPos: 0 }, ["uShade", "uGeo", "uEase", "uFold", "uCurl", "uCup"]);
   gl.uniform1i(lightProg.loc.uShade, UNIT_SHADE);
   const tri = fullscreenTriangle(gl);
   const fiberTex = fiberTexture(gl, fiber, FIBER_SIZE);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, fiberTex);
+
+  const canopyTex = gl.createTexture();
+  if (!canopyTex) throw new Error("folio: cannot create canopy gobo");
+  gl.activeTexture(gl.TEXTURE0 + UNIT_CANOPY);
+  gl.bindTexture(gl.TEXTURE_2D, canopyTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  let canopyDirty = false;
+  let disposed = false;
+  if (typeof Image !== "undefined") {
+    const canopyImg = new Image();
+    canopyImg.decoding = "async";
+    canopyImg.onload = () => {
+      if (disposed || gl.isContextLost()) return;
+      gl.activeTexture(gl.TEXTURE0 + UNIT_CANOPY);
+      gl.bindTexture(gl.TEXTURE_2D, canopyTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canopyImg);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      canopyDirty = true;
+      onCanopy?.();
+    };
+    canopyImg.src = "/textures/canopy.png?v=2";
+  }
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
   const maxAniso = aniso ? Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number) : 0;
   const samples = Math.min(LEAF_SAMPLES, gl.getParameter(gl.MAX_SAMPLES) as number);
@@ -431,7 +460,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       const sh = Math.max(1, Math.ceil(h / SHADE_DIV));
       if (!shadeTarget || shadeTarget.w !== sw || shadeTarget.h !== sh) {
         if (shadeTarget) dropTarget(shadeTarget);
-        shadeTarget = makeTarget(sw, sh, gl.R8, UNIT_SHADE);
+        shadeTarget = makeTarget(sw, sh, gl.RG8, UNIT_SHADE);
       }
     },
 
@@ -503,9 +532,10 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       key[n++] = light.cup.y;
       key[n++] = light.cup.amount;
       key[n++] = light.cup.radius;
-      let same = !s && !hadLeaf && !due;
+      let same = !s && !hadLeaf && !due && !canopyDirty;
       for (let i = 0; same && i < n; i++) same = key[i] === shown[i];
       if (same) return false;
+      canopyDirty = false;
       shown.set(key);
       hadLeaf = !!s;
       gl.disable(gl.DEPTH_TEST);
@@ -718,6 +748,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
 
     lost: () => gl.isContextLost(),
     dispose() {
+      disposed = true;
       // Keep the context alive: a remount (React strict mode, fast refresh)
       // asks the same canvas for its context again.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

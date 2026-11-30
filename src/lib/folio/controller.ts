@@ -119,10 +119,10 @@ type FacePlan = { x: number; clip: string | null; live: boolean };
 
 /**
  * How much of the room's shade each paper is spared (see LIGHT_FS). The card
- * takes almost all of it, like the oak around it; the white sheets keep
- * more of their tone.
+ * takes almost all of the dappled komorebi, like the oak around it; the inner
+ * cotton sheets cushion the shadow contrast so typography stays effortless to read.
  */
-const SHADE_EASE: readonly number[] = [0.1, 0.4, 0.44];
+const SHADE_EASE: readonly number[] = [0.14, 0.52, 0.56];
 
 const DIAG = { x: -0.6, y: -0.8 };
 
@@ -163,7 +163,7 @@ export function mountFolio(root: HTMLElement): () => void {
     const fiber = makeFiberMap();
     under = createUnder(underCanvas, fiber);
     try {
-      over = createOver(overCanvas, fiber);
+      over = createOver(overCanvas, fiber, () => requestFrame());
     } catch (err) {
       console.warn(err);
       over = null;
