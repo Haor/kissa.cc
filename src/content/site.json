@@ -40,7 +40,7 @@
       { "page": "04", "title": "GitHub", "face": "p4" },
       { "page": "05", "title": "Hugging Face", "face": "p5" },
       { "page": "06", "title": "Steam", "face": "p6" },
-      { "page": "07", "title": "Works", "face": "p7" },
+      { "page": "07", "title": "Projects", "face": "p7" },
       { "page": "08", "title": "Gear", "face": "p8" },
       { "page": "09", "title": "Notes", "face": "p9" },
       { "page": "10", "title": "Contact", "face": "p10" }
@@ -149,12 +149,22 @@
     "auto": "AUTO",
     "playing": "PLAYING",
     "cleared": "page cleared",
+    "hi": "HI",
+    "gameOver": "GAME OVER",
+    "retry": "press to retry",
+    "newBest": "new best",
+    "bossMaodou": "maodou",
+    "bossMao2nd": "mao2nd",
+    "bossDuo": "maodou & mao2nd",
+    "powerSpread": "spread",
+    "powerPierce": "pierce",
+    "powerSlow": "slow",
     "prev": "← Prev",
     "page": "06",
     "next": "Next →"
   },
   "works": {
-    "folio": "07 · works",
+    "folio": "07 · projects",
     "intro": "Small tools built mostly to scratch an itch.",
     "projects": [
       {

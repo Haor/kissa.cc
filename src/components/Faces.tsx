@@ -179,7 +179,7 @@ function Platform({
 function Works() {
   const { works } = site;
   return (
-    <section className="face" data-face="p7" data-paper="ivory" data-side="left" id="p7" aria-label="Page 07, selected works and friends">
+    <section className="face" data-face="p7" data-paper="ivory" data-side="left" id="p7" aria-label="Page 07, projects and friends">
       <p className="pagehead">{works.folio}</p>
       <p className="intro">{works.intro}</p>
       <ol className="works">

@@ -114,7 +114,7 @@ const PAGE_LABELS = [
   "GitHub",
   "Hugging Face",
   "Steam",
-  "selected works and friends",
+  "projects and friends",
   "gear",
   "notes",
   "contact",

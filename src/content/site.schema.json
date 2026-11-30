@@ -953,6 +953,16 @@
         "auto",
         "playing",
         "cleared",
+        "hi",
+        "gameOver",
+        "retry",
+        "newBest",
+        "bossMaodou",
+        "bossMao2nd",
+        "bossDuo",
+        "powerSpread",
+        "powerPierce",
+        "powerSlow",
         "prev",
         "page",
         "next"
@@ -1045,6 +1055,86 @@
           ],
           "description": "Shown between two waves."
         },
+        "hi": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Label of the reader's best score, shown beside the score during a run. ASCII only."
+        },
+        "gameOver": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Printed on the field when the last nib is spent. ASCII only."
+        },
+        "retry": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Under it: how to start another run. ASCII only."
+        },
+        "newBest": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Added when the run beat the best score. ASCII only."
+        },
+        "bossMaodou": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name announced when the first cat comes on. ASCII only."
+        },
+        "bossMao2nd": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Name announced when the second cat comes on. ASCII only."
+        },
+        "bossDuo": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Announced when both cats come on together. ASCII only."
+        },
+        "powerSpread": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown under the field while the nib throws three drops at a time. ASCII only."
+        },
+        "powerPierce": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown while its drops go through what they hit. ASCII only."
+        },
+        "powerSlow": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown while the other side moves slowly. ASCII only."
+        },
         "prev": {
           "allOf": [
             {
@@ -1073,7 +1163,7 @@
     },
     "works": {
       "type": "object",
-      "description": "Page 07: selected works and friends.",
+      "description": "Page 07: projects and friends.",
       "required": [
         "folio",
         "intro",
