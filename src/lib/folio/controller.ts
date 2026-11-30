@@ -1008,11 +1008,11 @@ export function mountFolio(root: HTMLElement): () => void {
     if (active) {
       requestFrame();
     } else if (over && !reduced) {
-      // The light keeps drifting, slowly, while nothing else moves.
+      // The window tree shadows keep drifting smoothly (~30 fps at 1/4 res) while the book rests.
       idleTimer = window.setTimeout(() => {
         idleTimer = 0;
         requestFrame();
-      }, 66);
+      }, 33);
     }
   }
 
@@ -1327,23 +1327,47 @@ export function mountFolio(root: HTMLElement): () => void {
 
   let wheelAcc = 0;
   let wheelLast = 0;
+  let wheelAt = 0;
+  let wheelDir = 0;
+  let wheelLow = Infinity;
   let wheelLocked = false;
   function onWheel(e: WheelEvent): void {
     if (e.ctrlKey) return;
     e.preventDefault();
     const now = performance.now();
-    if (now - wheelLast > 240) {
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * k;
+    const ad = Math.abs(d);
+    const dir = Math.sign(d);
+
+    if (now - wheelLast > 130) {
+      // Clean pause between gestures.
       wheelAcc = 0;
       wheelLocked = false;
+      wheelLow = Infinity;
+    } else if (wheelLocked) {
+      // macOS trackpads emit a long decaying inertia tail; unlock immediately if
+      // the reader reverses direction or starts a fresh swipe (sharp acceleration
+      // after the previous gesture decayed) without needing to move the pointer.
+      const reversed = dir !== 0 && dir !== wheelDir && ad >= 4 && now - wheelAt > 220;
+      const freshSwipe = now - wheelAt > 320 && wheelLow <= 6 && ad >= 7 && ad > wheelLow * 1.9;
+      if (reversed || freshSwipe) {
+        wheelAcc = 0;
+        wheelLocked = false;
+        wheelLow = Infinity;
+      } else if (ad > 0) {
+        wheelLow = Math.min(wheelLow, ad);
+      }
     }
     wheelLast = now;
     if (wheelLocked || dragInfo || pan) return;
-    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * k;
     wheelAcc += d;
     if (Math.abs(wheelAcc) > 34) {
       wheelLocked = true;
-      step(wheelAcc > 0 ? 1 : -1);
+      wheelAt = now;
+      wheelDir = Math.sign(wheelAcc);
+      wheelLow = Math.max(ad, 1);
+      step(wheelDir > 0 ? 1 : -1);
     }
   }
 
@@ -1548,7 +1572,7 @@ export function mountFolio(root: HTMLElement): () => void {
   root.addEventListener("pointerover", onOver);
   root.addEventListener("click", onClickCapture, true);
   root.addEventListener("click", onClick);
-  root.addEventListener("wheel", onWheel, { passive: false });
+  window.addEventListener("wheel", onWheel, { passive: false, capture: true });
   root.addEventListener("folio:ink", onInkChange);
   root.addEventListener("folio:goto", onGoto);
   root.addEventListener("scroll", onScroll);
@@ -1573,7 +1597,7 @@ export function mountFolio(root: HTMLElement): () => void {
     root.removeEventListener("pointerover", onOver);
     root.removeEventListener("click", onClickCapture, true);
     root.removeEventListener("click", onClick);
-    root.removeEventListener("wheel", onWheel);
+    window.removeEventListener("wheel", onWheel, { capture: true });
     root.removeEventListener("folio:ink", onInkChange);
     root.removeEventListener("folio:goto", onGoto);
     root.removeEventListener("scroll", onScroll);

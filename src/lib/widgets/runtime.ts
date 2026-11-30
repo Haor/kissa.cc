@@ -37,7 +37,7 @@ export type Widget = {
   frame(d: Draw, t: number, dt: number): number | null;
   pointer?(kind: "enter" | "move" | "leave" | "down" | "up", p: Point, e: PointerEvent): void;
   /** A [data-act] control on the same face was pressed. */
-  act?(name: string): void;
+  act?(name: string, e?: MouseEvent, el?: HTMLElement): void;
   /**
    * The face is leaving the table (its print is about to be taken): bring a
    * passing motion to its end. Return true if that changed what is drawn.
@@ -221,7 +221,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
 
   function onAct(e: MouseEvent): void {
     const el = (e.target as Element | null)?.closest<HTMLElement>("[data-act]");
-    if (el && live) widget.act?.(el.dataset.act ?? "");
+    if (el && live) widget.act?.(el.dataset.act ?? "", e, el);
   }
 
   const observer = new ResizeObserver(() => {

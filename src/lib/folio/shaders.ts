@@ -402,10 +402,11 @@ void main() {
         seed = uCurl.w;
       } else {
         // The page a lifted leaf uncovers lies in its shade, deepest by the
-        // fold. Bare table gets none of this: it would end on the outline of
-        // a page that is no longer there, as a hard line across the oak. The
-        // soft shadow the leaf casts (over.ts) is all the table needs.
-        under = info.x * 0.2 * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
+        // fold. The shade vanishes smoothly as the curl flattens (uCurlR -> 0),
+        // so the spine never flashes from dark to light when the turn finishes.
+        // Bare table gets none of this: it would end on the outline of a page
+        // that is no longer there, as a hard line across the oak.
+        under = info.x * 0.2 * smoothstep(0.0, 9.0, uCurlR) * exp(-max(d - 0.7 * uCurlR, 0.0) / (0.75 * uCurlR + 7.0));
       }
     }
     if (present > 0.5) {
@@ -600,7 +601,9 @@ void main() {
   float gSide = up ? uDir : -uDir;
   float own = gSide > 0.0 ? uStacks.y : uStacks.x;
   c *= mix(1.0, gutterShade(vP.x, gSide, uOpen, own, uStacks.x + uStacks.y - own), gutterMask);
-  float edge = min(min(fp.x, uGeo.z - fp.x), min(fp.y, uGeo.w - fp.y));
+  // Open sheets are sewn along vP.x = 0, so only the three cut edges darken (matching UNDER_FS).
+  float spineEdge = uOpen < 0.5 ? vP.x : uGeo.z;
+  float edge = min(min(spineEdge, uGeo.z - vP.x), min(vP.y, uGeo.w - vP.y));
   c *= edgeShade(edge);
 
   vec3 s = toSrgb(c);
@@ -736,15 +739,25 @@ void main() {
   float along = dot(q, vec2(0.76, 0.65)) + 0.1 * (vnoise(q * 1.3 + 2.0) - 0.5);
   float room = smoothstep(-0.2, 1.15, along);
 
-  // The tree outside: branches sway as a whole, leaves flutter on their own.
-  vec2 sway = 0.03 * vec2(sin(t * 0.23) + 0.5 * sin(t * 0.131 + 1.7), cos(t * 0.19) + 0.5 * sin(t * 0.117));
-  vec2 p = q * 1.9 + sway;
-  vec2 warp = vec2(fbm(p * 0.85 + vec2(0.0, t * 0.021)), fbm(p * 0.85 + vec2(5.2, 1.3) - vec2(t * 0.017, 0.0))) - 0.5;
-  vec2 pp = p + 0.62 * warp;
-  float canopy = fbm(pp * 1.15 + 3.1);
-  float leaves = fbm(pp * 3.3 + 0.9 * warp + vec2(11.0, t * 0.03));
+  // The tree outside: gentle afternoon gusts swell in from the upper-left window
+  // (shared with desk.ts petals & steam), swaying branches and fluttering leaves.
+  float g = pow(0.5 + 0.5 * sin(t * 0.42 + 0.6 * sin(t * 0.17)), 2.2);
+  vec2 breeze = vec2(0.78, 0.62) * (0.065 * g + 0.026 * sin(t * 0.85) * (0.35 + 0.65 * g));
+  vec2 sway = vec2(
+    0.072 * sin(t * 0.52) + 0.034 * sin(t * 0.31 + 1.7),
+    0.056 * cos(t * 0.44) + 0.026 * sin(t * 0.27 + 0.8)
+  ) + breeze;
+  vec2 p = q * 1.9 - sway;
+  float flutter = 0.055 * t + 0.12 * sin(t * 1.15) * g;
+  vec2 warp = vec2(
+    fbm(p * 0.85 + vec2(flutter * 0.45, flutter * 0.65)),
+    fbm(p * 0.85 + vec2(5.2, 1.3) - vec2(flutter * 0.55, -flutter * 0.3))
+  ) - 0.5;
+  vec2 pp = p + (0.64 + 0.14 * g) * warp;
+  float canopy = fbm(pp * 1.15 + 3.1 - breeze * 0.4);
+  float leaves = fbm(pp * 3.3 + 0.95 * warp + vec2(11.0 - flutter * 0.4, flutter * 0.95));
   float cover = smoothstep(0.43, 0.6, canopy * 0.64 + leaves * 0.36);
-  float discs = sunDiscs(pp * 2.7 + 0.4 * warp + vec2(t * 0.012, 0.0));
+  float discs = sunDiscs(pp * 2.7 + 0.45 * warp + vec2(flutter * 0.35, flutter * 0.2));
   cover *= 1.0 - 0.72 * discs;
   // More of the tree towards the top of the window, open sun near its foot.
   cover *= 0.55 + 0.45 * smoothstep(0.75, -0.55, q.y + 0.25 * q.x);

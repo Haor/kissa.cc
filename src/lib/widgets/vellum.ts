@@ -59,9 +59,9 @@ export const vellum: Maker = (host) => {
   }
   const tap = tapper(toggle);
 
-  /** Registration ticks in the four corners, and the small print. alpha scales the ink. */
+  /** Front of the specimen proof card: crop marks, millimeter ruler ticks, 6-step ink density strip, and micro print. */
   function printed(ctx: CanvasRenderingContext2D, alpha: number): void {
-    ctx.fillStyle = ink(0.3 * alpha);
+    ctx.fillStyle = ink(0.32 * alpha);
     const inset = 5;
     const leg = 4;
     for (const [x, y, sx, sy] of [
@@ -73,10 +73,64 @@ export const vellum: Maker = (host) => {
       ctx.fillRect(Math.min(x, x + sx * leg), y - 0.2, leg, 0.4);
       ctx.fillRect(x - 0.2, Math.min(y, y + sy * leg), 0.4, leg);
     }
-    ctx.font = typeFont(5.4);
+
+    // Subtle hairline top rule and fine printmaker's millimeter ticks along the upper edge.
+    ctx.fillStyle = ink(0.14 * alpha);
+    ctx.fillRect(17, 17.5, SW - 30, 0.4);
+    for (let x = 20; x <= SW - 16; x += 6) {
+      const tall = (x - 20) % 24 === 0 ? 3.2 : 1.7;
+      ctx.fillStyle = ink((tall > 2 ? 0.24 : 0.14) * alpha);
+      ctx.fillRect(x, 17.5 - tall, 0.35, tall);
+    }
+
+    // Top-right micro registration crosshair.
+    ctx.strokeStyle = ink(0.26 * alpha);
+    ctx.lineWidth = 0.4;
+    const rx = SW - 20;
+    const ry = 10.5;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+    ctx.moveTo(rx - 3.8, ry);
+    ctx.lineTo(rx + 3.8, ry);
+    ctx.moveTo(rx, ry - 3.8);
+    ctx.lineTo(rx, ry + 3.8);
+    ctx.stroke();
+
+    // Six-step monochrome ink tonal proof bar (oat -> espresso), right of centre.
+    const swX = 114;
+    const swY = 26;
+    const swS = 7.2;
+    const swGap = 3.2;
+    const tones = [0.08, 0.18, 0.32, 0.48, 0.66, 0.84];
+    for (let i = 0; i < tones.length; i++) {
+      const bx = swX + i * (swS + swGap);
+      ctx.fillStyle = ink(tones[i] * alpha);
+      ctx.fillRect(bx, swY, swS, swS);
+      ctx.strokeStyle = ink(0.18 * alpha);
+      ctx.lineWidth = 0.35;
+      ctx.strokeRect(bx + 0.15, swY + 0.15, swS - 0.3, swS - 0.3);
+    }
+
+    // Left specimen label + subtle baseline divider + folio code.
+    ctx.font = typeFont(6.2, "bold");
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = ink(0.4 * alpha);
-    tracked(ctx, print, 17, SH - 9.5, 0.7, "left");
+    ctx.fillStyle = ink(0.58 * alpha);
+    tracked(ctx, print.toUpperCase(), 17, 31.8, 0.9, "left");
+
+    ctx.font = typeFont(4.8);
+    ctx.fillStyle = ink(0.38 * alpha);
+    tracked(ctx, "kissa press · proof", 17, SH - 10, 0.55, "left");
+
+    // Tiny dotted peel hint near the lower-right corner.
+    ctx.save();
+    ctx.strokeStyle = ink(0.2 * alpha);
+    ctx.lineWidth = 0.45;
+    ctx.setLineDash([1.6, 1.8]);
+    ctx.beginPath();
+    ctx.moveTo(SW - 16, SH - 5.5);
+    ctx.lineTo(SW - 5.5, SH - 16);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** What is written on the page under the slip. */
@@ -186,9 +240,10 @@ export const vellum: Maker = (host) => {
       if (down.length > 2) {
         const body = pathOf(down);
         castShadow(ctx, body, "rgba(60, 38, 14, 0.22)", 4.5 * px, 0.8 * px, 1.4 * px);
-        ctx.fillStyle = "rgba(247, 241, 231, 0.82)";
+        // Opaque warm cotton specimen paper so the note underneath stays hidden until peeled back.
+        ctx.fillStyle = "rgb(248, 243, 234)";
         ctx.fill(body);
-        ctx.strokeStyle = ink(0.12);
+        ctx.strokeStyle = ink(0.13);
         ctx.lineWidth = 0.5;
         ctx.stroke(body);
         ctx.save();
@@ -205,14 +260,14 @@ export const vellum: Maker = (host) => {
         const flap = pathOf(back);
         const high = smooth(0, 0.3, k);
         castShadow(ctx, flap, "rgba(84, 50, 18, 0.34)", (3 + 6 * high) * px, (1.2 + 2.4 * high) * px, (1.8 + 3.2 * high) * px);
-        ctx.fillStyle = "rgba(249, 244, 235, 0.8)";
+        ctx.fillStyle = "rgb(249, 245, 237)";
         ctx.fill(flap);
         ctx.save();
         ctx.clip(flap);
-        // Its print shows through from behind, the wrong way round.
+        // A faint ghost of the slip's own front print shows on the reverse side.
         ctx.save();
         turnOver(ctx, fold);
-        printed(ctx, 0.6);
+        printed(ctx, 0.22);
         ctx.restore();
         // The sheet rolls over the crease: lit along it, shaded just behind.
         const far = { x: fold.at.x - n.x * 15, y: fold.at.y - n.y * 15 };

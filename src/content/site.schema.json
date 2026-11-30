@@ -1277,38 +1277,41 @@
         },
         "tag": {
           "type": "object",
-          "description": "The inspection tag hung in the upper corner of the page.",
+          "description": "Two-sided kraft equipment tag hung in the upper corner of the page.",
           "required": [
             "head",
             "line",
-            "stamp"
+            "code",
+            "backHead",
+            "backLine",
+            "backFoot"
           ],
           "additionalProperties": false,
           "properties": {
             "head": {
-            "allOf": [
-              {
-                "$ref": "#/definitions/text"
-              }
-            ],
-            "description": "Large line on the tag, e.g. \"GEAR\". Capitals; at most 6 characters."
-          },
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Large line on the front of the tag, e.g. \"GEAR\"."
+            },
             "line": {
-            "allOf": [
-              {
-                "$ref": "#/definitions/text"
-              }
-            ],
-            "description": "Small line under it, e.g. \"INSPECTED\". At most 10 characters."
-          },
-            "stamp": {
-            "allOf": [
-              {
-                "$ref": "#/definitions/text"
-              }
-            ],
-            "description": "What the stamp prints in the sign-off box, e.g. \"OK ✓\". At most 5 characters."
-          }
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Small line under it, e.g. \"DAILY KIT\"."
+            },
+            "code": {
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Tag number inside the front frame, e.g. \"NO. 08\"."
+            },
+            "backHead": {
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Owner heading on the reverse of the tag, e.g. \"KISSA\"."
+            },
+            "backLine": {
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Care note on the reverse of the tag, e.g. \"HANDLE WITH CARE\"."
+            },
+            "backFoot": {
+              "allOf": [{ "$ref": "#/definitions/text" }],
+              "description": "Small footer line on the reverse of the tag, e.g. \"KEEP DRY · SZ\"."
+            }
           }
         },
         "groups": {
@@ -1370,6 +1373,8 @@
         "intro",
         "label",
         "undo",
+        "save",
+        "saved",
         "clear",
         "prev",
         "page",
@@ -1392,6 +1397,12 @@
           "description": "What the page is for (aria-label of the drawing surface)."
         },
         "undo": {
+          "$ref": "#/definitions/text"
+        },
+        "save": {
+          "$ref": "#/definitions/text"
+        },
+        "saved": {
           "$ref": "#/definitions/text"
         },
         "clear": {

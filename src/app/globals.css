@@ -1066,9 +1066,24 @@ html.js .face[data-face="cover"] {
 }
 
 .pad-tools {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
   padding: calc(var(--u) * 12) 0 calc(var(--u) * 20);
+}
+
+.pad-tools > :first-child {
+  justify-self: start;
+}
+
+.pad-tools > .act--save {
+  justify-self: center;
+  min-width: 8ch;
+  text-align: center;
+}
+
+.pad-tools > :last-child {
+  justify-self: end;
 }
 
 /* ----------------------------------------------------------- page 10 */

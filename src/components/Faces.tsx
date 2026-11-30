@@ -265,6 +265,9 @@ function Notes() {
         <button type="button" className="act" data-act="undo">
           {notes.undo}
         </button>
+        <button type="button" className="act act--save" data-act="save">
+          {notes.save}
+        </button>
         <button type="button" className="act" data-act="clear">
           {notes.clear}
         </button>

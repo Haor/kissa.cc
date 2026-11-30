@@ -202,8 +202,15 @@
   "gear": {
     "folio": "08 · gear",
     "intro": "The hardware bridging the desk, the lens and the virtual world.",
-    "tagLabel": "A kraft inspection tag on a cotton string; brush it to make it swing, press it to stamp it",
-    "tag": { "head": "GEAR", "line": "INSPECTED", "stamp": "OK ✓" },
+    "tagLabel": "A two-sided kraft equipment tag on a cotton string; brush it to make it swing, press it to flip it over",
+    "tag": {
+      "head": "GEAR",
+      "line": "DAILY KIT",
+      "code": "NO. 08",
+      "backHead": "KISSA",
+      "backLine": "HANDLE WITH CARE",
+      "backFoot": "KEEP DRY · SZ"
+    },
     "groups": [
       {
         "label": "Workstation",
@@ -240,6 +247,8 @@
     "intro": "A blank page for the afternoon — sketch something, or just pause.",
     "label": "A dot-grid page to draw on with the mouse or a finger; a small cat is already sketched in its lower corner",
     "undo": "Undo",
+    "save": "Save",
+    "saved": "Saved ✓",
     "clear": "Clear",
     "prev": "← Prev",
     "page": "09",

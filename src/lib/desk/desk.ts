@@ -82,10 +82,13 @@ const PETAL_GAP = 16;
 const SWEEP = 1800;
 const PEN_LEN = 270;
 const PEN_R = 5.2;
-/** Table kept in the pen's canvas around it, for its shadow: the widest one, of a pen held above the page. */
-const PEN_ROOM = 44;
-/** How a right-handed writer holds a pen: the nib pointing up-left (~10:20), barrel extending down-right. */
-const PEN_WRITE = -2.42;
+/** Table kept in the pen's canvas around it, wide enough for the standing pen's cast shadow. */
+const PEN_ROOM = 90;
+/** How a right-handed writer holds a pen: nib pointing up-left (~10:10), barrel extending down-right. */
+const PEN_WRITE = -2.52;
+/** Upright pitch (radians, ~55°) when held in the hand to write, and overhead camera height (units). */
+const PEN_PITCH_MAX = 0.96;
+const PEN_EYE = 1150;
 /** How far the cover card stands out past the pages of the open book. */
 const RIM = 2.5;
 /** How far into the page the point of a pen carried in from the table goes before it writes, and the hand speed (units a second) under which it comes down. */
@@ -132,6 +135,11 @@ function castShadow(s: Sprite, color: string, blur: number, dx: number, dy: numb
   ctx.strokeStyle = "#000";
   shape();
   ctx.restore();
+}
+
+/** Shared afternoon window gust wave (matches SHADE_FS in shaders.ts): 0 calm .. 1 gentle breeze swell. */
+function windowGust(tSec: number): number {
+  return Math.pow(0.5 + 0.5 * Math.sin(tSec * 0.42 + 0.6 * Math.sin(tSec * 0.17)), 2.2);
 }
 
 function hash(n: number): number {
@@ -537,12 +545,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
       ctx.restore();
     }
-    // Steam, seen from above: pale breath that widens and thins as it rises.
+    // Steam, seen from above: pale breath that widens, thins, and leans softly in the window breeze.
+    const gust = api.reduced() ? 0 : windowGust(performance.now() / 1000);
     for (const p of cup.puffs) {
       const k = (t - p.at) / p.life;
       if (k <= 0 || k >= 1) continue;
-      const x = p.x + (17 * k + 5 * Math.sin(k * 5 + p.drift)) * 1.2;
-      const y = p.y - 27 * k + 3.4 * Math.cos(k * 4 + p.drift);
+      const x = p.x + (17 * k + 5 * Math.sin(k * 5 + p.drift)) * (1.2 + 0.45 * gust) + SX * 10 * gust * k;
+      const y = p.y - 27 * k + 3.4 * Math.cos(k * 4 + p.drift) + SY * 8 * gust * k;
       const rad = 10 + 34 * k;
       const a = 0.17 * Math.sin(Math.PI * Math.pow(k, 0.7));
       const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
@@ -656,9 +665,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     placed: false,
     drawn: NaN,
     drawnLift: 0,
+    drawnPitch: 0,
     hintTimer: 0,
-    // 0 lying on the oak .. 1 held in the hand, above the book.
+    // 0 nib touching oak/paper .. 1 nib hovering above the page ready to write.
     lift: 0,
+    // 0 lying flat on the oak .. 1 pitched upright (~55°) in the writer's hand.
+    pitch: 0,
     // Carried over the book: it no longer slides on the table, its point follows the hand.
     carried: false,
     // Picked up with a tap while the notes page lies open: it stays in the
@@ -671,7 +683,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // The drawing its point is writing on, while it is.
     pad: null as HTMLCanvasElement | null,
     // Being put back down on the table.
-    glide: null as null | { from: Pose; to: Pose; lift: number; t: number; dur: number },
+    glide: null as null | { from: Pose; to: Pose; lift: number; pitch: number; t: number; dur: number },
   };
 
   type Stops = Array<[number, string]>;
@@ -716,6 +728,23 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const half = PEN_LEN / 2;
     const cone0 = half - PEN_POINT - PEN_CONE;
     const grip0 = cone0 - PEN_GRIP;
+    const pitch = pen.pitch;
+    const up = pen.lift;
+    const theta = pitch * PEN_PITCH_MAX;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    // Nib height above paper: 0 when touching paper (drawing or resting), ~11u when poised hovering.
+    const zNib = up * 11;
+
+    // Half-width of the pen at a point along its true 3D length (-half cap .. +half nib).
+    const radius = (x: number) =>
+      x <= cone0 ? PEN_R : x <= half - PEN_POINT ? mix(PEN_R, 1.7, (x - cone0) / PEN_CONE) : mix(1.7, 0.45, (x - (half - PEN_POINT)) / PEN_POINT);
+    // Overhead pinhole projection anchored at the nib (+half stays pinned at +half for any pitch).
+    const zAt = (x: number) => zNib + (half - x) * sinT;
+    const perspAt = (x: number) => PEN_EYE / (PEN_EYE - zAt(x));
+    const pxAt = (x: number) => half - (half - x) * cosT * perspAt(x);
+    const rAt = (x: number) => radius(x) * perspAt(x);
+
     const brass = cylinder(a, [124, 106, 78], [186, 166, 132], [224, 211, 184], 0.36);
     const walnut = cylinder(a, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
     const steel = cylinder(a, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
@@ -724,70 +753,142 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       for (const [t, c] of stops) g.addColorStop(t, c);
       return g;
     };
-    // Half-width of the pen at a point along it.
-    const radius = (x: number) =>
-      x <= cone0 ? PEN_R : x <= half - PEN_POINT ? mix(PEN_R, 1.7, (x - cone0) / PEN_CONE) : mix(1.7, 0.45, (x - (half - PEN_POINT)) / PEN_POINT);
+
     const outline = () => {
+      const pts: Array<[number, number]> = [];
+      const steps = 28;
+      for (let i = 0; i <= steps; i++) {
+        const x = mix(-half, cone0, i / steps);
+        pts.push([pxAt(x), rAt(x)]);
+      }
+      pts.push([pxAt(half - PEN_POINT), rAt(half - PEN_POINT)]);
+      pts.push([half, rAt(half)]);
+      const xCap = pxAt(-half);
+      const rCap = rAt(-half);
+      const capRx = Math.max(2.6 * (1 - pitch), rCap * sinT * 0.92);
       ctx.beginPath();
-      ctx.moveTo(-half + 2.6, -PEN_R);
-      ctx.lineTo(cone0, -PEN_R);
-      ctx.lineTo(half - PEN_POINT, -1.7);
-      ctx.lineTo(half, -0.45);
-      ctx.lineTo(half, 0.45);
-      ctx.lineTo(half - PEN_POINT, 1.7);
-      ctx.lineTo(cone0, PEN_R);
-      ctx.lineTo(-half + 2.6, PEN_R);
-      ctx.quadraticCurveTo(-half, PEN_R, -half, PEN_R - 2.6);
-      ctx.lineTo(-half, -PEN_R + 2.6);
-      ctx.quadraticCurveTo(-half, -PEN_R, -half + 2.6, -PEN_R);
+      ctx.moveTo(xCap + capRx * (1 - pitch), -rCap);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], -pts[i][1]);
+      for (let i = pts.length - 1; i >= 1; i--) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.lineTo(xCap + capRx * (1 - pitch), rCap);
+      if (pitch > 0.04) {
+        ctx.ellipse(xCap, 0, capRx, rCap, 0, Math.PI * 0.5, Math.PI * 1.5);
+      } else {
+        ctx.quadraticCurveTo(xCap, rCap, xCap, rCap - 2.6);
+        ctx.lineTo(xCap, -rCap + 2.6);
+        ctx.quadraticCurveTo(xCap, -rCap, xCap + 2.6, -rCap);
+      }
       ctx.closePath();
     };
-    ctx.rotate(a);
-    // It lies on the oak in the afternoon sun: a wide soft shadow down the
-    // light, a nearer one, and the close shade right under the barrel, all
-    // in the warm umber of the shadow of the book. Held above the page, its
-    // shadow falls farther off and softer, and the close shade is gone.
-    const up = pen.lift;
-    for (const [alpha, blur, reach] of [
-      [0.2 - 0.06 * up, 5.6 + 6 * up, 5 + 10.5 * up],
-      [0.27 - 0.14 * up, 2.2 + 4.2 * up, 2.3 + 9 * up],
-      [0.32 * (1 - up), 0.85 + 1.5 * up, 0.65 + 6 * up],
-    ]) {
-      castShadow(s, `rgba(${SHADOW}, ${alpha})`, blur, SX * reach, SY * reach, () => {
-        outline();
-        ctx.fill();
-      });
+
+    // 1. Cast shadow on the oak / paper:
+    // Flat on the table -> warm 3-layer barrel shadow.
+    // Pitched upright in the hand -> true V-shaped tapered shadow anchored right at the
+    // steel nib (razor-tight contact when drawing) and fanning/softening under the raised cap.
+    if (pitch < 0.02) {
+      ctx.save();
+      ctx.rotate(a);
+      for (const [alpha, blur, reach] of [
+        [0.2 - 0.06 * up, 5.6 + 6 * up, 5 + 10.5 * up],
+        [0.27 - 0.14 * up, 2.2 + 4.2 * up, 2.3 + 9 * up],
+        [0.32 * (1 - up), 0.85 + 1.5 * up, 0.65 + 6 * up],
+      ]) {
+        castShadow(s, `rgba(${SHADOW}, ${alpha})`, blur, SX * reach, SY * reach, () => {
+          outline();
+          ctx.fill();
+        });
+      }
+      ctx.restore();
+    } else {
+      const sunX = -LIGHT.x / LIGHT.z;
+      const sunY = -LIGHT.y / LIGHT.z;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const shadowPt = (dist: number) => {
+        const x0 = half - dist;
+        const z = radius(x0) * (1 - pitch * 0.85) + zNib + dist * sinT;
+        const gx = half - dist * cosT;
+        return {
+          x: gx * cosA + sunX * z,
+          y: gx * sinA + sunY * z,
+          z,
+          r: radius(x0) * (1 + 0.011 * z),
+        };
+      };
+      const slices = 14;
+      for (let i = slices - 1; i >= 0; i--) {
+        const d0 = (i / slices) * PEN_LEN;
+        const d1 = ((i + 1) / slices) * PEN_LEN;
+        const p0 = shadowPt(d0);
+        const p1 = shadowPt(d1);
+        const zm = (p0.z + p1.z) * 0.5;
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const blur = 0.85 + 0.072 * zm;
+        const alpha = (0.31 / (1 + 0.018 * zm)) * (0.85 + 0.15 * pitch);
+        castShadow(s, `rgba(${SHADOW}, ${alpha.toFixed(3)})`, blur, 0, 0, () => {
+          ctx.beginPath();
+          ctx.moveTo(p0.x + nx * p0.r, p0.y + ny * p0.r);
+          ctx.lineTo(p1.x + nx * p1.r, p1.y + ny * p1.r);
+          ctx.lineTo(p1.x - nx * p1.r, p1.y - ny * p1.r);
+          ctx.lineTo(p0.x - nx * p0.r, p0.y - ny * p0.r);
+          ctx.closePath();
+          ctx.fill();
+        });
+      }
+      // Crisp contact shade right where the steel nib kisses the paper while writing.
+      if (zNib < 5) {
+        const tip = shadowPt(0);
+        const contact = 1 - zNib / 5;
+        castShadow(s, `rgba(${SHADOW}, ${(0.36 * contact).toFixed(3)})`, 1.1 + zNib * 0.4, 0, 0, () => {
+          ctx.beginPath();
+          ctx.arc(tip.x, tip.y, 1.35 + zNib * 0.15, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
     }
+
+    ctx.rotate(a);
     ctx.save();
     outline();
     ctx.clip();
-    // Barrel and cap in brass, then the grip in walnut.
-    ctx.fillStyle = grad(brass, PEN_R);
-    ctx.fillRect(-half, -PEN_R, grip0 + half, PEN_R * 2);
-    ctx.fillStyle = grad(walnut, PEN_R);
-    ctx.fillRect(grip0, -PEN_R, PEN_GRIP, PEN_R * 2);
-    // The cone and the point narrow, and their shading narrows with them.
-    for (let x = cone0; x < half; x += 1) {
-      const r = radius(x + 0.5);
-      ctx.fillStyle = grad(x < half - PEN_POINT ? brass : steel, r);
-      ctx.fillRect(x, -r, 1.06, r * 2);
+
+    // 2. Barrel, walnut grip, brass cone and steel point drawn in perspective slices.
+    for (let x = -half; x < half; x += 1) {
+      const xm = x + 0.5;
+      const x0 = pxAt(x);
+      const x1 = pxAt(Math.min(half, x + 1.15));
+      const r = rAt(xm);
+      const stops = xm < grip0 ? brass : xm < cone0 ? walnut : xm < half - PEN_POINT ? brass : steel;
+      ctx.fillStyle = grad(stops, r);
+      ctx.fillRect(x0, -r, Math.max(0.6, x1 - x0), r * 2);
     }
+
     // Brushed along its length: many fine short lines, lighter and darker than the metal.
     for (let i = 0; i < 64; i++) {
-      const y = (hash(i + 20) * 2 - 1) * PEN_R * 0.9;
-      const x = -half + 3 + hash(i + 90) * (grip0 + half - 30);
-      const len = 14 + 60 * hash(i + 160);
+      const xStart = -half + 3 + hash(i + 90) * (grip0 + half - 30);
+      const xEnd = Math.min(grip0 - 1, xStart + 14 + 60 * hash(i + 160));
+      const xm = (xStart + xEnd) * 0.5;
+      const p0 = pxAt(xStart);
+      const p1 = pxAt(xEnd);
+      const y = (hash(i + 20) * 2 - 1) * rAt(xm) * 0.9;
       ctx.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
-      ctx.fillRect(x, y, Math.min(len, grip0 - 1 - x), 0.26);
+      ctx.fillRect(p0, y, Math.max(0.5, p1 - p0), 0.26 * perspAt(xm));
     }
+
     // Patina: where a hand has held it the brass has gone a shade deeper, in soft patches.
     for (let i = 0; i < 12; i++) {
       const x = -half + 8 + hash(i + 400) * (grip0 + half - 16);
-      const y = (hash(i + 410) * 2 - 1) * PEN_R * 0.6;
-      const reach = 9 + 16 * hash(i + 420);
+      const px = pxAt(x);
+      const sc = perspAt(x);
+      const y = (hash(i + 410) * 2 - 1) * rAt(x) * 0.6;
+      const reach = (9 + 16 * hash(i + 420)) * Math.max(0.5, cosT) * sc;
       ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(1, 0.34);
+      ctx.translate(px, y);
+      ctx.scale(1, 0.34 / Math.max(0.55, cosT));
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
       const deep = hash(i + 430) > 0.4;
       g.addColorStop(0, deep ? "rgba(104, 82, 50, 0.1)" : "rgba(255, 244, 222, 0.07)");
@@ -796,52 +897,93 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
       ctx.restore();
     }
+
     // Fine knurling on the walnut: close rings, each with a hair of light on its near side.
     for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
+      const px = pxAt(x);
+      const r = rAt(x);
+      const k = Math.max(0.55, cosT * perspAt(x));
       ctx.fillStyle = "rgba(20, 14, 9, 0.2)";
-      ctx.fillRect(x, -PEN_R, 0.36, PEN_R * 2);
+      ctx.fillRect(px, -r, 0.36 * k, r * 2);
       ctx.fillStyle = "rgba(190, 168, 142, 0.07)";
-      ctx.fillRect(x + 0.42, -PEN_R, 0.3, PEN_R * 2);
+      ctx.fillRect(px + 0.42 * k, -r, 0.3 * k, r * 2);
     }
+
     // Seams: the end of the cap, where the cap meets the barrel, and the brass rings that hold the grip.
     const seam = (x: number, strength: number) => {
+      const px = pxAt(x);
+      const r = rAt(x);
+      const k = Math.max(0.6, cosT * perspAt(x));
       ctx.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
-      ctx.fillRect(x, -PEN_R, 0.42, PEN_R * 2);
+      ctx.fillRect(px, -r, 0.44 * k, r * 2);
       ctx.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
-      ctx.fillRect(x + 0.46, -PEN_R, 0.36, PEN_R * 2);
+      ctx.fillRect(px + 0.48 * k, -r, 0.36 * k, r * 2);
     };
     seam(-half + 5.6, 0.8);
     seam(-half + 104, 1);
     seam(-half + 106.4, 0.55);
     for (const x of [grip0 - 2.6, cone0]) {
-      ctx.fillStyle = grad(brass, PEN_R);
-      ctx.fillRect(x, -PEN_R, 2.6, PEN_R * 2);
+      const p0 = pxAt(x);
+      const p1 = pxAt(x + 2.6);
+      const r = rAt(x + 1.3);
+      ctx.fillStyle = grad(brass, r);
+      ctx.fillRect(p0, -r, Math.max(0.8, p1 - p0), r * 2);
       seam(x - 0.2, 0.9);
       seam(x + 2.4, 0.6);
     }
     seam(half - PEN_POINT - 0.3, 0.7);
     ctx.restore();
-    // The clip: a slim bar of the same brass, sprung from the end of the cap.
+
+    // 3. The clip: a slim bar of the same brass, sprung from the end of the cap, foreshortened with the barrel.
+    const clip0 = pxAt(-half + 7.2);
+    const clip1 = pxAt(-half + 77.2);
+    const clipScale = perspAt(-half + 42);
+    const clipH = 2.9 * clipScale;
     const clip = () => {
       ctx.beginPath();
-      ctx.roundRect(-half + 7.2, -1.45, 70, 2.9, 1.45);
+      ctx.roundRect(clip0, -clipH / 2, Math.max(2, clip1 - clip0), clipH, clipH / 2);
     };
     castShadow(s, `rgba(${SHADOW}, 0.3)`, 1.1, SX * 1.3, SY * 1.3, () => {
       clip();
       ctx.fill();
     });
     clip();
-    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), 1.45);
+    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), clipH / 2);
     ctx.fill();
-    // Where the clip is fixed to the cap, and the small boss at its free end.
     ctx.fillStyle = "rgba(84, 64, 34, 0.3)";
-    ctx.fillRect(-half + 12.4, -1.45, 0.4, 2.9);
+    ctx.fillRect(pxAt(-half + 12.4), -clipH / 2, 0.4, clipH);
     ctx.beginPath();
-    ctx.arc(-half + 74.4, 0, 1.9, 0, Math.PI * 2);
-    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), 1.9);
+    const bossR = 1.9 * perspAt(-half + 74.4);
+    ctx.arc(pxAt(-half + 74.4), 0, bossR, 0, Math.PI * 2);
+    ctx.fillStyle = grad(cylinder(a, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42), bossR);
     ctx.fill();
+
+    // 4. Raised circular brass cap end-face: invisible when lying flat, turning toward the camera as the pen stands up.
+    if (sinT > 0.04) {
+      const xCap = pxAt(-half);
+      const rCap = rAt(-half);
+      const capRx = rCap * sinT * 0.92;
+      const capFace = ctx.createRadialGradient(xCap - capRx * 0.32, -rCap * 0.32, rCap * 0.1, xCap, 0, rCap * 1.15);
+      capFace.addColorStop(0, "#ede2cb");
+      capFace.addColorStop(0.55, "#cbb892");
+      capFace.addColorStop(1, "#907b58");
+      ctx.beginPath();
+      ctx.ellipse(xCap, 0, capRx, rCap, 0, 0, Math.PI * 2);
+      ctx.fillStyle = capFace;
+      ctx.fill();
+      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = "rgba(74, 56, 30, 0.34)";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(xCap, 0, Math.max(0.5, capRx - 0.8), Math.max(0.5, rCap - 0.8), 0, Math.PI * 0.85, Math.PI * 1.8);
+      ctx.lineWidth = 0.55;
+      ctx.strokeStyle = "rgba(255, 249, 236, 0.55)";
+      ctx.stroke();
+    }
+
     pen.drawn = a;
     pen.drawnLift = up;
+    pen.drawnPitch = pitch;
   }
 
   type Body = Pose & { vx: number; vy: number; va: number };
@@ -904,10 +1046,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     pen.vx = pen.vy = pen.va = 0;
     const target = { x: to.x, y: to.y, a: pen.a + wrap(to.a - pen.a) };
     if (api.reduced()) {
-      Object.assign(pen, target, { lift: 0, glide: null });
+      Object.assign(pen, target, { lift: 0, pitch: 0, glide: null });
       return;
     }
-    pen.glide = { from: { x: pen.x, y: pen.y, a: pen.a }, to: target, lift: pen.lift, t: 0, dur };
+    pen.glide = { from: { x: pen.x, y: pen.y, a: pen.a }, to: target, lift: pen.lift, pitch: pen.pitch, t: 0, dur };
   }
 
   /** The drawing of the notes page, while that page lies open. */
@@ -955,12 +1097,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   /* --------------------------------------------------------------- petals */
 
-  type Petal = { sprite: Sprite; x: number; y: number; a: number; vx: number; vy: number; va: number; tone: number; drawn: number; fx: number; fy: number };
-  // Where each petal fell, as fractions of the table beside the book.
+  type Petal = {
+    sprite: Sprite;
+    x: number;
+    y: number;
+    a: number;
+    vx: number;
+    vy: number;
+    va: number;
+    tone: number;
+    scale: number;
+    drawn: number;
+    fx: number;
+    fy: number;
+  };
+  // Eight fallen cherry petals scattered across the sunlit oak beside the book.
   const petals: Petal[] = [
-    { fx: 0.3, fy: 0.13, a: 0.7, tone: 0 },
-    { fx: 0.62, fy: 0.25, a: 2.6, tone: 1 },
-    { fx: -0.42, fy: 0.9, a: -1.9, tone: 0.5 },
+    { fx: 0.24, fy: 0.11, a: 0.7, tone: 0, scale: 1.06 },
+    { fx: 0.6, fy: 0.2, a: 2.55, tone: 0.9, scale: 0.92 },
+    { fx: 0.34, fy: 0.34, a: -1.15, tone: 0.4, scale: 0.85 },
+    { fx: 0.2, fy: 0.6, a: 1.75, tone: 1, scale: 0.98 },
+    { fx: 0.72, fy: 0.87, a: -2.4, tone: 0.3, scale: 0.88 },
+    { fx: -0.24, fy: 0.35, a: 1.2, tone: 0.75, scale: 0.9 },
+    { fx: -0.62, fy: 0.73, a: -0.58, tone: 0.2, scale: 1.05 },
+    { fx: -0.3, fy: 0.91, a: -1.9, tone: 0.5, scale: 0.95 },
   ].map((p, i) => ({ ...p, sprite: sprite(72, `petal${i}`), x: 0, y: 0, vx: 0, vy: 0, va: 0, drawn: NaN }));
   // Petals lie flat on the wood, under the tall ceramic cup and the pen.
   for (const p of petals) host.insertBefore(p.sprite.canvas, cupSprite.canvas);
@@ -969,8 +1129,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   function paintPetal(p: Petal): void {
     const s = p.sprite;
     const ctx = begin(s);
-    const len = PETAL_LEN;
-    const wide = 9.4;
+    const len = PETAL_LEN * p.scale;
+    const wide = 9.4 * p.scale;
     const shape = () => {
       ctx.beginPath();
       ctx.moveTo(0, len / 2);
@@ -1528,6 +1688,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const px0 = pen.x;
     const py0 = pen.y;
     let liftTo = 0;
+    let pitchTo = 0;
     let settled = true;
     const gliding = !!pen.glide;
     if (pen.glide) {
@@ -1540,13 +1701,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.y = mix(g.from.y, g.to.y, e);
       pen.a = mix(g.from.a, g.to.a, e);
       pen.lift = mix(g.lift, 0.7, smooth(0, 0.3, g.t)) * (1 - smooth(0.62, 1, g.t));
+      pen.pitch = g.pitch * (1 - smooth(0.18, 0.88, g.t));
       liftTo = pen.lift;
+      pitchTo = pen.pitch;
       if (g.t >= 1) {
         pen.glide = null;
         pen.lift = liftTo = 0;
+        pen.pitch = pitchTo = 0;
         sound.play("pen");
       }
     } else if (inHand) {
+      pitchTo = 1;
       pen.vx = pen.vy = pen.va = 0;
       pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
       const half = (PEN_LEN / 2) * L.u;
@@ -1586,7 +1751,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       } else {
         penUp();
       }
-      liftTo = pen.pad ? 0.4 : 1;
+      // Touching paper drops the steel nib cleanly to z = 0; poised hovers slightly above.
+      liftTo = pen.pad ? 0 : 1;
     } else {
       const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
       const steps = 2;
@@ -1620,16 +1786,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
     }
     if (!pen.glide) {
-      pen.lift += (liftTo - pen.lift) * (1 - Math.exp(-dt * 11));
+      pen.lift += (liftTo - pen.lift) * (1 - Math.exp(-dt * (pen.pad ? 22 : 13)));
       if (Math.abs(liftTo - pen.lift) < 0.01) pen.lift = liftTo;
+      pen.pitch += (pitchTo - pen.pitch) * (1 - Math.exp(-dt * 12));
+      if (Math.abs(pitchTo - pen.pitch) < 0.008) pen.pitch = pitchTo;
     }
-    const raised = pen.lift > 0 || inHand;
+    const raised = pen.lift > 0 || pen.pitch > 0 || inHand;
     if (raised !== (penSprite.canvas.dataset.lifted === "1")) {
       if (raised) penSprite.canvas.dataset.lifted = "1";
       else delete penSprite.canvas.dataset.lifted;
     }
     const penMoving =
-      Math.hypot(pen.vx, pen.vy) > 0.5 || Math.abs(pen.va) > 0.004 || !!held || gliding || pen.lift !== liftTo || !settled || grab?.kind === "ink";
+      Math.hypot(pen.vx, pen.vy) > 0.5 ||
+      Math.abs(pen.va) > 0.004 ||
+      !!held ||
+      gliding ||
+      pen.lift !== liftTo ||
+      pen.pitch !== pitchTo ||
+      !settled ||
+      grab?.kind === "ink";
     if (penMoving) {
       moving = true;
       onlySteam = false;
@@ -1641,10 +1816,39 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       placeHint();
     }
     const liftOff = Math.abs(pen.lift - pen.drawnLift);
-    if (!(Math.abs(pen.a - pen.drawn) < 0.004) || liftOff > 0.015 || (liftOff > 0 && pen.lift === liftTo)) paintPen();
+    const pitchOff = Math.abs(pen.pitch - pen.drawnPitch);
+    if (
+      !(Math.abs(pen.a - pen.drawn) < 0.004) ||
+      liftOff > 0.012 ||
+      pitchOff > 0.01 ||
+      (liftOff > 0 && pen.lift === liftTo) ||
+      (pitchOff > 0 && pen.pitch === pitchTo)
+    ) {
+      paintPen();
+    }
 
-    // Petals: almost weightless, so the air decides and the wood soon stops them.
-    for (const p of petals) {
+    // Petals: almost weightless, stirred both by the pointer and by the same afternoon
+    // window breeze that sways the dappled tree shadows across the oak.
+    const tSec = now / 1000;
+    const gust = api.reduced() ? 0 : windowGust(tSec);
+    for (let i = 0; i < petals.length; i++) {
+      const p = petals[i];
+      if (gust > 0.44) {
+        const wave = (gust - 0.44) / 0.56;
+        // Staggered phase per petal so they stir organically rather than in lockstep.
+        const phase = Math.sin(tSec * 1.15 + i * 1.93);
+        if (phase > 0.15) {
+          const push = wave * phase * (16 + 10 * (1.1 - p.scale)) * L.u * dt;
+          // Gentle eddy pulls edge-trapped petals slightly back into open oak over time.
+          const nearRight = p.x > L.vw - 38 * L.u;
+          const nearBot = p.y > L.vh - 38 * L.u;
+          const dirX = nearRight ? -0.35 : SX;
+          const dirY = nearBot ? -0.35 : SY;
+          p.vx += (dirX + 0.25 * Math.cos(tSec * 0.9 + i * 2.7)) * push;
+          p.vy += (dirY + 0.22 * Math.sin(tSec * 0.8 + i * 2.1)) * push;
+          p.va += Math.sin(tSec * 1.6 + i * 3.1) * wave * 0.55 * dt;
+        }
+      }
       const v = Math.hypot(p.vx, p.vy);
       if (v < 1.2 && Math.abs(p.va) < 0.02 && !petalWalls(p)) {
         p.vx = p.vy = p.va = 0;
@@ -1757,7 +1961,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         pen.placed = true;
       }
       pen.vx = pen.vy = pen.va = 0;
-      if (pen.glide) Object.assign(pen, pen.glide.to, { glide: null, lift: 0 });
+      if (pen.glide) Object.assign(pen, pen.glide.to, { glide: null, lift: 0, pitch: 0 });
       if (pen.home) pen.home = penRest(pen.home);
       // A pen in the hand is where the hand has it; one on the table stays on the table.
       if (grab?.kind !== "pen") Object.assign(pen, penRest());
