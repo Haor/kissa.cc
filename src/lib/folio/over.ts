@@ -76,6 +76,7 @@ export type LightScene = {
 export type Over = {
   resize(cssW: number, cssH: number, dpr: number): void;
   setInk(id: string, source: HTMLCanvasElement): void;
+  patchInk(id: string, source: HTMLCanvasElement, x: number, y: number): boolean;
   hasInk(id: string): boolean;
   draw(frame: Frame, scene: OverScene | null, light: LightScene): void;
   lost(): boolean;
@@ -144,6 +145,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
 
   const inks = new Map<string, WebGLTexture>();
+  const inkSizes = new Map<string, readonly [number, number]>();
   let targets: [Target, Target] | null = null;
   let shadeTarget: Target | null = null;
 
@@ -229,6 +231,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      inkSizes.set(id, [source.width, source.height]);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -238,6 +241,20 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
         gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, max));
       }
+    },
+
+    patchInk(id, source, x, y) {
+      const tex = inks.get(id);
+      const sz = inkSizes.get(id);
+      if (!tex || !sz) return false;
+      const [tw, th] = sz;
+      if (x < 0 || y < 0 || x + source.width > tw || y + source.height > th) return false;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      return true;
     },
 
     hasInk: (id) => inks.has(id),

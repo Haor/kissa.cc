@@ -30,7 +30,7 @@ type Paper = {
   q?: number;
 };
 
-const PAGE_URLS = ["/sounds/page-1.mp3?v=3", "/sounds/page-2.mp3?v=3", "/sounds/page-3.mp3?v=3"] as const;
+const PAGE_URLS = ["/sounds/page-1.mp3?v=4", "/sounds/page-2.mp3?v=4", "/sounds/page-3.mp3?v=4"] as const;
 const NIB_URL = "/sounds/nib.mp3";
 
 let ctx: AudioContext | null = null;

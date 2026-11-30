@@ -231,6 +231,8 @@ export function mountFolio(root: HTMLElement): () => void {
 
   // One canvas prints every face in turn; the prints themselves live on the GPU.
   const scratch = document.createElement("canvas");
+  // Small scratch canvas for live sub-rect GPU texture patching (Page 06 during leaf-3 curl).
+  const patchScratch = document.createElement("canvas");
   let desk: Desk | null = null;
 
   /* ---------------------------------------------------------------- layout */
@@ -624,20 +626,21 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   /**
-   * Keep Page 06 (Steam) silently pre-warmed on adjacent spreads and while it is
-   * being uncovered so its motion is already alive as the leaf curls back, while
-   * freezing it whenever leaf 3 (p6/p7) itself curls so DOM and print match.
+   * Keep Page 06 (Steam) silently pre-warmed on adjacent spreads and during any
+   * turn uncovering or curling leaf 3 (forward OR backward), patching its live
+   * canvas into the curling WebGL texture so it never freezes mid-turn.
    */
-  function shouldWarmP6(curlingLeaf: number | null = turn?.leaf ?? null): boolean {
-    if (curlingLeaf === 3) return false;
+  function shouldWarmP6(): boolean {
     if (s === 2 || s === 3 || s === 4) return true;
-    if (turn && (turn.to === 3 || (turn.from === 2 && turn.dir > 0) || (turn.from === 4 && turn.dir < 0))) return true;
+    if (turn && (turn.leaf === 3 || turn.to === 3 || turn.from === 3 || (turn.from === 2 && turn.dir > 0) || (turn.from === 4 && turn.dir < 0))) {
+      return true;
+    }
     return plannedState() === 3;
   }
 
   /** A leaf leaves the table: hold the pages still and print them as they are now. */
   function beginTurn(leaf: number, cascade = false): void {
-    const warmP6 = shouldWarmP6(leaf);
+    const warmP6 = shouldWarmP6() || leaf === 2 || leaf === 3;
     for (const id of FACE_IDS) setLive(id, false, id === "p6" && warmP6);
     printStale(leaf);
     sound.play(cascade ? "riffle" : "page");
@@ -1019,6 +1022,9 @@ export function mountFolio(root: HTMLElement): () => void {
       }
     }
     if (over && !over.lost()) {
+      if (scene.over && turn?.leaf === 3 && inksReady && stale.has("p6")) {
+        syncLiveCanvas("p6");
+      }
       over.draw({ ...fr, view: [overCanvas!.width, overCanvas!.height] }, scene.over, lightScene(spine, scene.under));
     }
     if (!firstFrame) {
@@ -1475,6 +1481,43 @@ export function mountFolio(root: HTMLElement): () => void {
   }
 
   /* -------------------------------------------------------------- inks */
+
+  /** Patch only a face's animated <canvas> sub-rect into its GPU ink texture (~0.2 ms). */
+  function syncLiveCanvas(id: FaceId): void {
+    if (!over || !over.hasInk(id)) return;
+    const face = faces[id];
+    const viz = face.querySelector<HTMLCanvasElement>("canvas.viz");
+    if (!viz || viz.width < 1 || viz.height < 1) return;
+    const box = face.getBoundingClientRect();
+    const r = viz.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1 || r.width < 1 || r.height < 1) return;
+    const tw = Math.max(1, Math.round(box.width * L.texScale));
+    const th = Math.max(1, Math.round(box.height * L.texScale));
+    const sx = tw / box.width;
+    const sy = th / box.height;
+    const dx = (r.left - box.left) * sx;
+    const dy = (r.top - box.top) * sy;
+    const dw = r.width * sx;
+    const dh = r.height * sy;
+    const px = Math.max(0, Math.floor(dx));
+    const py = Math.max(0, Math.floor(dy));
+    const px2 = Math.min(tw, Math.ceil(dx + dw));
+    const py2 = Math.min(th, Math.ceil(dy + dh));
+    const pw = px2 - px;
+    const ph = py2 - py;
+    if (pw < 1 || ph < 1) return;
+    if (patchScratch.width !== pw || patchScratch.height !== ph) {
+      patchScratch.width = pw;
+      patchScratch.height = ph;
+    }
+    const pctx = patchScratch.getContext("2d");
+    if (!pctx) return;
+    pctx.clearRect(0, 0, pw, ph);
+    pctx.drawImage(viz, dx - px, dy - py, dw, dh);
+    if (over.patchInk(id, patchScratch, px, py)) {
+      stale.delete(id);
+    }
+  }
 
   /** Print one face from its DOM, as it is at this moment, into its texture. */
   function printFace(id: FaceId): void {
