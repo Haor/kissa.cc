@@ -91,6 +91,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
   const faceEl = canvas.closest<HTMLElement>("[data-face]");
   const ctx = canvas.getContext("2d");
   if (!faceEl || !ctx) return () => {};
+  const hostFace: HTMLElement = faceEl;
 
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let live = !faceEl.inert;
@@ -144,7 +145,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
 
   function tick(now: number): void {
     raf = 0;
-    if (disposed || !live) return;
+    if (disposed || !live || hostFace.inert) return;
     if (!sized && !measure()) return;
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
@@ -158,14 +159,14 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       timer = window.setTimeout(() => {
         timer = 0;
         last = 0;
-        if (!raf && live && !disposed) raf = requestAnimationFrame(tick);
+        if (!raf && live && !disposed && !hostFace.inert) raf = requestAnimationFrame(tick);
       }, next);
     }
   }
 
   function wake(): void {
     if (disposed) return;
-    if (!live) {
+    if (!live || hostFace.inert) {
       // At rest the drawing still shows what it holds, one still frame at a time.
       if (sized || measure()) paint(0);
       return;

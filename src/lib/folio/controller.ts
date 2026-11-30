@@ -224,6 +224,9 @@ export function mountFolio(root: HTMLElement): () => void {
   for (const id of FACE_IDS) {
     domCache[id] = { transform: "", clip: "", visible: true, live: false };
     faces[id].inert = true;
+    // Child drawings mount before the folio effect runs and start live; pause
+    // them now so hidden pages never tick or emit sound while the book is shut.
+    faces[id].dispatchEvent(new CustomEvent("folio:live", { detail: { on: false } }));
   }
 
   // One canvas prints every face in turn; the prints themselves live on the GPU.

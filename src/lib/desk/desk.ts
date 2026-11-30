@@ -133,7 +133,7 @@ const AUDIO_GAP = 12;
  * swing: how far the lid turns back on its hinge (radians, about 100°).
  * rise: how much farther up the table the open lid reaches than the shut case.
  */
-const AIRPODS = { seam: -11, depth: 29.4, swing: 1.75, rise: 10 };
+const AIRPODS = { seam: -11, depth: 29.4, rise: 10 };
 const PETAL_LEN = 21;
 const SLIP_W = 156;
 const SLIP_H = 224;
@@ -1857,14 +1857,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const { w, h, turn } = AUDIO_SHAPE.airpods;
     const hw = w / 2;
     const hh = h / 2;
-    const { seam, depth, swing } = AIRPODS;
+    const { seam, depth } = AIRPODS;
     const round = 20;
     const l = lightIn(turn);
-    const angle = clamp(open, 0, 1.12) * swing;
-    // What the eye has of the lid's front, and of its hollow, at this angle.
-    const front = Math.max(0, Math.cos(angle));
-    const mouth = depth * Math.sin(angle);
-    const lidTop = seam - mouth - (hh + seam) * front;
+    // True hinged lid flip around the seam: first the front exterior tips up to
+    // edge-on (open 0 .. 0.42), then the ivory hollow unfolds behind the earbuds
+    // (0.42 .. 1), never stacking a second floating lid strip above the hollow.
+    const t = clamp(open, 0, 1.08);
+    const pivot = 0.42;
+    const front = t < pivot ? Math.cos((t / pivot) * (Math.PI / 2)) : 0;
+    const back = t > pivot ? Math.sin(Math.min(1.06, (t - pivot) / (1 - pivot)) * (Math.PI / 2)) : 0;
+    const mouth = depth * back;
+    const lidTop = t < pivot ? seam - (hh + seam) * front : seam - mouth;
     const shell = () => {
       ctx.beginPath();
       ctx.roundRect(-hw, -hh, w, h, round);
@@ -1877,8 +1881,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     };
     /** The whole of it as it lies on the table: the case, and the lid as far as it reaches beyond. */
     const lying = () => {
+      const topR = Math.min(t < pivot ? 20 * front : 14 * back, Math.max(0, (seam - lidTop) * 0.5));
       ctx.beginPath();
-      ctx.roundRect(-hw, lidTop, w, hh - lidTop, [14 + 6 * front, 14 + 6 * front, round, round]);
+      ctx.roundRect(-hw, lidTop, w, hh - lidTop, [topR, topR, round, round]);
     };
     ctx.rotate(turn);
     castShadow(art, `rgba(${SHADOW}, 0.18)`, 12, SX * 8, SY * 8, () => {
@@ -2040,64 +2045,79 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       for (const side of [-1, 1]) {
         const head = () => {
           ctx.beginPath();
-          ctx.ellipse(side * 21.6, seam - 4.2, 12.6, 10.4, side * -0.14, 0, Math.PI * 2);
+          ctx.ellipse(side * 22.0, seam - 5.2, 12.6, 10.6, side * -0.16, 0, Math.PI * 2);
         };
-        // The soft tip, pointing at its fellow: a short stout round of matte silicone, a little narrower at its end.
-        const tipY = seam - 6.6;
+        // The soft silicone tip wraps over the earbud's inner neck and swells
+        // into a plump pillowy cushion facing its fellow, sitting cleanly below
+        // the glossy head's top crest.
+        const tipY = seam - 4.7;
         const tip = () => {
           ctx.beginPath();
-          ctx.moveTo(side * 12.5, tipY - 7);
-          ctx.lineTo(side * 4.6, tipY - 6.1);
-          ctx.bezierCurveTo(side * 0.5, tipY - 5.6, side * 0.5, tipY + 5.6, side * 4.6, tipY + 6.1);
-          ctx.lineTo(side * 12.5, tipY + 7);
+          ctx.moveTo(side * 12.6, tipY - 4.8);
+          ctx.bezierCurveTo(side * 9.8, tipY - 5.9, side * 5.2, tipY - 5.7, side * 3.1, tipY - 4.0);
+          ctx.bezierCurveTo(side * 1.9, tipY - 2.4, side * 1.9, tipY + 2.4, side * 3.1, tipY + 4.0);
+          ctx.bezierCurveTo(side * 5.2, tipY + 5.7, side * 9.8, tipY + 5.9, side * 12.6, tipY + 4.8);
+          ctx.quadraticCurveTo(side * 14.0, tipY, side * 12.6, tipY - 4.8);
           ctx.closePath();
         };
-        castShadow(art, `rgba(${SHADOW}, 0.3)`, 3, SX * 2.4, SY * 2.4, () => {
+        castShadow(art, `rgba(${SHADOW}, 0.28)`, 3, SX * 2.4, SY * 2.4, () => {
           head();
           ctx.fill();
           tip();
           ctx.fill();
         });
-        // Round like a barrel lying on its side: light along its top, shade under it.
-        const barrel = ctx.createLinearGradient(0, tipY - 7, 0, tipY + 7);
-        barrel.addColorStop(0, "#f1eadf");
-        barrel.addColorStop(0.28, "#fdfbf7");
-        barrel.addColorStop(0.7, "#e6ddd0");
-        barrel.addColorStop(1, "#c6baa7");
-        tip();
-        ctx.fillStyle = barrel;
-        ctx.fill();
-        ctx.lineWidth = 0.4;
-        ctx.strokeStyle = "rgba(118, 98, 74, 0.42)";
-        ctx.stroke();
-        // The rolled rim at its end, seen from the side.
-        ctx.beginPath();
-        ctx.moveTo(side * 5, tipY - 5.4);
-        ctx.quadraticCurveTo(side * 3.3, tipY, side * 5, tipY + 5.4);
-        ctx.lineWidth = 0.45;
-        ctx.strokeStyle = "rgba(128, 108, 84, 0.36)";
-        ctx.stroke();
-        // The head: gloss white, round as a pebble, lit from the window.
-        const gx = side * 21.6 + l.x * 5;
-        const gy = seam - 5 + l.y * 5;
-        const skin = ctx.createRadialGradient(gx, gy, 0.5, side * 21.6, seam - 3.5, 15);
+        // 1. The earbud head first: gloss warm-white pebble rising above the tip.
+        const gx = side * 22.0 + l.x * 5;
+        const gy = seam - 6.4 + l.y * 5;
+        const skin = ctx.createRadialGradient(gx, gy, 0.5, side * 22.0, seam - 4.4, 15.5);
         skin.addColorStop(0, "#ffffff");
-        skin.addColorStop(0.45, "#f6f2ea");
+        skin.addColorStop(0.45, "#f7f3eb");
         skin.addColorStop(1, "#cdc2b0");
         head();
         ctx.fillStyle = skin;
         ctx.fill();
         ctx.lineWidth = 0.35;
-        ctx.strokeStyle = "rgba(124, 102, 76, 0.34)";
+        ctx.strokeStyle = "rgba(124, 102, 76, 0.32)";
         ctx.stroke();
-        // Its vent: a dark oval set aslant, towards the outside.
+        // Its dark acoustic vent set aslant near the upper-outer crest.
         ctx.beginPath();
-        ctx.ellipse(side * 24.4, seam - 9, 3.1, 1.6, side * -0.6, 0, Math.PI * 2);
+        ctx.ellipse(side * 23.6, seam - 10.6, 3.1, 1.55, side * -0.58, 0, Math.PI * 2);
         ctx.fillStyle = "#2a1f18";
         ctx.fill();
         ctx.beginPath();
-        ctx.ellipse(side * 24.4 + l.x * 0.5, seam - 9 + l.y * 0.5, 1.5, 0.5, side * -0.6, 0, Math.PI * 2);
+        ctx.ellipse(side * 23.6 + l.x * 0.45, seam - 10.6 + l.y * 0.45, 1.4, 0.45, side * -0.58, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(255, 244, 228, 0.16)";
+        ctx.fill();
+        // Soft collar shadow where the silicone cuff wraps onto the glossy neck.
+        ctx.save();
+        head();
+        ctx.clip();
+        castShadow(art, `rgba(${SHADOW}, 0.22)`, 1.6, side * 0.9, 0.3, () => {
+          tip();
+          ctx.fill();
+        });
+        ctx.restore();
+        // 2. The matte silicone ear tip drawn OVER the neck so its cuff hugs the head cleanly.
+        const cushion = ctx.createRadialGradient(side * 8.2 + l.x * 2.2, tipY - 2.2 + l.y * 1.5, 0.6, side * 7.8, tipY + 0.4, 9.2);
+        cushion.addColorStop(0, "#fdfaf3");
+        cushion.addColorStop(0.42, "#f3ece0");
+        cushion.addColorStop(0.8, "#e3d9c8");
+        cushion.addColorStop(1, "#cbbda9");
+        tip();
+        ctx.fillStyle = cushion;
+        ctx.fill();
+        ctx.lineWidth = 0.32;
+        ctx.strokeStyle = "rgba(124, 104, 80, 0.28)";
+        ctx.stroke();
+        // Soft recessed acoustic mouth dimple tucked inside the rolled inner silicone lip.
+        const mouthX = side * 3.2;
+        const dimple = ctx.createRadialGradient(mouthX - side * 0.35, tipY, 0.2, mouthX, tipY, 3.3);
+        dimple.addColorStop(0, "rgba(138, 122, 102, 0.42)");
+        dimple.addColorStop(0.6, "rgba(176, 160, 140, 0.22)");
+        dimple.addColorStop(1, "rgba(235, 226, 212, 0)");
+        ctx.beginPath();
+        ctx.ellipse(mouthX, tipY, 1.05, 3.0, 0, 0, Math.PI * 2);
+        ctx.fillStyle = dimple;
         ctx.fill();
       }
       // Where they go down into the case, its edge shades them.
@@ -2109,19 +2129,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.restore();
     }
 
-    // The front of the lid, above its hollow: the top of the pebble, shorter
-    // and in more shade the farther it tips away.
-    if (front > 0.02) {
+    // The front of the lid while it is still tipping upright (before passing vertical).
+    if (front > 0.015) {
       ctx.save();
-      ctx.translate(0, seam - mouth);
+      ctx.translate(0, seam);
       ctx.scale(1, front);
       ctx.translate(0, -seam);
       ctx.beginPath();
       ctx.rect(-hw - 2, -hh - 2, w + 4, hh + seam + 2);
       ctx.clip();
       pebble();
-      ctx.fillStyle = `rgba(112, 90, 62, ${0.3 * (1 - front)})`;
-      ctx.fillRect(-hw, -hh, w, hh + seam);
+      shell();
+      ctx.fillStyle = `rgba(112, 90, 62, ${0.26 * (1 - front)})`;
+      ctx.fill();
       ctx.restore();
     }
     // The case below the seam.
@@ -2149,12 +2169,6 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.lineWidth = 0.5;
     ctx.strokeStyle = ends("255, 255, 252", 0.85);
     line(-hw, seam + 0.55, hw);
-    if (front > 0.02 && mouth > 0.3) {
-      // The lip at the front of the lid, between its face and its hollow.
-      ctx.lineWidth = 0.45;
-      ctx.strokeStyle = ends("255, 255, 252", 0.9 * front);
-      line(-hw, seam - mouth, hw);
-    }
 
     // The pinhole lamp on the front of the case: a small warm amber while the sound is on.
     const lit = clamp(on, 0, 1);

@@ -344,7 +344,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         // along its cut edges and its seam, where it covers part of one, the
         // lit page below shows through for the rest.
         gl.enable(gl.DEPTH_TEST);
-        gl.depthFunc(gl.LESS);
+        gl.depthFunc(gl.LEQUAL);
         gl.useProgram(leaf.program);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, fiberTex);
@@ -382,7 +382,9 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array): Over {
         gl.enable(gl.CULL_FACE);
         gl.frontFace(s.dir > 0 ? gl.CCW : gl.CW);
         gl.cullFace(gl.BACK);
+        gl.depthMask(false);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+        gl.depthMask(true);
         gl.cullFace(gl.FRONT);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
         gl.disable(gl.CULL_FACE);
