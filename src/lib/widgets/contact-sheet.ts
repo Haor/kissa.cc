@@ -15,7 +15,7 @@ import { clamp, ink, rng, typeFont, type Draw, type Maker, type Point } from "./
 
 const FRAMES = site.instagram.frames;
 const N = FRAMES.length;
-const STORE = "kissa:film:keep:v2";
+const STORE = "kissa:film:keep:v3";
 
 /** 35mm film, scaled so the strip is FILM units tall: 1 mm = FILM / 35. */
 const FILM = 150;
