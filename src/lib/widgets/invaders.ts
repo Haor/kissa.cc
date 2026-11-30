@@ -171,6 +171,132 @@ const B_SPARK = 3;
 const MAX_DROPS = 68;
 const DUO_CALLOUT: readonly string[] = ["CROSS STITCH", "PINCHER POUNCE", "TWIN ORBIT", "TWIN FINALE"];
 
+/** Combinatorial wave & encore-boss mutator flags. */
+const MOD_SPLIT = 1 << 0;
+const MOD_WIND = 1 << 1;
+const MOD_RICOCHET = 1 << 2;
+const MOD_VOLLEY = 1 << 3;
+const MOD_SWOOP = 1 << 4;
+const MOD_ARMOR = 1 << 5;
+const MOD_ESCORT = 1 << 6;
+const MOD_OVERDRIVE = 1 << 7;
+
+const FORM_MOD_POOL: readonly number[] = [MOD_SPLIT, MOD_WIND, MOD_RICOCHET, MOD_VOLLEY, MOD_SWOOP, MOD_ARMOR];
+const BOSS_MOD_POOL: readonly number[] = [MOD_ESCORT, MOD_WIND, MOD_RICOCHET, MOD_OVERDRIVE];
+const STREAK_LABELS: readonly string[] = ["", "1.25", "1.5", "1.75", "2.0"];
+
+/** Mirror a 4-bit half-row (bit 3 = col 0 .. bit 0 = col 3) into a symmetric 8-bit row. */
+function mirrorRow(half: number): number {
+  let row = 0;
+  for (let c = 0; c < 4; c++) {
+    if ((half >> (3 - c)) & 1) row |= (1 << c) | (1 << (7 - c));
+  }
+  return row;
+}
+
+/** Pack four 4-bit symmetric half-rows into a 32-bit formation mask. */
+function packMask(r0: number, r1: number, r2: number, r3: number): number {
+  return (mirrorRow(r0) | (mirrorRow(r1) << 8) | (mirrorRow(r2) << 16) | (mirrorRow(r3) << 24)) >>> 0;
+}
+
+const MASK_CLASSIC = packMask(0b1111, 0b1111, 0b1111, 0b1111); // 32
+const MASK_CHEVRON = packMask(0b1111, 0b0111, 0b1011, 0b0011); // 24
+const MASK_WINGS = packMask(0b1110, 0b1110, 0b1101, 0b1001); // 22
+const CURATED_MASKS: readonly { name: string; mask: number }[] = [
+  { name: "FORTRESS", mask: packMask(0b1111, 0b1100, 0b1101, 0b0111) }, // 24
+  { name: "LOOM", mask: packMask(0b1010, 0b0101, 0b1011, 0b1101) }, // 20
+  { name: "ARCH", mask: packMask(0b0111, 0b1101, 0b1100, 0b1100) }, // 20
+  { name: "DIAMOND", mask: packMask(0b0011, 0b0111, 0b1111, 0b0111) }, // 24
+];
+const PROC_NAMES: readonly string[] = ["CROWN", "PRISM", "SPINDLE", "LATTICE", "WEAVE", "FRAME", "GATE", "CREST"];
+
+function modTitle(bit: number): string {
+  if (bit === MOD_SPLIT) return "SPLIT MARCH";
+  if (bit === MOD_WIND) return "CROSSWIND";
+  if (bit === MOD_RICOCHET) return "RICOCHET";
+  if (bit === MOD_VOLLEY) return "VOLLEY";
+  if (bit === MOD_SWOOP) return "SWOOP";
+  if (bit === MOD_ARMOR) return "ARMORED";
+  if (bit === MOD_ESCORT) return "ESCORT";
+  if (bit === MOD_OVERDRIVE) return "OVERDRIVE";
+  return "";
+}
+
+function modShort(bit: number, wind: number): string {
+  if (bit === MOD_SPLIT) return "SPLIT";
+  if (bit === MOD_WIND) return wind < 0 ? "< WIND" : "WIND >";
+  if (bit === MOD_RICOCHET) return "RICOCHET";
+  if (bit === MOD_VOLLEY) return "VOLLEY";
+  if (bit === MOD_SWOOP) return "SWOOP";
+  if (bit === MOD_ARMOR) return "ARMOR";
+  if (bit === MOD_ESCORT) return "ESCORT";
+  if (bit === MOD_OVERDRIVE) return "OVERDRIVE";
+  return "";
+}
+
+function formatMods(mods: number, compact: boolean, wind: number): string {
+  if (mods === 0) return "";
+  const parts: string[] = [];
+  for (let b = 0; b < 8; b++) {
+    const bit = 1 << b;
+    if (mods & bit) parts.push(compact ? modShort(bit, wind) : modTitle(bit));
+  }
+  return parts.join(" + ");
+}
+
+function countBits(mask: number): number {
+  let v = mask >>> 0;
+  let n = 0;
+  while (v) {
+    v &= v - 1;
+    n++;
+  }
+  return n;
+}
+
+function hashStep(state: number): number {
+  let v = (state + 0x9e3779b9) >>> 0;
+  v = Math.imul(v ^ (v >>> 16), 0x85ebca6b) >>> 0;
+  v = Math.imul(v ^ (v >>> 13), 0xc2b2ae35) >>> 0;
+  return (v ^ (v >>> 16)) >>> 0;
+}
+
+function genSymmetricMask(seed: number, avoid: number): { name: string; mask: number } {
+  let s = seed >>> 0;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const halves = [0, 0, 0, 0];
+    for (let r = 0; r < ROWS; r++) {
+      s = hashStep(s);
+      // 1..15 so every row has at least 2 symmetric cells.
+      halves[r] = 1 + (s % 15);
+    }
+    let mask = packMask(halves[0], halves[1], halves[2], halves[3]);
+    let total = countBits(mask);
+    // Keep density in the sweet spot (18..26 cells) by toggling symmetric pairs.
+    for (let guard = 0; guard < 12 && (total < 18 || total > 26); guard++) {
+      s = hashStep(s);
+      const r = s & 3;
+      const bit = 1 << ((s >>> 2) & 3);
+      if (total < 18) {
+        if (!(halves[r] & bit)) {
+          halves[r] |= bit;
+          total += 2;
+        }
+      } else if ((halves[r] & bit) && (halves[r] ^ bit) !== 0) {
+        halves[r] ^= bit;
+        total -= 2;
+      }
+    }
+    mask = packMask(halves[0], halves[1], halves[2], halves[3]);
+    if (mask !== avoid && mask !== MASK_CLASSIC && countBits(mask) >= 16) {
+      s = hashStep(s);
+      return { name: PROC_NAMES[s % PROC_NAMES.length], mask };
+    }
+  }
+  const fallback = CURATED_MASKS[(seed >>> 3) % CURATED_MASKS.length];
+  return fallback.mask === avoid ? CURATED_MASKS[((seed >>> 3) + 1) % CURATED_MASKS.length] : fallback;
+}
+
 const AUTO = 0;
 const RUN = 1;
 const OVER = 2;
@@ -182,7 +308,6 @@ const POWER_MARK = ["S", "P", "T"];
 const POWER_NAME = [site.steam.powerSpread, site.steam.powerPierce, site.steam.powerSlow];
 const BOSS_NAME = ["", site.steam.bossMaodou, site.steam.bossMao2nd, site.steam.bossDuo];
 const BOSS_PRIZE = [0, 500, 800, 1200];
-const BOSS_PRIZE_TEXT = ["", "+500", "+800", "+1200"];
 /** What comes after the seventh wave, round and round: 0 a formation, 1 maodou, 2 mao2nd, 3 both. */
 const ENCORE = [0, 0, 1, 0, 2, 0, 0, 3];
 
@@ -238,7 +363,7 @@ type Blot = { x: number; y: number; at: number; seed: number; size: number };
 type Tally = { x: number; y: number; at: number; text: string; long: boolean };
 type Spark = { x: number; y: number; vx: number; vy: number; at: number };
 type Ring = { x: number; y: number; at: number; dur: number; r0: number; r1: number; rx: number; dashed: boolean };
-type Diver = { i: number; at: number; tx: number; side: number; x: number; y: number };
+type Diver = { i: number; at: number; tx: number; side: number; x: number; y: number; fired: boolean };
 type Capsule = { x: number; y: number; kind: number; at: number };
 type Arc = { x: number; y: number; prev: number; at: number; half: number; struck: number };
 type Boss = {
@@ -267,6 +392,10 @@ export const invaders: Maker = (host) => {
   const q = rng(909); // the reader's run
   let field = { w: 352, h: 286 };
   const alive: boolean[] = new Array<boolean>(COLS * ROWS).fill(true);
+  const cellHp = new Uint8Array(COLS * ROWS);
+  const cellTrait = new Uint8Array(COLS * ROWS);
+  const rowOx = new Float32Array(ROWS);
+  const rowDir = new Int8Array(ROWS);
   let ox = 0;
   let oy = 0;
   let dir = 1;
@@ -362,6 +491,29 @@ export const invaders: Maker = (host) => {
   let pace = 1;
   let zip = 1;
 
+  // Combinatorial wave & retention state (active only in RUN; AUTO stays untouched).
+  let runSeed = 1;
+  let waveMods = 0;
+  let lastFormMods = 0;
+  let lastBossMods = 0;
+  let lastMask = MASK_CLASSIC;
+  let waveTotal = COLS * ROWS;
+  let waveTitle = "";
+  let waveSub = "";
+  let waveAt = -100;
+  let waveBannerW = -1;
+  let waveTag = "";
+  let windDir = 0;
+  let splitDropAt = -100;
+  let volleyAt = 0;
+  let volleyWarn = 0;
+  let volleyGapX = 176;
+  let lastVolleyLane = -1;
+  let ricochetTick = 0;
+  let escortBonus = false;
+  let streak = 0;
+  let waveHurt = false;
+
   // Lettering is set again only when what it says has changed.
   let scoreText = "";
   let scoreSaid = -1;
@@ -385,13 +537,20 @@ export const invaders: Maker = (host) => {
   }
 
   const left = () => (field.w - ((COLS - 1) * GAP_X + SPRITE_W)) / 2;
-  const cellX = (i: number) => left() + ox + (i % COLS) * GAP_X;
+  const cellX = (i: number) => left() + ox + rowOx[(i / COLS) | 0] + (i % COLS) * GAP_X;
   const cellY = (i: number) => 34 + oy + Math.floor(i / COLS) * GAP_Y;
   const floor = () => field.h - 14;
   const nibY = () => floor() - 6 * PX - 3;
   const bunkTop = () => nibY() - 28;
   const bunkLeft = (k: number) => field.w * (0.2 + 0.3 * k) - (ARCH_W * PX) / 2;
   const pad = (n: number, mod: number) => String(n % mod).padStart(4, "0");
+  const streakMult = () => 1 + streak * 0.25;
+
+  function refreshTag(): void {
+    const modPart = formatMods(waveMods, true, windDir);
+    const multPart = streak > 0 ? `x${STREAK_LABELS[streak]}` : "";
+    waveTag = modPart && multPart ? `${modPart}  ${multPart}` : modPart || multPart;
+  }
 
   function say(name: SoundName): void {
     if (!hush && host.audible()) sound.play(name);
@@ -399,6 +558,11 @@ export const invaders: Maker = (host) => {
 
   function muster(): void {
     alive.fill(true);
+    cellHp.fill(1);
+    cellTrait.fill(0);
+    rowOx.fill(0);
+    rowDir.fill(1);
+    waveTotal = COLS * ROWS;
     ox = 0;
     oy = 0;
     dir = 1;
@@ -594,6 +758,25 @@ export const invaders: Maker = (host) => {
     stunned = -100;
     cooled = 0;
     trigger = false;
+    waveMods = 0;
+    waveTitle = "";
+    waveSub = "";
+    waveAt = -100;
+    waveBannerW = -1;
+    waveTag = "";
+    windDir = 0;
+    splitDropAt = -100;
+    volleyAt = 0;
+    volleyWarn = 0;
+    lastVolleyLane = -1;
+    ricochetTick = 0;
+    escortBonus = false;
+    streak = 0;
+    waveHurt = false;
+    rowOx.fill(0);
+    rowDir.fill(1);
+    cellHp.fill(1);
+    cellTrait.fill(0);
   }
 
   function begin(t: number): void {
@@ -603,6 +786,11 @@ export const invaders: Maker = (host) => {
     sceneAt = t;
     runAt = t;
     beganAt = t;
+    runSeed = ((Date.now() ^ Math.floor(t * 1000)) >>> 0) || 1;
+    lastFormMods = 0;
+    lastBossMods = 0;
+    lastMask = MASK_CLASSIC;
+    waveAt = et;
     best = false;
     score = 0;
     wave = 1;
@@ -622,6 +810,7 @@ export const invaders: Maker = (host) => {
     labelW = -1;
     scoreW = -1;
     waveW = -1;
+    refreshTag();
   }
 
   function keep(): void {
@@ -689,6 +878,8 @@ export const invaders: Maker = (host) => {
     ufoOn = false;
     power = -1;
     holdAt = -1;
+    volleyWarn = 0;
+    windDir = 0;
   }
 
   /** The nib is struck. True when that ended the run. */
@@ -696,6 +887,11 @@ export const invaders: Maker = (host) => {
     if (!always && t - stunned < MERCY) return false;
     stunned = t;
     lives--;
+    waveHurt = true;
+    if (streak > 0) {
+      streak = 0;
+      refreshTag();
+    }
     holdAt = -1;
     cue = 0;
     splash(nib, nibY() + 4, t, 7, 1.5);
@@ -708,17 +904,49 @@ export const invaders: Maker = (host) => {
     return true;
   }
 
+  /** A creature takes damage; armored elites crack first unless struck by pierce or a sweep. */
+  function hitCell(
+    i: number,
+    x: number,
+    y: number,
+    t: number,
+    dmg: number,
+    worth: number,
+    fed: boolean,
+    suppressEcho: boolean,
+  ): void {
+    if (cellHp[i] > dmg) {
+      cellHp[i] -= dmg;
+      splash(x, y, t, i * 17 + wave, 0.7);
+      burst(x, y, t, 4);
+      score += 10;
+      if (fed) gauge = Math.min(1, gauge + 0.008);
+      say("key");
+      return;
+    }
+    fell(i, x, y, t, worth, fed, suppressEcho);
+  }
+
   /** A creature goes down. */
-  function fell(i: number, x: number, y: number, t: number, worth: number, fed: boolean): void {
+  function fell(i: number, x: number, y: number, t: number, worth: number, fed: boolean, suppressEcho = false): void {
+    const wasEcho = cellTrait[i] === 1;
     alive[i] = false;
+    cellHp[i] = 0;
+    cellTrait[i] = 0;
     washMark[i] = 0;
+    if (crowd > 0) crowd--;
     if (diving[i]) {
       diving[i] = 0;
       for (const d of divers) if (d.i === i) d.i = -1;
     }
     splash(x, y, t, i * 13 + wave, 1);
-    score += (ROWS - Math.floor(i / COLS)) * 10 * worth;
+    const base = (ROWS - Math.floor(i / COLS)) * 10 * worth + (wasEcho ? 10 : 0);
+    score += Math.round(base * streakMult());
     if (fed) gauge = Math.min(1, gauge + 0.012);
+    if (wasEcho && !suppressEcho && mode === RUN && drops.length < MAX_DROPS - 4) {
+      const spd = 56 + Math.min(26, grade * 2.5);
+      spawnBullet(x, y + 2, (q() - 0.5) * 20, spd, B_SPARK, waveMods & MOD_RICOCHET ? 1 : 0, 0);
+    }
     say("pop");
   }
 
@@ -794,10 +1022,22 @@ export const invaders: Maker = (host) => {
     duoLink = 0;
     orbitVis = 0;
     callout = "";
-    score += BOSS_PRIZE[bill];
+    const prize = Math.round(BOSS_PRIZE[bill] * streakMult());
+    score += prize;
     stars++;
     for (const b of drops) splash(b.x, b.y, t, ((b.x * 7 + b.y * 3) | 0) + 1, 0.6);
     drops.length = 0;
+    // Any remaining encore escorts pop cleanly when the boss is pleased.
+    if (crowd > 0) {
+      for (let i = 0; i < alive.length; i++) {
+        if (!alive[i]) continue;
+        splash(cellX(i) + SPRITE_W / 2, cellY(i) + 3.5 * PX, t, i * 13 + wave, 0.9);
+        alive[i] = false;
+        cellHp[i] = 0;
+        cellTrait[i] = 0;
+      }
+      crowd = 0;
+    }
     let mid = 0;
     for (const b of bosses) {
       b.face = HAPPY;
@@ -811,7 +1051,21 @@ export const invaders: Maker = (host) => {
       burst(b.x, b.y + 18, t, 7);
       mid += b.x / bosses.length;
     }
-    lift(mid, bosses[0].y + 50, t, BOSS_PRIZE_TEXT[bill], true);
+    let floatY = bosses[0].y + 50;
+    lift(mid, floatY, t, `+${prize}`, true);
+    if (!waveHurt) {
+      streak = Math.min(4, streak + 1);
+      score += 200;
+      refreshTag();
+      floatY += 12;
+      lift(mid, floatY, t, streak > 1 ? `NO HIT +200 x${STREAK_LABELS[streak]}` : "NO HIT +200", true);
+    }
+    if (bill === 3 && lives < 3) {
+      lives++;
+      floatY += 12;
+      lift(mid, floatY, t, "+1 NIB", true);
+      burst(mid, bosses[0].y + 38, t, 8);
+    }
     // Half of what was eaten out of the shelters grows back.
     for (let k = 0; k < bunk.length; k++) if (!bunk[k] && ARCH_CELLS[k % ARCH_N] && q() < 0.5) bunk[k] = 1;
     say("petal");
@@ -861,11 +1115,90 @@ export const invaders: Maker = (host) => {
     }
   }
 
+  function applyMask(mask: number): void {
+    let total = 0;
+    for (let i = 0; i < alive.length; i++) {
+      const on = ((mask >>> i) & 1) !== 0;
+      alive[i] = on;
+      cellHp[i] = on ? 1 : 0;
+      cellTrait[i] = 0;
+      if (on) total++;
+    }
+    crowd = total;
+    waveTotal = Math.max(1, total);
+    lastMask = mask;
+  }
+
+  function seedElites(seed: number, armorPairs: number, echoPairs: number): void {
+    let s = seed >>> 0;
+    const pairs: number[] = [];
+    // Order rows front-shield, crown, then inner ranks so elites feel anchored to the silhouette.
+    const order = [3, 0, 2, 1];
+    for (const row of order) {
+      for (let col = 0; col < 4; col++) {
+        const i = row * COLS + col;
+        if (alive[i] && alive[row * COLS + (7 - col)]) pairs.push(i);
+      }
+    }
+    let placedArmor = 0;
+    for (let k = 0; k < pairs.length && placedArmor < armorPairs; k++) {
+      s = hashStep(s);
+      // Lightly bias toward front/crown while still mixing symmetric pairs.
+      const idx = k + (s % Math.min(3, pairs.length - k));
+      const tmp = pairs[k];
+      pairs[k] = pairs[idx];
+      pairs[idx] = tmp;
+      const i = pairs[k];
+      const row = (i / COLS) | 0;
+      const col = i % COLS;
+      const mir = row * COLS + (7 - col);
+      cellHp[i] = 2;
+      cellHp[mir] = 2;
+      placedArmor++;
+    }
+    const echoPool: number[] = [];
+    for (const i of pairs) if (cellHp[i] === 1) echoPool.push(i);
+    if (echoPool.length < echoPairs) {
+      for (const i of pairs) if (cellHp[i] > 1) echoPool.push(i);
+    }
+    let placedEcho = 0;
+    for (let k = 0; k < echoPool.length && placedEcho < echoPairs; k++) {
+      s = hashStep(s);
+      const idx = k + (s % (echoPool.length - k));
+      const tmp = echoPool[k];
+      echoPool[k] = echoPool[idx];
+      echoPool[idx] = tmp;
+      const i = echoPool[k];
+      const row = (i / COLS) | 0;
+      const col = i % COLS;
+      const mir = row * COLS + (7 - col);
+      cellTrait[i] = 1;
+      cellTrait[mir] = 1;
+      placedEcho++;
+    }
+  }
+
+  function pickMods(pool: readonly number[], count: number, avoid: number, seed: number): number {
+    let s = seed >>> 0;
+    const fresh: number[] = [];
+    for (const bit of pool) if (!(avoid & bit)) fresh.push(bit);
+    const src = fresh.length > 0 ? fresh : pool;
+    s = hashStep(s);
+    const first = src[s % src.length];
+    if (count <= 1) return first;
+    const rest: number[] = [];
+    for (const bit of pool) if (bit !== first && (first | bit) !== avoid) rest.push(bit);
+    s = hashStep(s);
+    const second = rest.length > 0 ? rest[s % rest.length] : pool[s % pool.length];
+    return first | second;
+  }
+
   function advance(t: number): void {
     const was = bill;
     wave++;
     bill = billing(wave);
     cleared = -1;
+    waveHurt = false;
     drops.length = 0;
     divers.length = 0;
     diving.fill(0);
@@ -883,30 +1216,112 @@ export const invaders: Maker = (host) => {
     orbitVis = 0;
     orbitAng = 0;
     bannerW = -1;
+    waveBannerW = -1;
+    waveMods = 0;
+    waveTitle = "";
+    waveSub = "";
+    windDir = 0;
+    splitDropAt = -100;
+    volleyWarn = 0;
+    lastVolleyLane = -1;
+    ricochetTick = 0;
+    escortBonus = false;
+    rowOx.fill(0);
+    rowDir.fill(1);
+    const seed = hashStep((runSeed ^ Math.imul(wave, 0x9e3779b1)) >>> 0);
     if (was === 0) for (let k = 0; k < 3; k++) bunk.set(ARCH_CELLS, k * ARCH_N);
     if (bill === 0) {
       marches++;
-      grade = Math.min(8, marches - 1);
-      alive.fill(true);
+      grade = Math.min(12, marches - 1);
       ox = 0;
       oy = 0;
       dir = 1;
-      crowd = alive.length;
-      nextDive = et + 3 + q() * 2;
+      waveAt = et;
+      if (wave === 2) {
+        applyMask(MASK_CLASSIC);
+      } else if (wave === 4) {
+        applyMask(MASK_CHEVRON);
+        waveMods = MOD_ARMOR;
+        waveTitle = "CHEVRON";
+        seedElites(seed, 3, 1);
+      } else if (wave === 6) {
+        applyMask(MASK_WINGS);
+        waveMods = MOD_SPLIT;
+        waveTitle = "WINGS";
+        seedElites(seed, 2, 1);
+      } else {
+        // Wave 08+: curated silhouettes blended with infinite symmetric procedural shapes.
+        const useCurated = wave === 8 || (marches % 3 === 1 && (seed & 1) === 0);
+        const picked = useCurated
+          ? (() => {
+              const cand = CURATED_MASKS[(seed >>> 4) % CURATED_MASKS.length];
+              return cand.mask === lastMask
+                ? CURATED_MASKS[((seed >>> 4) + 1) % CURATED_MASKS.length]
+                : cand;
+            })()
+          : genSymmetricMask(seed, lastMask);
+        applyMask(picked.mask);
+        waveTitle = picked.name;
+        const modCount = marches >= 7 ? 2 : 1;
+        waveMods = pickMods(FORM_MOD_POOL, modCount, lastFormMods, hashStep(seed));
+        const armorBase = waveMods & MOD_ARMOR ? 4 + Math.min(2, Math.floor((grade - 4) / 3)) : Math.min(3, Math.floor(grade / 3));
+        const echoBase = waveMods & MOD_ARMOR ? 2 : Math.min(2, 1 + Math.floor(grade / 5));
+        seedElites(hashStep(seed ^ 0x517cc1b7), armorBase, echoBase);
+      }
+      if (waveMods !== 0) lastFormMods = waveMods;
+      if (waveMods & MOD_SPLIT) {
+        for (let row = 0; row < ROWS; row++) rowDir[row] = row % 2 === 0 ? 1 : -1;
+      }
+      if (waveMods & MOD_WIND) windDir = (seed & 1) === 0 ? 1 : -1;
+      if (waveMods & MOD_VOLLEY) volleyAt = et + 1.6;
+      waveSub = formatMods(waveMods, false, windDir);
+      nextDive = et + (waveMods & MOD_SWOOP ? 1.5 + q() : 3 + q() * 2);
+      refreshTag();
       return;
     }
     alive.fill(false);
+    cellHp.fill(0);
+    cellTrait.fill(0);
     crowd = 0;
-    // The cats have been round before: a little more patience, a little more pace, never more than that.
-    const again = Math.min(5, Math.max(0, stars - 3));
+    waveTotal = 0;
+    ox = 0;
+    oy = 0;
+    dir = 1;
+    // The cats have been round before: a little more patience, a little more pace, plus Encore affixes from Wave 10+.
+    const again = Math.min(8, Math.max(0, stars - 3));
     const duo = bill === 3;
     if (bill !== 2) bosses.push(cat(0, duo ? field.w * 0.34 : field.w / 2, duo ? 36 : 44, duo ? 36 : 70));
     if (bill !== 1) bosses.push(cat(1, duo ? field.w * 0.66 : field.w / 2, duo ? 46 : 44, duo ? 36 : 104));
-    bossMax = Math.round((bill === 1 ? 62 : bill === 2 ? 84 : 128) * (1 + again * 0.16));
+    bossMax = Math.round(
+      (bill === 1 ? 62 : bill === 2 ? 84 : 128) * (1 + Math.min(again, 5) * 0.16 + Math.max(0, again - 5) * 0.09),
+    );
     bossHp = bossMax;
     bossAt = et;
-    pace = Math.max(0.74, 1 - again * 0.06);
-    zip = Math.min(1.25, 1 + again * 0.05);
+    pace = Math.max(0.72, 1 - Math.min(again, 5) * 0.052 - Math.max(0, again - 5) * 0.015);
+    zip = Math.min(1.28, 1 + Math.min(again, 5) * 0.045 + Math.max(0, again - 5) * 0.018);
+    if (stars >= 3) {
+      const affixCount = stars >= 6 ? 2 : 1;
+      waveMods = pickMods(BOSS_MOD_POOL, affixCount, lastBossMods, hashStep(seed));
+      lastBossMods = waveMods;
+      if (waveMods & MOD_WIND) windDir = (seed & 1) === 0 ? 1 : -1;
+      if (waveMods & MOD_OVERDRIVE) {
+        pace = Math.max(0.65, pace * 0.86);
+        zip = Math.min(1.35, zip * 1.09);
+      }
+      if (waveMods & MOD_ESCORT) {
+        const slots = [0, 1, 6, 7];
+        for (const i of slots) {
+          alive[i] = true;
+          cellHp[i] = 2;
+          cellTrait[i] = 0;
+        }
+        crowd = slots.length;
+        waveTotal = slots.length;
+        oy = -40;
+      }
+      waveSub = formatMods(waveMods, false, windDir);
+    }
+    refreshTag();
     // Keep the fish visiting reliably during longer boss fights so power-ups stay rewarding.
     if (!ufoOn) ufoNext = Math.min(ufoNext, t + 5.5 + q() * 2.5);
   }
@@ -946,6 +1361,11 @@ export const invaders: Maker = (host) => {
     delay = 0,
   ): void {
     if (drops.length >= MAX_DROPS) return;
+    // Encore Boss RICOCHET affix upgrades every 3rd angled boss projectile into a wall-rebounding pearl.
+    if (bill > 0 && (waveMods & MOD_RICOCHET) && bounces === 0 && Math.abs(vx) > 16 && ricochetTick++ % 3 === 0) {
+      kind = B_SPARK;
+      bounces = 1;
+    }
     drops.push({
       x: clamp(x, 4, field.w - 4),
       y: Math.max(20, y),
@@ -1053,17 +1473,71 @@ export const invaders: Maker = (host) => {
       if (row < head) head = row;
     }
     if (crowd === 0) {
-      if (cleared < 0) cleared = t;
-      else if (t - cleared > 1.1) advance(t);
+      if (cleared < 0) {
+        cleared = t;
+        volleyWarn = 0;
+        if (!waveHurt) {
+          streak = Math.min(4, streak + 1);
+          score += 100;
+          refreshTag();
+          lift(
+            field.w * 0.5,
+            field.h * 0.45,
+            t,
+            streak > 1 ? `NO HIT +100 x${STREAK_LABELS[streak]}` : "NO HIT +100",
+            true,
+          );
+          say("pen");
+        }
+      } else if (t - cleared > 1.1) advance(t);
       return false;
     }
-    ox += (15 + (COLS * ROWS - crowd) * 0.9 + grade * 3.2) * dir * edt;
+    const gLo = Math.min(grade, 6);
+    const gHi = Math.max(0, grade - 6);
+    const speed = 15 + Math.max(0, waveTotal - crowd) * 0.85 + gLo * 2.8 + gHi * 1.4;
     if (ranks === 0) return false;
-    const minX = left() + ox + lo * GAP_X;
-    const maxX = left() + ox + top * GAP_X + SPRITE_W;
-    if ((dir > 0 && maxX > field.w - 4) || (dir < 0 && minX < 4)) {
-      dir = -dir;
-      oy += 7;
+    if (waveMods & MOD_SPLIT) {
+      let stepped = false;
+      const baseLeft = left();
+      for (let row = 0; row < ROWS; row++) {
+        let rLo = COLS;
+        let rHi = -1;
+        for (let col = 0; col < COLS; col++) {
+          const i = row * COLS + col;
+          if (!alive[i] || diving[i]) continue;
+          if (col < rLo) rLo = col;
+          if (col > rHi) rHi = col;
+        }
+        if (rHi < 0) continue;
+        rowOx[row] += speed * 0.9 * rowDir[row] * edt;
+        const minX = baseLeft + ox + rowOx[row] + rLo * GAP_X;
+        const maxX = baseLeft + ox + rowOx[row] + rHi * GAP_X + SPRITE_W;
+        if (rowDir[row] > 0 && maxX > field.w - 4) {
+          rowOx[row] -= maxX - (field.w - 4);
+          rowDir[row] = -1;
+          if (!stepped && et - splitDropAt > 0.48) {
+            oy += 4.5;
+            splitDropAt = et;
+            stepped = true;
+          }
+        } else if (rowDir[row] < 0 && minX < 4) {
+          rowOx[row] += 4 - minX;
+          rowDir[row] = 1;
+          if (!stepped && et - splitDropAt > 0.48) {
+            oy += 4.5;
+            splitDropAt = et;
+            stepped = true;
+          }
+        }
+      }
+    } else {
+      ox += speed * dir * edt;
+      const minX = left() + ox + lo * GAP_X;
+      const maxX = left() + ox + top * GAP_X + SPRITE_W;
+      if ((dir > 0 && maxX > field.w - 4) || (dir < 0 && minX < 4)) {
+        dir = -dir;
+        oy += 7;
+      }
     }
     const foot = 34 + oy + low * GAP_Y + SPRITE_H;
     if (foot > bunkTop()) {
@@ -1074,14 +1548,55 @@ export const invaders: Maker = (host) => {
       ox = 0;
       oy = 0;
       dir = 1;
+      rowOx.fill(0);
       if (hurt(t, true)) return true;
     }
-    if (q() < edt * (0.35 + grade * 0.09)) {
-      const i = nth(Math.floor(q() * ranks), true);
-      const lean = grade >= 2 ? (q() - 0.5) * 2 * (14 + grade * 3) : 0;
-      if (drops.length < 26) drops.push({ x: cellX(i) + SPRITE_W / 2, y: cellY(i) + SPRITE_H, vx: lean, vy: 62 + grade * 6, orb: false });
+    // Synchronized curtain volley with a guaranteed shifting safe corridor.
+    if (waveMods & MOD_VOLLEY) {
+      if (volleyWarn > 0) {
+        volleyWarn -= edt;
+        if (volleyWarn <= 0) {
+          volleyWarn = 0;
+          const vSpd = 74 + gLo * 3 + gHi * 1.5;
+          const bnc = waveMods & MOD_RICOCHET ? 1 : 0;
+          const knd = bnc ? B_SPARK : B_ORB;
+          for (let col = 0; col < COLS; col++) {
+            let pick = -1;
+            for (let row = ROWS - 1; row >= 0 && pick < 0; row--) {
+              const i = row * COLS + col;
+              if (alive[i] && !diving[i]) pick = i;
+            }
+            if (pick < 0) continue;
+            const sx = cellX(pick) + SPRITE_W / 2;
+            if (Math.abs(sx - volleyGapX) < 30) continue;
+            spawnBullet(sx, cellY(pick) + SPRITE_H, 0, vSpd, knd, bnc, 0);
+          }
+          say("slip");
+        }
+      } else if (et >= volleyAt) {
+        let lane = Math.floor(q() * 5);
+        if (lane === lastVolleyLane) lane = (lane + 1 + Math.floor(q() * 3)) % 5;
+        lastVolleyLane = lane;
+        volleyGapX = field.w * (0.16 + lane * 0.17);
+        volleyWarn = 0.55;
+        volleyAt = et + Math.max(2.15, 2.85 - gLo * 0.08 - gHi * 0.03);
+        say("key");
+      }
     }
-    if (grade >= 1 && q() < edt * (0.2 + grade * 0.045)) {
+    if (q() < edt * (0.35 + gLo * 0.08 + gHi * 0.03)) {
+      const i = nth(Math.floor(q() * ranks), true);
+      if (i >= 0 && drops.length < 28) {
+        const ric = (waveMods & MOD_RICOCHET) !== 0 && q() < 0.42;
+        const lean = ric
+          ? (q() < 0.5 ? -1 : 1) * (30 + gLo * 3.5)
+          : grade >= 2
+            ? (q() - 0.5) * 2 * (14 + gLo * 2.5 + gHi * 1.2)
+            : 0;
+        const vy = 62 + gLo * 5.5 + gHi * 2.5;
+        spawnBullet(cellX(i) + SPRITE_W / 2, cellY(i) + SPRITE_H, lean, vy, ric ? B_SPARK : B_DROP, ric ? 1 : 0, 0);
+      }
+    }
+    if (grade >= 1 && q() < edt * (0.2 + gLo * 0.04 + gHi * 0.015)) {
       // The back row takes aim.
       let n = Math.floor(q() * COLS);
       for (let k = 0; k < COLS; k++, n = (n + 1) % COLS) {
@@ -1090,12 +1605,18 @@ export const invaders: Maker = (host) => {
         const x = cellX(i) + SPRITE_W / 2;
         const y = cellY(i) + SPRITE_H;
         const slope = clamp((nib - x) / Math.max(40, nibY() - y), -0.7, 0.7);
-        if (drops.length < 26) fire(x, y, Math.atan2(1, slope), 72 + grade * 5, true);
+        const ric = (waveMods & MOD_RICOCHET) !== 0;
+        if (drops.length < 28) {
+          fire(x, y, Math.atan2(1, slope), 72 + gLo * 4.5 + gHi * 2, true, ric ? B_SPARK : B_ORB, ric ? 1 : 0, 0);
+        }
         break;
       }
     }
-    if (grade >= 1 && et > nextDive && divers.length < (grade >= 2 ? 2 : 1) && ranks > 3) {
-      nextDive = et + (grade >= 4 ? 3.2 : grade >= 2 ? 4.2 : 6) * (0.8 + q() * 0.4);
+    const swoopMod = (waveMods & MOD_SWOOP) !== 0;
+    const maxDivers = swoopMod ? (ranks > 4 ? 3 : 2) : grade >= 2 ? 2 : 1;
+    if ((grade >= 1 || swoopMod) && et > nextDive && divers.length < maxDivers && ranks > (swoopMod ? 2 : 3)) {
+      const baseCd = grade >= 4 ? 3.2 : grade >= 2 ? 4.2 : 6;
+      nextDive = et + baseCd * (swoopMod ? 0.54 : 1) * (0.8 + q() * 0.4);
       const from = Math.floor(q() * COLS);
       for (let k = 0; k < COLS; k++) {
         const col = (from + k) % COLS;
@@ -1103,7 +1624,15 @@ export const invaders: Maker = (host) => {
         for (let row = ROWS - 1; row >= 0 && i < 0; row--) if (alive[row * COLS + col]) i = row * COLS + col;
         if (i < 0 || diving[i]) continue;
         diving[i] = 1;
-        divers.push({ i, at: et, tx: clamp(nib - SPRITE_W / 2, 4, field.w - SPRITE_W - 4), side: q() < 0.5 ? -1 : 1, x: cellX(i), y: cellY(i) });
+        divers.push({
+          i,
+          at: et,
+          tx: clamp(nib - SPRITE_W / 2, 4, field.w - SPRITE_W - 4),
+          side: q() < 0.5 ? -1 : 1,
+          x: cellX(i),
+          y: cellY(i),
+          fired: false,
+        });
         break;
       }
     }
@@ -1126,11 +1655,23 @@ export const invaders: Maker = (host) => {
       const s = Math.sin(u * Math.PI);
       d.x = hx + (d.tx - hx) * s * s + Math.sin(u * Math.PI * 2) * 18 * d.side;
       d.y = hy + (nibY() - 3 - hy) * Math.pow(s, 1.5);
+      // Under SWOOP mutator, divers flick a single aimed ink pearl at the crest of the dive.
+      if ((waveMods & MOD_SWOOP) && !d.fired && u >= 0.36 && d.y < nibY() - 48 && drops.length < 32) {
+        d.fired = true;
+        const sx = d.x + SPRITE_W / 2;
+        const sy = d.y + SPRITE_H;
+        const slope = clamp((nib - sx) / Math.max(40, nibY() - sy), -0.65, 0.65);
+        const ric = (waveMods & MOD_RICOCHET) !== 0;
+        fire(sx, sy, Math.atan2(1, slope), 78 + Math.min(24, grade * 2.5), true, ric ? B_SPARK : B_ORB, ric ? 1 : 0, 0);
+      }
       trample(d.x, d.y);
       if (Math.abs(d.x + SPRITE_W / 2 - nib) < 10 && d.y + SPRITE_H > nibY() + 2 && t - stunned > MERCY) {
         splash(d.x + SPRITE_W / 2, d.y + 3.5 * PX, t, d.i * 13 + wave, 1);
         alive[d.i] = false;
+        cellHp[d.i] = 0;
+        cellTrait[d.i] = 0;
         diving[d.i] = 0;
+        if (crowd > 0) crowd--;
         if (hurt(t)) return true;
         continue;
       }
@@ -1574,6 +2115,10 @@ export const invaders: Maker = (host) => {
       const k = ease((et - bossAt) / 1.1);
       duoLink = 0;
       orbitVis = 0;
+      if (waveMods & MOD_ESCORT) {
+        ox = 0;
+        oy = -16 + 96 * k;
+      }
       for (const b of bosses) {
         b.x = bossClampX(b.cx);
         b.y = -40 + (b.top + 40) * k;
@@ -1602,6 +2147,30 @@ export const invaders: Maker = (host) => {
       }
       return;
     }
+    if (waveMods & MOD_ESCORT) {
+      let standing = 0;
+      for (let i = 0; i < COLS; i++) if (alive[i]) standing++;
+      crowd = standing;
+      if (standing > 0) {
+        const reach = Math.min(18, Math.max(4, left() - 8));
+        ox = Math.sin(p * 1.35) * reach;
+        oy = 80 + Math.sin(p * 2.1) * 3;
+        if (q() < edt * 0.55 && drops.length < MAX_DROPS - 10) {
+          const idx = nth(Math.floor(q() * standing), true);
+          if (idx >= 0) {
+            spawnBullet(cellX(idx) + SPRITE_W / 2, cellY(idx) + SPRITE_H, 0, 66 * zip, B_DROP, 0, 0);
+          }
+        }
+      } else if (!escortBonus) {
+        escortBonus = true;
+        const bonus = Math.round(120 * streakMult());
+        score += bonus;
+        gauge = Math.min(1, gauge + 0.25);
+        lift(field.w * 0.5, 118, t, `ESCORT +${bonus}`, true);
+        burst(field.w * 0.5, 118, t, 8);
+        say("pen");
+      }
+    }
     duoLink = 0;
     orbitVis = 0;
     for (const b of bosses) {
@@ -1628,7 +2197,7 @@ export const invaders: Maker = (host) => {
     for (const d of divers) {
       if (d.i < 0) continue;
       if (s.x > d.x - 1 && s.x < d.x + SPRITE_W + 1 && s.y > d.y && s.y < d.y + SPRITE_H) {
-        fell(d.i, d.x + SPRITE_W / 2, d.y + 3.5 * PX, t, 2, true);
+        hitCell(d.i, d.x + SPRITE_W / 2, d.y + 3.5 * PX, t, s.big ? 2 : 1, 2, true, false);
         return !s.big;
       }
     }
@@ -1638,7 +2207,7 @@ export const invaders: Maker = (host) => {
         const cx = cellX(i);
         const cy = cellY(i);
         if (s.x > cx - 1 && s.x < cx + SPRITE_W + 1 && s.y > cy && s.y < cy + SPRITE_H) {
-          fell(i, cx + SPRITE_W / 2, cy + 3.5 * PX, t, 1, true);
+          hitCell(i, cx + SPRITE_W / 2, cy + 3.5 * PX, t, s.big ? 2 : 1, 1, true, false);
           return !s.big;
         }
       }
@@ -1700,7 +2269,8 @@ export const invaders: Maker = (host) => {
   function runStep(t: number, dt: number): void {
     const edt = power === SLOW && t < powerUntil ? dt * 0.45 : dt;
     et += edt;
-    gauge = Math.min(1, gauge + dt * REFILL);
+    const refillMul = bill > 0 && (waveMods & MOD_OVERDRIVE) ? 1.5 : 1;
+    gauge = Math.min(1, gauge + dt * REFILL * refillMul);
 
     if (holdAt >= 0) {
       const held = t - holdAt;
@@ -1788,6 +2358,7 @@ export const invaders: Maker = (host) => {
         continue;
       }
       const y0 = b.y;
+      if (windDir !== 0) b.vx = clamp(b.vx + windDir * 24 * edt, -128, 128);
       b.x += b.vx * edt;
       b.y += b.vy * edt;
       if (b.bounces && b.bounces > 0) {
@@ -1850,7 +2421,7 @@ export const invaders: Maker = (host) => {
           if (!alive[i]) continue;
           const x = (diving[i] ? diverX(i) : cellX(i)) + SPRITE_W / 2;
           const y = (diving[i] ? diverY(i) : cellY(i)) + 3.5 * PX;
-          if (swept(a, x, y, 7)) fell(i, x, y, t, diving[i] ? 2 : 1, false);
+          if (swept(a, x, y, 7)) hitCell(i, x, y, t, 2, diving[i] ? 2 : 1, false, true);
         }
       }
       if (ufoOn && swept(a, ufoX + FISH_W / 2, FISH_Y + 4, 6)) bag(t);
@@ -1878,7 +2449,7 @@ export const invaders: Maker = (host) => {
         if (!alive[i] || !(washMark[i] || diving[i])) continue;
         const x = (diving[i] ? diverX(i) : cellX(i)) + SPRITE_W / 2;
         const y = (diving[i] ? diverY(i) : cellY(i)) + 3.5 * PX;
-        if (y >= yf) fell(i, x, y, t, 1, false);
+        if (y >= yf) hitCell(i, x, y, t, 9, 1, false, true);
       }
       if (ufoOn && FISH_Y + 4 >= yf) bag(t);
       if (!washBoss && bosses.length > 0) {
@@ -2374,6 +2945,111 @@ export const invaders: Maker = (host) => {
     ctx.fill();
   }
 
+  function drawWind(ctx: CanvasRenderingContext2D, w: number): void {
+    const span = w + 64;
+    const footY = floor() - 12;
+    ctx.strokeStyle = TONES[16];
+    ctx.lineWidth = 0.7;
+    ctx.setLineDash(SIGHT_DASH);
+    ctx.beginPath();
+    for (let k = 0; k < 5; k++) {
+      const y = 38 + k * 42;
+      if (y > footY) break;
+      const len = 24 + (k % 3) * 9;
+      const phase = ((et * 36 * windDir + k * 79) % span + span) % span - 32;
+      ctx.moveTo(phase, y);
+      ctx.lineTo(phase + len, y);
+    }
+    ctx.stroke();
+    ctx.setLineDash(NO_DASH);
+    // Tiny downwind chevron tips so the breeze direction reads at a glance.
+    ctx.strokeStyle = TONES[22];
+    ctx.beginPath();
+    for (let k = 0; k < 5; k++) {
+      const y = 38 + k * 42;
+      if (y > footY) break;
+      const len = 24 + (k % 3) * 9;
+      const phase = ((et * 36 * windDir + k * 79) % span + span) % span - 32;
+      const tip = windDir > 0 ? phase + len : phase;
+      const back = tip - windDir * 3;
+      ctx.moveTo(back, y - 2);
+      ctx.lineTo(tip, y);
+      ctx.lineTo(back, y + 2);
+    }
+    ctx.stroke();
+  }
+
+  function drawElites(ctx: CanvasRenderingContext2D, dim: number): void {
+    let hasArmor = false;
+    let hasEcho = false;
+    for (let i = 0; i < alive.length; i++) {
+      if (!alive[i]) continue;
+      if (cellHp[i] > 1) hasArmor = true;
+      if (cellTrait[i] === 1) hasEcho = true;
+    }
+    if (hasArmor) {
+      const arm = 2.8;
+      ctx.strokeStyle = tone(0.76 * dim);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      for (let i = 0; i < alive.length; i++) {
+        if (!alive[i] || cellHp[i] <= 1) continue;
+        const cx = diving[i] ? diverX(i) : cellX(i);
+        const cy = diving[i] ? diverY(i) : cellY(i);
+        const x0 = cx - 1.6;
+        const x1 = cx + SPRITE_W + 1.6;
+        const y0 = cy - 1.4;
+        const y1 = cy + SPRITE_H + 1.4;
+        ctx.moveTo(x0, y0 + arm);
+        ctx.lineTo(x0, y0);
+        ctx.lineTo(x0 + arm, y0);
+        ctx.moveTo(x1 - arm, y0);
+        ctx.lineTo(x1, y0);
+        ctx.lineTo(x1, y0 + arm);
+        ctx.moveTo(x0, y1 - arm);
+        ctx.lineTo(x0, y1);
+        ctx.lineTo(x0 + arm, y1);
+        ctx.moveTo(x1 - arm, y1);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x1, y1 - arm);
+      }
+      ctx.stroke();
+    }
+    if (hasEcho && dim > 0.35) {
+      ctx.fillStyle = PAPER;
+      ctx.beginPath();
+      for (let i = 0; i < alive.length; i++) {
+        if (!alive[i] || cellTrait[i] !== 1) continue;
+        const cx = (diving[i] ? diverX(i) : cellX(i)) + SPRITE_W / 2;
+        const cy = (diving[i] ? diverY(i) : cellY(i)) + 3.5 * PX;
+        ctx.moveTo(cx + 1.6, cy);
+        ctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+  }
+
+  function drawVolleyTell(ctx: CanvasRenderingContext2D): void {
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(et * 22));
+    ctx.fillStyle = tone(0.76 * pulse);
+    ctx.beginPath();
+    for (let col = 0; col < COLS; col++) {
+      let pick = -1;
+      for (let row = ROWS - 1; row >= 0 && pick < 0; row--) {
+        const i = row * COLS + col;
+        if (alive[i] && !diving[i]) pick = i;
+      }
+      if (pick < 0) continue;
+      const sx = cellX(pick) + SPRITE_W / 2;
+      if (Math.abs(sx - volleyGapX) < 30) continue;
+      const sy = cellY(pick) + SPRITE_H + 3.8;
+      ctx.rect(sx - 0.45, sy - 2.6, 0.9, 2.6);
+      ctx.moveTo(sx + 1.35, sy + 1.2);
+      ctx.arc(sx, sy + 1.2, 1.35, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
   let prewarmed = false;
   let warmOffset = 0;
 
@@ -2384,6 +3060,8 @@ export const invaders: Maker = (host) => {
       labelW = -1;
       scoreW = -1;
       waveW = -1;
+      bannerW = -1;
+      waveBannerW = -1;
       // Pre-step ~2.2 s silently once so even a direct jump from the index never
       // reveals a frozen initial grid before motion catches up.
       if (!prewarmed && !host.reduced()) {
@@ -2510,11 +3188,19 @@ export const invaders: Maker = (host) => {
         ctx.fillStyle = TONES[leftOf > 1.5 || Math.floor(t * 6) % 2 === 0 ? 60 : 24];
         ctx.fillText(POWER_NAME[power], 0, h - 3.5);
       }
+      if (mode === RUN && waveTag && fk > 0) {
+        ctx.font = F_SMALL;
+        ctx.textAlign = "right";
+        ctx.fillStyle = tone(0.46 * fk);
+        ctx.fillText(waveTag, w, h - 3.5);
+      }
 
       // Everything on the field comes in, and goes out, together.
       ctx.globalAlpha = clamp((t - sceneAt) / 0.35, 0, 1) * sinking;
       // When the run is over, what is left of them fades out of the paper under the lettering.
       const dim = mode === OVER ? 1 - clamp((t - overAt) / 0.6, 0, 1) : 1;
+
+      if (mode === RUN && windDir !== 0) drawWind(ctx, w);
 
       if (fk > 0 && mode === RUN) {
         ctx.fillStyle = tone(0.78 * fk);
@@ -2548,6 +3234,10 @@ export const invaders: Maker = (host) => {
         }
         ctx.fillStyle = TONES[82];
         ctx.fill();
+      }
+      if (mode === RUN && dim > 0) {
+        drawElites(ctx, dim);
+        if (bill === 0 && volleyWarn > 0) drawVolleyTell(ctx);
       }
 
       if (ufoOn) {
@@ -2697,6 +3387,25 @@ export const invaders: Maker = (host) => {
         ctx.fillStyle = TONES[60];
         ctx.fillText(site.steam.cleared, w / 2, h * 0.36);
       }
+      if (mode === RUN && bill === 0 && waveTitle && crowd > 0 && et - waveAt < 1.55) {
+        // Formation silhouette & mutator title announced quietly in open paper between grid and shelters.
+        const k = et - waveAt;
+        const a = clamp(k / 0.16, 0, 1) * clamp((1.55 - k) / 0.28, 0, 1);
+        const by = clamp(h * 0.57, 128, bunkTop() - 18);
+        ctx.font = F_NOTE;
+        ctx.fillStyle = tone(0.74 * a);
+        ctx.fillText(waveTitle, w / 2, by);
+        if (waveBannerW < 0) waveBannerW = ctx.measureText(waveTitle).width;
+        const half = waveBannerW / 2 + 7;
+        ctx.fillStyle = tone(0.4 * a);
+        ctx.fillRect(w / 2 - half - 13, by - 3.4, 13, 0.6);
+        ctx.fillRect(w / 2 + half, by - 3.4, 13, 0.6);
+        if (waveSub) {
+          ctx.font = F_TINY;
+          ctx.fillStyle = tone(0.62 * a);
+          ctx.fillText(waveSub, w / 2, by + 11.5);
+        }
+      }
       if (mode === RUN && bill > 0 && bossDone < 0 && et - bossAt < 1.25) {
         // The cat is announced, between two short rules.
         const k = et - bossAt;
@@ -2710,6 +3419,11 @@ export const invaders: Maker = (host) => {
         ctx.fillStyle = tone(0.4 * a);
         ctx.fillRect(w / 2 - half - 13, h * 0.5 - 3.4, 13, 0.6);
         ctx.fillRect(w / 2 + half, h * 0.5 - 3.4, 13, 0.6);
+        if (waveSub) {
+          ctx.font = F_TINY;
+          ctx.fillStyle = tone(0.62 * a);
+          ctx.fillText(waveSub, w / 2, h * 0.5 + 11.5);
+        }
       }
 
       if (mode === OVER) {
