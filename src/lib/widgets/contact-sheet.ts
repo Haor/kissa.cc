@@ -302,9 +302,11 @@ function saveKept(kept: readonly boolean[]): void {
 
 export const contactSheet: Maker = (host) => {
   const prints: Array<HTMLCanvasElement | null> = Array(N).fill(null);
-  let waxBoxes: WaxBox[] = [];
+  const started: boolean[] = Array(N).fill(false);
+  let waxBoxes: Array<WaxBox | null> = Array(N).fill(null);
   let waxPx = 0;
   let disposed = false;
+  const deferTimers: number[] = [];
 
   const kept = loadKept();
   /** Frame at the centre of the strip; steps forward (+1) or backward (-1). */
@@ -321,8 +323,10 @@ export const contactSheet: Maker = (host) => {
   let geom = { stripTop: 28, stripBottom: 178, centerLeft: 90, centerRight: 250 };
   let downPt: Point | null = null;
 
-  // Preload all five 3:2 monochrome prints immediately so they are ready before Page 03 opens.
-  FRAMES.forEach((f, i) => {
+  function loadPrint(i: number): void {
+    if (disposed || started[i]) return;
+    started[i] = true;
+    const f = FRAMES[i];
     const img = new Image();
     img.decoding = "async";
     const finish = () => {
@@ -333,13 +337,28 @@ export const contactSheet: Maker = (host) => {
     img.onload = finish;
     img.src = f.src;
     if (img.complete && img.naturalWidth) finish();
+  }
+
+  // Load the three initially visible frames (centre + peeking neighbours) immediately;
+  // stagger the remaining frames cleanly after startup so Cover load stays long-task-free.
+  const immediate = [0, 1, N - 1];
+  for (const idx of immediate) if (idx >= 0 && idx < N) loadPrint(idx);
+  const rest = FRAMES.map((_, i) => i).filter((i) => !immediate.includes(i));
+  rest.forEach((idx, order) => {
+    const id = window.setTimeout(() => loadPrint(idx), 550 + order * 140);
+    deferTimers.push(id);
   });
 
   function build({ px }: Draw): void {
     const nextPx = Math.max(1, px * MAX_SCALE);
-    if (waxBoxes.length === N && Math.abs(nextPx - waxPx) < 0.05) return;
+    if (Math.abs(nextPx - waxPx) < 0.05) return;
     waxPx = nextPx;
-    waxBoxes = FRAMES.map((_, i) => bakeWaxBox(i, nextPx));
+    waxBoxes = Array(N).fill(null);
+  }
+
+  function ensureWax(index: number): WaxBox | null {
+    if (waxPx <= 0) return null;
+    return (waxBoxes[index] ??= bakeWaxBox(index, waxPx));
   }
 
   function step(delta: number, byHand: boolean): void {
@@ -458,6 +477,7 @@ export const contactSheet: Maker = (host) => {
       for (let i = first; i <= last; i++) {
         const n = ((i % N) + N) % N;
         const x = x0 + i * PITCH;
+        if (!started[n]) loadPrint(n);
         const print = prints[n];
         if (print) {
           ctx.drawImage(print, x, fy, FRAME_W, FRAME_H);
@@ -506,7 +526,9 @@ export const contactSheet: Maker = (host) => {
       // Four-stroke terracotta wax pencil boxes sit on top of the contact print surface.
       for (let i = first; i <= last; i++) {
         const n = ((i % N) + N) % N;
-        const box = waxBoxes[n];
+        const need = kept[n] || (markAnim && markAnim.index === n);
+        if (!need) continue;
+        const box = ensureWax(n);
         if (!box) continue;
         const x = x0 + i * PITCH;
         if (markAnim && markAnim.index === n) {
@@ -608,6 +630,8 @@ export const contactSheet: Maker = (host) => {
     },
     dispose() {
       disposed = true;
+      for (const id of deferTimers) clearTimeout(id);
+      deferTimers.length = 0;
       host.canvas.style.cursor = "";
     },
   };

@@ -295,7 +295,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     placed: false,
     // Life size where the table has room for it, smaller beside a book that leaves less.
     k: 1,
-    ripples: [] as Array<{ x: number; y: number; at: number }>,
+    ripples: [] as Array<{ x: number; y: number; at: number; soft?: boolean }>,
     puffs: [] as Array<{ x: number; y: number; at: number; life: number; drift: number }>,
     nextPuff: 0,
     flavour: 0,
@@ -356,6 +356,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   }
 
   function syncCoasterVisual(): void {
+    if (cup.detached || cup.lift > 0) ensureDetachedCupStill();
     coasterSprite.canvas.style.display = cup.detached ? "" : "none";
     cupSprite.canvas.style.zIndex = cup.detached || cup.lift > 0 ? "2" : "";
     if (cup.detached) place(coasterSprite, cup.coasterX, cup.coasterY);
@@ -702,18 +703,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.stroke();
   }
 
-  function paintCupStill(): void {
+  let cupDetachedBaked = false;
+
+  /** Lazy-bake detached coaster, bare mug and lifted shadows only when the cup actually leaves its coaster. */
+  function ensureDetachedCupStill(): void {
+    if (cupDetachedBaked) return;
     const cw = cupSprite.canvas.width;
     const ch = cupSprite.canvas.height;
-    // 1. Combined resting cup + coaster (zero-overhead idle sprite).
-    cupStill.width = cw;
-    cupStill.height = ch;
-    const still = cupArt(cupStill);
-    drawCoasterInto(still, false);
-    drawRestingMugShadow(still, false);
-    drawMugInto(still, true);
+    if (cw < 2 || ch < 2) return;
+    cupDetachedBaked = true;
 
-    // 2. Resting linen coaster alone (with subtle warm mug ring on the cloth).
+    // Resting linen coaster alone (with subtle warm mug ring on the cloth).
     coasterStill.width = coasterSprite.canvas.width;
     coasterStill.height = coasterSprite.canvas.height;
     drawCoasterInto(coasterArt(coasterStill), true);
@@ -721,7 +721,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     coasterSprite.ctx.clearRect(0, 0, coasterSprite.canvas.width, coasterSprite.canvas.height);
     if (coasterStill.width > 1) coasterSprite.ctx.drawImage(coasterStill, 0, 0);
 
-    // 3. Stoneware mug alone + pre-baked resting and lifted shadows (zero per-frame shadowBlur).
+    // Stoneware mug alone + pre-baked resting and lifted shadows (zero per-frame shadowBlur).
     mugStill.width = cw;
     mugStill.height = ch;
     const mugOnly = cupArt(mugStill);
@@ -737,6 +737,20 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     mugShadowLift.width = cw;
     mugShadowLift.height = ch;
     drawLiftedMugShadow(cupArt(mugShadowLift));
+  }
+
+  function paintCupStill(): void {
+    const cw = cupSprite.canvas.width;
+    const ch = cupSprite.canvas.height;
+    // Combined resting cup + coaster (zero-overhead idle sprite); detached layers bake lazily on first lift.
+    cupStill.width = cw;
+    cupStill.height = ch;
+    const still = cupArt(cupStill);
+    drawCoasterInto(still, false);
+    drawRestingMugShadow(still, false);
+    drawMugInto(still, true);
+    cupDetachedBaked = false;
+    if (cup.detached || cup.lift > 0) ensureDetachedCupStill();
   }
 
   function paintCupSlosh(ctx: CanvasRenderingContext2D): void {
@@ -808,15 +822,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         ctx.stroke();
       };
       for (const r of cup.ripples) {
-        const k = (t - r.at) / 1.7;
-        for (let ring = 0; ring < 3; ring++) {
-          const kk = k - ring * 0.13;
+        const dur = r.soft ? 1.25 : 1.6;
+        const k = (t - r.at) / dur;
+        const rings = r.soft ? 1 : 2;
+        const amp = r.soft ? 0.42 : 0.72;
+        for (let ring = 0; ring < rings; ring++) {
+          const kk = k - ring * 0.16;
           if (kk <= 0 || kk >= 1) continue;
-          const rad = 2.5 + 60 * Math.pow(kk, 0.8);
-          const a = Math.pow(1 - kk, 1.6) * (1 - ring * 0.22) * Math.min(1, kk * 14);
-          arc(r, rad + 2.4, 2.6, `rgba(12, 6, 3, ${0.13 * a})`);
-          arc(r, rad, 3.2, `rgba(255, 226, 186, ${0.075 * a})`);
-          arc(r, rad, 1, `rgba(255, 234, 202, ${0.15 * a})`);
+          const rad = 3 + (r.soft ? 46 : 56) * Math.pow(kk, 0.8);
+          const a = Math.pow(1 - kk, 1.8) * (1 - ring * 0.3) * Math.min(1, kk * 10) * amp;
+          arc(r, rad + 2.1, 2.2, `rgba(12, 6, 3, ${0.11 * a})`);
+          arc(r, rad, 2.6, `rgba(255, 226, 186, ${0.06 * a})`);
+          arc(r, rad, 0.85, `rgba(255, 234, 202, ${0.12 * a})`);
         }
       }
       ctx.restore();
@@ -850,6 +867,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
 
     // Detached mug: composite pre-baked resting/lifted shadow, then elevated ceramic mug.
+    ensureDetachedCupStill();
     const lift = clamp(cup.lift, 0, 1);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (lift < 0.99 && mugShadowRest.width > 1) {
@@ -949,6 +967,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       x = (x / d) * (COFFEE_R - 6) * 0.4;
       y = (y / d) * (COFFEE_R - 6) * 0.4;
     }
+    if (cup.ripples.length >= 2) cup.ripples.shift();
     cup.ripples.push({ x, y, at: clock });
     if (!api.reduced()) for (let i = 0; i < 3; i++) puff(clock + i * 0.12, true);
     sound.play("cup");
@@ -3042,7 +3061,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
             cup.lift = 0;
             const stamped = spill.stampRing(a.x, a.y, CUP_FOOT_R * cup.k, a.angle, calm);
             sound.play("cup");
-            cup.ripples.push({ x: 0, y: 0, at: clock });
+            if (cup.ripples.length >= 2) cup.ripples.shift();
+            cup.ripples.push({ x: 0, y: 0, at: clock, soft: true });
             if (!calm) {
               puff(clock, true);
               puff(clock + 0.14, true);
@@ -3068,7 +3088,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
             cup.drawn = -1;
             syncCoasterVisual();
             sound.play("cup");
-            cup.ripples.push({ x: 0, y: 0, at: clock });
+            if (cup.ripples.length >= 2) cup.ripples.shift();
+            cup.ripples.push({ x: 0, y: 0, at: clock, soft: true });
           }
         }
       } else {
@@ -3157,11 +3178,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           cup.sloshVx *= 0.72;
           cup.sloshVy *= 0.72;
         }
-        if (mag > 2.4 && clock - cup.lastSloshRipple > 0.24) {
+        if (mag > 3.8 && clock - cup.lastSloshRipple > 0.65 && cup.ripples.length < 2) {
           cup.ripples.push({
-            x: clamp(cup.sloshX * 2.4, -COFFEE_R + 6, COFFEE_R - 6),
-            y: clamp(cup.sloshY * 2.4, -COFFEE_R + 6, COFFEE_R - 6),
+            x: clamp(cup.sloshX * 2.0, -COFFEE_R + 8, COFFEE_R - 8),
+            y: clamp(cup.sloshY * 2.0, -COFFEE_R + 8, COFFEE_R - 8),
             at: clock,
+            soft: true,
           });
           cup.lastSloshRipple = clock;
         }
@@ -3200,7 +3222,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     } else if (noteMoving || (swept && note.dataset.on)) {
       placeNote();
     }
-    cup.ripples = cup.ripples.filter((r) => clock - r.at < 2.2);
+    cup.ripples = cup.ripples.filter((r) => clock - r.at < (r.soft ? 1.4 : 1.9));
     cup.puffs = cup.puffs.filter((p) => clock - p.at < p.life);
     if (!calm && clock >= cup.nextPuff) {
       puff(clock, false);

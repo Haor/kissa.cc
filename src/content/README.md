@@ -40,7 +40,7 @@
     "petalNotes": [],                                 // 点一下标本，小字依次换成这几句，再回到 petal；长度别超过 petal
     "indexLabel",
     "index": [{ "page", "title", "face" }],           // 目录，face 是 p2 … p10；两列，每列 5 行
-    "sound": { "off", "on" },                         // 声音开关的两种文字（窄屏页脚的开关、宽屏桌上开关旁的提示），访问时总是 off
+    "sound": { "off", "on" },                         // 声音开关的两种文字（窄屏页脚的开关、宽屏桌上开关旁的提示）；默认开启并在首次手势解锁
     "prev", "page", "next"
   },
 
@@ -55,10 +55,10 @@
   //   x            wire / clock / held、feed: [{ "time", "text" }]（循环打出，每条不超过 30 个字符）
   //   instagram    action（next frame →）、head / stock / edge、frames: [{ "no", "caption", "src", "keep" }]（最多 36 帧，胶片图在 public/film/）
   //   github       head / hint、total（{n} 会替换成墨点数）、quiet / stamped、legend: [两端文字]
-  //   huggingface  action（run pass →）、head / shape、guess / thinking / pass、guesses: [...]
-  //   steam        score / wave / auto / playing / cleared
+  //   huggingface  action（run pass →）、head / shape、guess / thinking / pass、guesses: [...]（至少 3 条，默认取 3 条作右侧 Softmax 候选柱）
+  //   steam        score / wave / auto / playing / cleared / hi / gameOver / retry / newBest / bossMaodou / bossMao2nd / bossDuo / powerSpread / powerPierce / powerSlow
 
-  "works": {                                          // Page 07
+  "works": {                                          // Page 07 (07 · projects)
     "folio", "intro",
     "projects": [{ "title", "note", "links": [{ "label", "href" }] }],   // 最多 4 个，label 后自动加 ↗
     "vellumLabel",                                    // 硫酸纸样张片的无障碍说明
@@ -70,13 +70,13 @@
 
   "gear": {                                           // Page 08
     "folio", "intro",
-    "tagLabel",                                       // 检定吊牌的无障碍说明
-    "tag": { "head", "line", "stamp" },               // 吊牌上的大字、小字，签核框里盖的章（OK ✓）
+    "tagLabel",                                       // 器材吊牌的无障碍说明
+    "tag": { "head", "line", "code", "backHead", "backLine", "backFoot" }, // 吊牌正反面文字（正面 GEAR / DAILY KIT / NO. 08，背面养护标）
     "groups": [{ "label", "rows": [{ "key", "value" }] }],
     "prev", "page", "next"
   },
 
-  "notes": { "folio", "intro", "label", "undo", "clear", "prev", "page", "next" },   // Page 09 涂鸦页
+  "notes": { "folio", "intro", "label", "undo", "save", "saved", "clear", "prev", "page", "next" }, // Page 09 涂鸦页
 
   "contact": {                                        // Page 10
     "folio", "intro",
@@ -105,5 +105,5 @@
 加长文案前按这个宽度估一下会不会折行）。增加条目前先确认页面还放得下：
 Page 07 保持 4 个项目和 2 行附注；封面主标只有一行；小票的 `title` 不超过 22 个字符、`total` 不超过 25 个字符。
 
-Page 03 的五幅画面、Page 04 的墨点分布、Page 05 的网络和 Page 06 的游戏是程序绘制的，
+Page 03 的 11 张胶片原图位于 `public/film/`，Page 04 的墨点分布、Page 05 的网络、Page 06 的游戏和 Page 09 的小猫笔画由代码绘制，
 不在 `site.json` 里，对应文件在 [`src/lib/widgets/`](../lib/widgets/)。

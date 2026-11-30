@@ -569,20 +569,18 @@ export const forwardPass: Maker = (host) => {
         }
       }
 
-      // 4. Subtle idle hum: quiet occasional micro-pulses between full passes.
+      // 4. Subtle idle hum: one quiet whisper pulse between full passes (low 60fps duty cycle).
       let humActive = false;
       if (!still && !inBack && done && carriers.length > 0) {
         const idleSince = t - (passAt + passLen);
-        if (idleSince > 0.6) {
-          const period = 2.1;
-          const cycle = Math.floor(idleSince / period);
-          const phase = (idleSince % period) / 0.95;
+        if (idleSince > 1.2) {
+          const period = 3.4;
+          const cycle = Math.floor((idleSince - 1.2) / period);
+          const phase = ((idleSince - 1.2) % period) / 0.75;
           if (phase >= 0 && phase <= 1) {
             humActive = true;
-            for (let k = 0; k < 2; k++) {
-              const c = carriers[(cycle * 3 + k * 7) % carriers.length];
-              drawPulse(ctx, pos[c.e.l][c.e.i], pos[c.e.l + 1][c.e.j], easeInOut(phase), 0.22, 0.22, false);
-            }
+            const c = carriers[(cycle * 5) % carriers.length];
+            drawPulse(ctx, pos[c.e.l][c.e.i], pos[c.e.l + 1][c.e.j], easeInOut(phase), 0.22, 0.2, false);
           }
         }
       }
@@ -828,7 +826,7 @@ export const forwardPass: Maker = (host) => {
       // Wake smoothly for the next quiet idle hum or next automatic pass.
       const nextIdle = Math.max(40, ((userQuiet ? IDLE_EVERY : USER_HOLD) - (t - passAt)) * 1000);
       const idleSince = t - (passAt + passLen);
-      const nextHum = idleSince < 0.6 ? (0.6 - idleSince) * 1000 : (2.1 - (idleSince % 2.1)) * 1000;
+      const nextHum = idleSince < 1.2 ? (1.2 - idleSince) * 1000 : (3.4 - ((idleSince - 1.2) % 3.4)) * 1000;
       return Math.min(nextIdle, Math.max(40, nextHum));
     },
     pointer(kind, p) {
