@@ -1,12 +1,14 @@
 /**
- * Optional acoustic foley: quiet, physical-modeling sounds synthesized in
+ * Optional acoustic foley: quiet, warm physical-modeling sounds synthesized in
  * memory (zero audio files). Off until the reader turns it on from page 01;
  * the AudioContext and buffers are only allocated on that click.
  *
- * Every voice shares a short warm wooden-room early-reflection convolver so
- * paper, stoneware, brass and wood sit together on the same sunlit table.
- * Rigid contacts use damped inharmonic modal impulses (no pitch-bending
- * cartoon oscillators); paper and nib strokes use textured cotton buffers.
+ * All voices pass through a velvet analog-style master chain: a presence dip
+ * (-5.5 dB at 3.1 kHz) to remove ear-canal harshness, a gentle low-mid warmth
+ * shelf, a silky 4.6 kHz roll-off, and a 165 ms damped wooden-room early-
+ * reflection convolver so paper, stoneware, brass and oak share the same
+ * hushed afternoon table. Rigid contacts use soft-attack damped modal impulses;
+ * paper and fountain-pen writing use velvety cotton-grain buffers.
  */
 
 export type SoundName = "page" | "cup" | "pen" | "petal" | "stamp" | "key" | "slip" | "shutter" | "pop";
@@ -24,7 +26,6 @@ type Paper = {
   from: number;
   to?: number;
   q?: number;
-  type?: BiquadFilterType;
 };
 
 let ctx: AudioContext | null = null;
@@ -44,37 +45,44 @@ function makeRng(seed: number): () => number {
   };
 }
 
-/** Short warm wooden-table / cafe-room impulse response (~130 ms). */
+/** Warm, heavily damped wooden cafe-room impulse response (~165 ms). */
 function buildRoomIR(ac: AudioContext): AudioBuffer {
   const sr = ac.sampleRate;
-  const len = Math.floor(sr * 0.13);
+  const len = Math.floor(sr * 0.165);
   const buf = ac.createBuffer(1, len, sr);
   const d = buf.getChannelData(0);
   const rand = makeRng(4099);
   const taps: ReadonlyArray<readonly [number, number]> = [
-    [0.0038, 0.28],
-    [0.0086, -0.21],
-    [0.0142, 0.17],
-    [0.0208, -0.13],
-    [0.0285, 0.09],
-    [0.0375, -0.06],
-    [0.048, 0.045],
-    [0.06, -0.025],
+    [0.0052, 0.24],
+    [0.0114, -0.19],
+    [0.0188, 0.15],
+    [0.0275, -0.11],
+    [0.038, 0.08],
+    [0.051, -0.055],
+    [0.066, 0.038],
+    [0.084, -0.022],
   ];
   for (const [sec, amp] of taps) {
+    // Spread each early reflection across 3 samples to mimic soft oiled-oak absorption.
     const idx = Math.floor(sec * sr);
-    if (idx < len) d[idx] += amp;
+    if (idx + 2 < len) {
+      d[idx] += amp * 0.4;
+      d[idx + 1] += amp * 0.4;
+      d[idx + 2] += amp * 0.2;
+    }
   }
-  let lp = 0;
-  for (let i = Math.floor(0.011 * sr); i < len; i++) {
+  let lp1 = 0;
+  let lp2 = 0;
+  for (let i = Math.floor(0.012 * sr); i < len; i++) {
     const t = i / sr;
-    lp = lp * 0.76 + (rand() * 2 - 1) * 0.24;
-    d[i] += lp * Math.exp(-t * 30) * 0.05;
+    lp1 = lp1 * 0.84 + (rand() * 2 - 1) * 0.16;
+    lp2 = lp2 * 0.84 + lp1 * 0.16;
+    d[i] += lp2 * Math.exp(-t * 22) * 0.07;
   }
   return buf;
 }
 
-/** Two seconds of velvety pink-tilted cotton-paper texture with subtle fiber modulation. */
+/** Two seconds of plush, low-passed 120gsm cotton-paper fiber texture. */
 function buildPaperBuffer(ac: AudioContext): AudioBuffer {
   const sr = ac.sampleRate;
   const len = sr * 2;
@@ -84,38 +92,31 @@ function buildPaperBuffer(ac: AudioContext): AudioBuffer {
   let b0 = 0;
   let b1 = 0;
   let b2 = 0;
-  let mod = 0.75;
-  let modTgt = 0.75;
+  let lp = 0;
+  let mod = 0.8;
+  let modTgt = 0.8;
   let modCnt = 0;
-  let crinkle = 0;
-  let nextCrinkle = Math.floor(0.02 * sr);
   for (let i = 0; i < len; i++) {
     if (modCnt <= 0) {
-      modCnt = Math.floor((0.005 + rand() * 0.016) * sr);
-      modTgt = 0.5 + rand() * 0.65;
+      modCnt = Math.floor((0.008 + rand() * 0.022) * sr);
+      modTgt = 0.58 + rand() * 0.52;
     }
     modCnt--;
-    mod += (modTgt - mod) * 0.008;
-    if (nextCrinkle <= 0) {
-      nextCrinkle = Math.floor((0.014 + rand() * 0.036) * sr);
-      crinkle = 0.22 + rand() * 0.42;
-    }
-    nextCrinkle--;
-    crinkle *= 0.962;
+    mod += (modTgt - mod) * 0.005;
     const w = rand() * 2 - 1;
     b0 = 0.996 * b0 + w * 0.099;
     b1 = 0.955 * b1 + w * 0.296;
-    b2 = 0.56 * b2 + w * 0.95;
-    const pink = (b0 + b1 + b2 + w * 0.14) * 0.26;
-    d[i] = pink * (mod + crinkle * 0.6);
+    b2 = 0.58 * b2 + w * 0.82;
+    const pink = (b0 + b1 + b2 + w * 0.08) * 0.25;
+    lp = lp * 0.55 + pink * 0.45;
+    d[i] = lp * mod;
   }
   return buf;
 }
 
 /**
- * Two seconds of seamless cotton-tooth nib friction: non-tonal high-emphasized
- * micro-textured noise with two organic grain rates (medium weave + fine tooth)
- * so drawing sounds like a fine nib on Midori cotton, never ocean surf or clicks.
+ * Two seconds of seamless satin fountain-pen nib friction on heavy Midori
+ * cotton paper: two smooth organic texture rates, zero piercing treble.
  */
 function buildNibBuffer(ac: AudioContext): AudioBuffer {
   const sr = ac.sampleRate;
@@ -123,34 +124,36 @@ function buildNibBuffer(ac: AudioContext): AudioBuffer {
   const buf = ac.createBuffer(1, len, sr);
   const d = buf.getChannelData(0);
   const rand = makeRng(9001);
-  let p1 = 0;
-  let p2 = 0;
-  let tex = 0.7;
-  let texTgt = 0.7;
+  let b0 = 0;
+  let b1 = 0;
+  let lp = 0;
+  let tex = 0.75;
+  let texTgt = 0.75;
   let texCnt = 0;
   let fine = 0.8;
   let fineTgt = 0.8;
   let fineCnt = 0;
   for (let i = 0; i < len; i++) {
     if (texCnt <= 0) {
-      texCnt = Math.floor((0.01 + rand() * 0.018) * sr);
-      texTgt = 0.55 + rand() * 0.55;
+      texCnt = Math.floor((0.014 + rand() * 0.024) * sr);
+      texTgt = 0.6 + rand() * 0.48;
     }
     texCnt--;
-    tex += (texTgt - tex) * 0.006;
+    tex += (texTgt - tex) * 0.004;
     if (fineCnt <= 0) {
-      fineCnt = Math.floor((0.0018 + rand() * 0.003) * sr);
-      fineTgt = 0.48 + rand() * 0.72;
+      fineCnt = Math.floor((0.0025 + rand() * 0.0045) * sr);
+      fineTgt = 0.56 + rand() * 0.58;
     }
     fineCnt--;
-    fine += (fineTgt - fine) * 0.035;
+    fine += (fineTgt - fine) * 0.02;
     const w = rand() * 2 - 1;
-    const crisp = (w - 1.35 * p1 + 0.45 * p2) * 0.45;
-    p2 = p1;
-    p1 = w;
-    d[i] = crisp * tex * fine;
+    b0 = 0.96 * b0 + w * 0.24;
+    b1 = 0.72 * b1 + w * 0.45;
+    const satin = b1 - b0 * 0.75;
+    lp = lp * 0.52 + satin * 0.48;
+    d[i] = lp * tex * fine * 0.85;
   }
-  const fade = Math.floor(0.04 * sr);
+  const fade = Math.floor(0.05 * sr);
   for (let i = 0; i < fade; i++) {
     const k = i / fade;
     d[i] = d[i] * k + d[len - fade + i] * (1 - k);
@@ -158,8 +161,8 @@ function buildNibBuffer(ac: AudioContext): AudioBuffer {
   return buf;
 }
 
-/** Pre-synthesize a physical damped modal impulse + dry contact transient. */
-function buildModal(ac: AudioContext, durSec: number, modes: readonly Mode[], click?: Click): AudioBuffer {
+/** Pre-synthesize a soft-attack physical modal impulse (half-cosine onset, zero click stab). */
+function buildModal(ac: AudioContext, durSec: number, modes: readonly Mode[], click?: Click, attackSec = 0.0022): AudioBuffer {
   const sr = ac.sampleRate;
   const len = Math.ceil(sr * durSec);
   const buf = ac.createBuffer(1, len, sr);
@@ -169,14 +172,14 @@ function buildModal(ac: AudioContext, durSec: number, modes: readonly Mode[], cl
   for (let i = 0; i < len; i++) {
     const t = i / sr;
     let s = 0;
+    const att = t < attackSec ? 0.5 - 0.5 * Math.cos((Math.PI * t) / attackSec) : 1;
     for (const [freq, amp, decay, phase = 0] of modes) {
-      const att = Math.min(1, t / 0.0006);
       s += Math.sin(2 * Math.PI * freq * t + phase) * amp * att * Math.exp(-t / decay);
     }
     if (click && t < click.dur) {
       const w = rand() * 2 - 1;
       lp = lp * (1 - click.alpha) + w * click.alpha;
-      const env = Math.sin(Math.PI * (t / click.dur)) * Math.exp(-t / (click.dur * 0.45));
+      const env = Math.sin(Math.PI * (t / click.dur)) * Math.exp(-t / (click.dur * 0.5));
       s += lp * click.amp * env;
     }
     d[i] = s;
@@ -190,113 +193,127 @@ function ensure(): AudioContext | null {
   if (!Ctor) return null;
   ctx = new Ctor();
 
-  // Warm upper roll-off + dry/wet early wooden-room reflections.
-  const soften = ctx.createBiquadFilter();
-  soften.type = "lowpass";
-  soften.frequency.value = 7600;
-  soften.Q.value = 0.5;
+  // Velvet luxury master chain: presence dip -> subtle low-mid warmth -> silky 4.6 kHz roll-off -> wooden room.
+  const dip = ctx.createBiquadFilter();
+  dip.type = "peaking";
+  dip.frequency.value = 3100;
+  dip.Q.value = 0.85;
+  dip.gain.value = -5.5;
+
+  const warm = ctx.createBiquadFilter();
+  warm.type = "lowshelf";
+  warm.frequency.value = 320;
+  warm.gain.value = 2;
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 4600;
+  lp.Q.value = 0.45;
 
   const dry = ctx.createGain();
-  dry.gain.value = 0.85;
+  dry.gain.value = 0.8;
   const wet = ctx.createGain();
-  wet.gain.value = 0.23;
+  wet.gain.value = 0.28;
   const conv = ctx.createConvolver();
   conv.buffer = buildRoomIR(ctx);
 
   const master = ctx.createGain();
-  master.gain.value = 0.85;
+  master.gain.value = 0.62;
 
-  soften.connect(dry).connect(master);
-  soften.connect(conv).connect(wet).connect(master);
+  dip.connect(warm).connect(lp);
+  lp.connect(dry).connect(master);
+  lp.connect(conv).connect(wet).connect(master);
   master.connect(ctx.destination);
-  bus = soften;
+  bus = dip;
 
   paperBuffer = buildPaperBuffer(ctx);
   nibBuffer = buildNibBuffer(ctx);
 
-  // Pre-bake physical modal impulses once (fast, zero per-click allocation).
   modalCache = {
-    pagePat: buildModal(ctx, 0.07, [[160, 0.2, 0.015, 0], [310, 0.1, 0.009, 0.5]], { dur: 0.007, amp: 0.12, alpha: 0.22 }),
-    // Handmade matte stoneware coffee mug filled with hot coffee on a linen coaster (inharmonic 1 : 2.38 : 3.65).
+    pagePat: buildModal(ctx, 0.08, [[145, 0.22, 0.018, 0], [265, 0.09, 0.01, 0.5]], { dur: 0.009, amp: 0.1, alpha: 0.18 }, 0.004),
+    // Heavy matte hand-thrown ceramic coffee mug filled with hot coffee on woven linen (deep, warm, damped).
     cup: buildModal(
       ctx,
-      0.16,
+      0.18,
       [
-        [1015, 0.38, 0.028, 0],
-        [2415, 0.18, 0.011, 0.8],
-        [3705, 0.06, 0.005, 1.5],
-        [290, 0.22, 0.016, 0.3],
+        [685, 0.42, 0.034, 0],
+        [1585, 0.16, 0.013, 0.8],
+        [255, 0.24, 0.019, 0.3],
       ],
-      { dur: 0.0028, amp: 0.3, alpha: 0.55 },
+      { dur: 0.0045, amp: 0.18, alpha: 0.28 },
+      0.0032,
     ),
-    // Solid brass pen settling on matte oak (two-point settle: heavy barrel first, lighter nib 36 ms later).
+    // Heavy solid brushed brass pen resting onto thick oiled oak (two-point settle).
     penA: buildModal(
       ctx,
-      0.08,
+      0.09,
       [
-        [315, 0.38, 0.014, 0],
-        [560, 0.24, 0.009, 0.5],
-        [1680, 0.12, 0.0055, 1.1],
-        [2850, 0.045, 0.0035, 0.3],
+        [255, 0.42, 0.016, 0],
+        [475, 0.24, 0.01, 0.5],
+        [1240, 0.1, 0.006, 1.1],
       ],
-      { dur: 0.0022, amp: 0.4, alpha: 0.65 },
+      { dur: 0.003, amp: 0.24, alpha: 0.35 },
+      0.002,
     ),
     penB: buildModal(
       ctx,
-      0.06,
+      0.07,
       [
-        [375, 0.22, 0.011, 0.2],
-        [710, 0.14, 0.007, 0.8],
-        [1950, 0.09, 0.0045, 0.1],
+        [310, 0.24, 0.012, 0.2],
+        [590, 0.14, 0.008, 0.8],
+        [1480, 0.06, 0.005, 0.1],
       ],
-      { dur: 0.0018, amp: 0.28, alpha: 0.68 },
+      { dur: 0.0025, amp: 0.16, alpha: 0.35 },
+      0.002,
     ),
-    petalCrinkle: buildModal(ctx, 0.03, [[1880, 0.12, 0.004, 0], [3240, 0.08, 0.003, 0.6]], { dur: 0.002, amp: 0.18, alpha: 0.6 }),
-    // Small wooden hanko rubber stamp cushioned on a stack of cotton sheets.
+    // Small wooden hanko rubber stamp cushioned on thick cotton sheets.
     stamp: buildModal(
       ctx,
-      0.08,
+      0.09,
       [
-        [175, 0.38, 0.014, 0],
-        [340, 0.28, 0.01, 0.4],
-        [790, 0.18, 0.006, 1],
+        [155, 0.42, 0.016, 0],
+        [295, 0.26, 0.011, 0.4],
+        [620, 0.13, 0.007, 1],
       ],
-      { dur: 0.005, amp: 0.34, alpha: 0.38 },
+      { dur: 0.006, amp: 0.22, alpha: 0.24 },
+      0.003,
     ),
-    // Distant quiet vintage mechanical typewriter platen thock + keybar tick.
+    // Plush, hushed vintage mechanical typewriter key thock.
     key: buildModal(
       ctx,
       0.06,
       [
-        [460, 0.3, 0.01, 0],
-        [1360, 0.2, 0.0065, 0.6],
-        [2550, 0.11, 0.0045, 1.2],
+        [380, 0.34, 0.012, 0],
+        [920, 0.16, 0.007, 0.5],
+        [1680, 0.06, 0.004, 1.1],
       ],
-      { dur: 0.0026, amp: 0.46, alpha: 0.72 },
+      { dur: 0.0032, amp: 0.28, alpha: 0.36 },
+      0.0018,
     ),
-    // Compact 35mm mechanical leaf shutter (open blade, then slightly deeper close blade).
+    // Damped brass cloth-curtain Leica M shutter (precision weight, zero shrill snap).
     shutterOpen: buildModal(
-      ctx,
-      0.04,
-      [
-        [1120, 0.24, 0.007, 0],
-        [2580, 0.2, 0.005, 0.5],
-        [4200, 0.1, 0.003, 1.1],
-      ],
-      { dur: 0.002, amp: 0.44, alpha: 0.82 },
-    ),
-    shutterClose: buildModal(
       ctx,
       0.05,
       [
-        [800, 0.26, 0.009, 0.2],
-        [1920, 0.16, 0.006, 0.9],
-        [3400, 0.08, 0.003, 0.4],
+        [780, 0.28, 0.008, 0],
+        [1620, 0.16, 0.005, 0.5],
+        [2650, 0.05, 0.003, 1.1],
       ],
-      { dur: 0.0025, amp: 0.34, alpha: 0.72 },
+      { dur: 0.0026, amp: 0.28, alpha: 0.42 },
+      0.0016,
     ),
-    // Minimal warm wooden micro-tick for HF & Steam.
-    pop: buildModal(ctx, 0.05, [[620, 0.3, 0.01, 0], [1140, 0.13, 0.0055, 0.7]], { dur: 0.0018, amp: 0.17, alpha: 0.5 }),
+    shutterClose: buildModal(
+      ctx,
+      0.06,
+      [
+        [540, 0.3, 0.01, 0.2],
+        [1220, 0.14, 0.006, 0.9],
+      ],
+      { dur: 0.003, amp: 0.22, alpha: 0.36 },
+      0.002,
+    ),
+    // Ultra-soft minimal warm woodblock breath for HF & Steam.
+    pop: buildModal(ctx, 0.06, [[510, 0.32, 0.012, 0], [890, 0.11, 0.006, 0.7]], { dur: 0.0028, amp: 0.12, alpha: 0.3 }, 0.0025),
   };
 
   return ctx;
@@ -309,21 +326,21 @@ function playPaper(ac: AudioContext, p: Paper): void {
   src.buffer = paperBuffer;
   const hp = ac.createBiquadFilter();
   hp.type = "highpass";
-  hp.frequency.value = p.hp ?? 700;
-  hp.Q.value = 0.55;
+  hp.frequency.value = p.hp ?? 520;
+  hp.Q.value = 0.5;
   const bp = ac.createBiquadFilter();
-  bp.type = p.type ?? "bandpass";
-  bp.Q.value = p.q ?? 0.65;
+  bp.type = "bandpass";
+  bp.Q.value = p.q ?? 0.55;
   bp.frequency.setValueAtTime(p.from, t0);
   if (p.to) bp.frequency.exponentialRampToValueAtTime(p.to, t0 + p.dur);
   const g = ac.createGain();
-  const att = p.attack ?? 0.025;
+  const att = p.attack ?? 0.035;
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.linearRampToValueAtTime(p.gain, t0 + att);
-  if (p.hold) g.gain.linearRampToValueAtTime(p.gain * 0.82, t0 + p.hold);
+  if (p.hold) g.gain.linearRampToValueAtTime(p.gain * 0.85, t0 + p.hold);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + p.dur);
   src.connect(hp).connect(bp).connect(g).connect(bus);
-  src.start(t0, Math.random() * 1.4, p.dur + 0.05);
+  src.start(t0, Math.random() * 1.4, p.dur + 0.06);
 }
 
 function playModal(ac: AudioContext, key: string, gain: number, rate: number, at = 0): void {
@@ -353,62 +370,60 @@ const GAP: Record<SoundName, number> = {
 };
 
 const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
-  // Small A5 cotton folio leaf turning: crisp fingertip lift, velvety arched swish, cushioned stack kiss.
+  // Heavy 120gsm velvety cotton folio page turn: warm, unhurried, cushioned landing.
   page(ac, v) {
-    playPaper(ac, { at: 0, dur: 0.1, attack: 0.024, gain: 0.14, hp: 1350, from: 2600 * v, to: 3200 * v, q: 0.75 });
-    playPaper(ac, { at: 0.055, dur: 0.27, attack: 0.075, hold: 0.15, gain: 0.25, hp: 680, from: 1550 * v, to: 1020 * v, q: 0.55 });
-    playPaper(ac, { at: 0.075, dur: 0.22, attack: 0.06, gain: 0.12, hp: 1850, from: 3200 * v, to: 2050 * v, q: 0.75 });
-    playPaper(ac, { at: 0.26, dur: 0.15, attack: 0.025, gain: 0.16, hp: 520, from: 1120 * v, to: 680 * v, q: 0.55 });
-    playModal(ac, "pagePat", 0.075, v, 0.29);
+    playPaper(ac, { at: 0, dur: 0.11, attack: 0.032, gain: 0.12, hp: 900, from: 1750 * v, to: 2100 * v, q: 0.65 });
+    playPaper(ac, { at: 0.06, dur: 0.3, attack: 0.095, hold: 0.17, gain: 0.3, hp: 460, from: 1180 * v, to: 760 * v, q: 0.5 });
+    playPaper(ac, { at: 0.09, dur: 0.24, attack: 0.08, gain: 0.11, hp: 1300, from: 2250 * v, to: 1450 * v, q: 0.65 });
+    playPaper(ac, { at: 0.29, dur: 0.16, attack: 0.032, gain: 0.17, hp: 380, from: 860 * v, to: 520 * v, q: 0.5 });
+    playModal(ac, "pagePat", 0.08, v, 0.32);
   },
-  // Handmade matte stoneware coffee cup on linen coaster, damped by warm coffee inside.
+  // Thick matte hand-thrown ceramic coffee cup on linen coaster.
   cup(ac, v) {
-    playModal(ac, "cup", 0.22, v);
+    playModal(ac, "cup", 0.24, v);
   },
-  // Solid brushed brass pen gently laid onto matte oak ("tk..tk" two-point settle).
+  // Heavy solid brushed brass pen laid onto oiled oak (warm two-point settle).
   pen(ac, v) {
-    playModal(ac, "penA", 0.22, v, 0);
-    playModal(ac, "penB", 0.1, v * 1.01, 0.034 + (v - 1) * 0.02);
+    playModal(ac, "penA", 0.25, v, 0);
+    playModal(ac, "penB", 0.11, v * 1.01, 0.038 + (v - 1) * 0.02);
   },
-  // Delicate translucent Japanese washi / glassine vellum rustle when touching the pressed sakura.
+  // Whisper-soft translucent Japanese washi / vellum flutter.
   petal(ac, v) {
-    playPaper(ac, { at: 0, dur: 0.075, attack: 0.016, gain: 0.12, hp: 1650, from: 2900 * v, to: 2250 * v, q: 0.85 });
-    playPaper(ac, { at: 0.055, dur: 0.085, attack: 0.022, gain: 0.09, hp: 1950, from: 3400 * v, to: 2550 * v, q: 0.85 });
-    playPaper(ac, { at: 0.12, dur: 0.09, attack: 0.024, gain: 0.055, hp: 2100, from: 3200 * v, to: 2300 * v, q: 0.8 });
-    playModal(ac, "petalCrinkle", 0.07, v, 0.02);
+    playPaper(ac, { at: 0, dur: 0.095, attack: 0.028, gain: 0.13, hp: 1100, from: 2050 * v, to: 1550 * v, q: 0.7 });
+    playPaper(ac, { at: 0.07, dur: 0.11, attack: 0.032, gain: 0.09, hp: 1300, from: 2350 * v, to: 1650 * v, q: 0.7 });
+    playPaper(ac, { at: 0.145, dur: 0.105, attack: 0.03, gain: 0.055, hp: 1400, from: 2150 * v, to: 1500 * v, q: 0.65 });
   },
-  // Wooden hanko rubber stamp pressing onto cotton paper + subtle dry lift.
+  // Small wooden hanko stamp pressing onto cotton paper + whisper unstick.
   stamp(ac, v) {
-    playModal(ac, "stamp", 0.24, v);
-    playPaper(ac, { at: 0.054, dur: 0.055, attack: 0.008, gain: 0.14, hp: 1200, from: 2100 * v, to: 1600 * v, q: 0.85 });
+    playModal(ac, "stamp", 0.26, v);
+    playPaper(ac, { at: 0.058, dur: 0.06, attack: 0.012, gain: 0.13, hp: 850, from: 1550 * v, to: 1150 * v, q: 0.75 });
   },
-  // Distant quiet vintage mechanical typewriter keystroke.
+  // Plush quiet vintage typewriter keystroke.
   key(ac, v) {
-    playModal(ac, "key", 0.19, v);
+    playModal(ac, "key", 0.22, v);
   },
-  // Smooth thin kissa receipt slipping out from between cotton sheets.
+  // Silky dry receipt paper sliding quietly from under cotton pages.
   slip(ac, v) {
-    playPaper(ac, { at: 0, dur: 0.24, attack: 0.042, hold: 0.13, gain: 0.22, hp: 1150, from: 2300 * v, to: 1750 * v, q: 0.65 });
-    playPaper(ac, { at: 0.02, dur: 0.2, attack: 0.035, gain: 0.1, hp: 2300, from: 3700 * v, to: 2850 * v, q: 0.85 });
+    playPaper(ac, { at: 0, dur: 0.26, attack: 0.055, hold: 0.14, gain: 0.24, hp: 850, from: 1750 * v, to: 1320 * v, q: 0.6 });
+    playPaper(ac, { at: 0.025, dur: 0.21, attack: 0.045, gain: 0.09, hp: 1600, from: 2550 * v, to: 1950 * v, q: 0.75 });
   },
-  // Compact 35mm mechanical leaf shutter (open, close, faint film-advance whisper).
+  // Damped precision cloth-curtain Leica M shutter + quiet film advance.
   shutter(ac, v) {
-    playModal(ac, "shutterOpen", 0.23, v, 0);
-    playModal(ac, "shutterClose", 0.19, v, 0.046);
-    playPaper(ac, { at: 0.085, dur: 0.09, attack: 0.015, gain: 0.09, hp: 1700, from: 2800 * v, to: 2300 * v, q: 1.2 });
+    playModal(ac, "shutterOpen", 0.24, v, 0);
+    playModal(ac, "shutterClose", 0.21, v, 0.048);
+    playPaper(ac, { at: 0.09, dur: 0.095, attack: 0.02, gain: 0.08, hp: 1200, from: 2100 * v, to: 1650 * v, q: 1 });
   },
-  // Minimal warm wooden micro-tick for HF & Steam.
+  // Ultra-soft warm woodblock breath for HF & Steam.
   pop(ac, v) {
-    playModal(ac, "pop", 0.15, v);
+    playModal(ac, "pop", 0.16, v);
   },
 };
 
 /*
- * Fountain pen nib on Midori cotton paper: one unbroken high-passed cotton-tooth
- * loop modulated gently in gain, playback rate and upper roll-off by hand speed.
+ * Wet gold fountain-pen nib gliding on heavy Midori cotton paper: velvety
+ * low-contrast satin friction (1.1–3.4 kHz), modulated smoothly by hand speed.
  */
-const STROKE_GAIN = 0.34;
-const STROKE_LP_BASE = 4400;
+const STROKE_GAIN = 0.22;
 const STROKE_IDLE = 50;
 
 let nib: { src: AudioBufferSourceNode; lp: BiquadFilterNode; body: GainNode } | null = null;
@@ -437,7 +452,7 @@ function quietNib(): void {
   if (!nib || !ctx) return;
   const t = ctx.currentTime;
   nib.body.gain.cancelScheduledValues(t);
-  nib.body.gain.setTargetAtTime(0, t, 0.02);
+  nib.body.gain.setTargetAtTime(0, t, 0.022);
   clearTimeout(nibClose);
   nibClose = window.setTimeout(closeNib, 1500);
 }
@@ -457,7 +472,6 @@ export const sound = {
     }
     enabled = on;
     for (const fn of listeners) fn(enabled);
-    // One quiet typewriter tick, so the reader hears what "on" means.
     void ready?.then(() => sound.play("key"));
   },
   toggle(): void {
@@ -484,17 +498,17 @@ export const sound = {
       src.loop = true;
       const hp = ctx.createBiquadFilter();
       hp.type = "highpass";
-      hp.frequency.value = 1850;
-      hp.Q.value = 0.7;
+      hp.frequency.value = 1150;
+      hp.Q.value = 0.6;
       const mid = ctx.createBiquadFilter();
       mid.type = "peaking";
-      mid.frequency.value = 2850;
-      mid.Q.value = 1.2;
-      mid.gain.value = 4.5;
+      mid.frequency.value = 1750;
+      mid.Q.value = 0.9;
+      mid.gain.value = 3.5;
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.value = STROKE_LP_BASE;
-      lp.Q.value = 0.7;
+      lp.frequency.value = 2850;
+      lp.Q.value = 0.6;
       const body = ctx.createGain();
       body.gain.value = 0;
       src.connect(hp).connect(mid).connect(lp).connect(body).connect(bus);
@@ -504,9 +518,9 @@ export const sound = {
     clearTimeout(nibClose);
     nibClose = 0;
     const k = Math.min(1, Math.max(0, speed / 1.1));
-    nib.body.gain.setTargetAtTime(STROKE_GAIN * Math.pow(k, 0.75), t, 0.018);
-    nib.src.playbackRate.setTargetAtTime(0.88 + 0.24 * k, t, 0.025);
-    nib.lp.frequency.setTargetAtTime(STROKE_LP_BASE * (0.82 + 0.32 * k), t, 0.025);
+    nib.body.gain.setTargetAtTime(STROKE_GAIN * Math.pow(k, 0.75), t, 0.022);
+    nib.src.playbackRate.setTargetAtTime(0.86 + 0.24 * k, t, 0.03);
+    nib.lp.frequency.setTargetAtTime(2350 + 1050 * k, t, 0.03);
     clearTimeout(nibIdle);
     nibIdle = window.setTimeout(quietNib, STROKE_IDLE);
   },
