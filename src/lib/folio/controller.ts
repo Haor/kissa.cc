@@ -250,8 +250,14 @@ export function mountFolio(root: HTMLElement): () => void {
   /* ---------------------------------------------------------------- layout */
 
   function computeLayout(): Layout {
+    const vv = window.visualViewport;
     const vw = document.documentElement.clientWidth || window.innerWidth;
-    const vh = window.innerHeight;
+    // In-app browsers (X, WeChat, Instagram) can shrink the visible viewport with
+    // docked sheets or toolbars while innerHeight lags behind; honour the tighter
+    // unzoomed viewport height so pages never clip beneath browser chrome.
+    const vvH = vv && Math.abs(vv.scale - 1) < 0.02 ? vv.height : Infinity;
+    const rootH = root.clientHeight || Infinity;
+    const vh = Math.min(window.innerHeight, rootH, vvH);
     const dpr = window.devicePixelRatio || 1;
     const glDpr = Math.min(dpr, 2);
     const inkScale = (W: number, H: number) => Math.min(dpr, 2.5, Math.sqrt(MAX_INK_PIXELS / (W * H)));
@@ -280,14 +286,23 @@ export function mountFolio(root: HTMLElement): () => void {
       };
     }
     // One page fills the window but for a strip of table on its outer side
-    // and a strip of the facing page across the spine. A window too low for
-    // a page that wide gets a narrower one, with the strips sharing the rest.
+    // and a strip of the facing page across the spine. Read safe-area insets
+    // (viewport-fit: cover) and bound --u by BOTH width (340u) and height
+    // (576u) so short in-app browsers (e.g. X, WeChat) never clip text or footers.
+    const cs = getComputedStyle(root);
+    const sat = parseFloat(cs.scrollMarginTop) || 0;
+    const sab = parseFloat(cs.scrollMarginBottom) || 0;
     const margin = vw < 360 ? 12 : 14;
     const peek = vw < 360 ? 14 : 18;
-    const W = snap(Math.min(vw - margin - peek, Math.max(240, (vh - 28) / 1.4)));
-    const spare = (vw - margin - peek - W) / 2;
-    const u = clamp(W / 340, 0.92, 1.12);
-    const H = snap(clamp(Math.min(vh - 60, W * 1.75), W * 1.4, W * 1.85));
+    const minPad = Math.min(30, Math.max(14, Math.round(vh * 0.048)));
+    const topInset = Math.max(minPad, sat + 10);
+    const botInset = Math.max(minPad, sab + 10);
+    const availH = Math.max(240, vh - topInset - botInset);
+    const maxW = vw - margin - peek;
+    const W = snap(Math.min(maxW, Math.max(200, availH / 1.4)));
+    const spare = (maxW - W) / 2;
+    const H = snap(Math.min(availH, clamp(W * 1.75, W * 1.4, W * 1.85)));
+    const u = clamp(Math.min(W / 340, H / 576), 0.48, 1.12);
     return {
       mode: "mobile",
       vw,
@@ -300,7 +315,7 @@ export function mountFolio(root: HTMLElement): () => void {
       H,
       Wl: W / u,
       Hl: H / u,
-      top: snap(Math.max(14, (vh - H) / 2)),
+      top: snap(topInset + (availH - H) / 2),
       cx: vw / 2,
       margin: margin + spare,
       peek: peek + spare,
@@ -1686,6 +1701,13 @@ export function mountFolio(root: HTMLElement): () => void {
     resizeTimer = window.setTimeout(relayout, 90);
   }
 
+  function onVisualViewportResize(): void {
+    const vv = window.visualViewport;
+    if (!vv || Math.abs(vv.scale - 1) >= 0.02) return;
+    if (Math.abs(vv.height - L.vh) < 2 && Math.abs(vv.width - L.vw) < 2) return;
+    onResize();
+  }
+
   /** The folio never scrolls (see globals.css); where a browser scrolls it all the same, put it back. */
   function onScroll(): void {
     if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0);
@@ -1768,6 +1790,7 @@ export function mountFolio(root: HTMLElement): () => void {
   root.addEventListener("scroll", onScroll);
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
+  window.visualViewport?.addEventListener("resize", onVisualViewportResize);
   motionMQ.addEventListener("change", onMotionChange);
   document.addEventListener("visibilitychange", onVisibility);
   underCanvas.addEventListener("webglcontextlost", onContextLost);
@@ -1798,6 +1821,7 @@ export function mountFolio(root: HTMLElement): () => void {
     root.removeEventListener("scroll", onScroll);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
+    window.visualViewport?.removeEventListener("resize", onVisualViewportResize);
     motionMQ.removeEventListener("change", onMotionChange);
     underCanvas.removeEventListener("webglcontextlost", onContextLost);
     overCanvas.removeEventListener("webglcontextlost", onContextLost);

@@ -133,6 +133,8 @@ button {
 
 .folio {
   position: relative;
+  scroll-margin-top: env(safe-area-inset-top, 0px);
+  scroll-margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .folio a {
@@ -1482,9 +1484,9 @@ html.js .face[data-face="cover"] {
  */
 @media (max-width: 767.98px) {
   .stage {
-    --u: clamp(0.92px, calc((100vw - 32px) / 340), 1.12px);
-    --pw: calc(100vw - 32px);
-    --ph: clamp(calc(var(--pw) * 1.4), min(calc(100vh - 60px), calc(var(--pw) * 1.75)), calc(var(--pw) * 1.85));
+    --pw: min(calc(100vw - 32px), max(200px, calc((100dvh - 56px) / 1.4)));
+    --ph: min(calc(100dvh - 56px), calc(var(--pw) * 1.75));
+    --u: clamp(0.48px, min(calc(var(--pw) / 340), calc(var(--ph) / 576)), 1.12px);
   }
 
   .face {
