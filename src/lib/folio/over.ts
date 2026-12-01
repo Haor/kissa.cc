@@ -637,25 +637,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      if (s) {
-        // 4. Leaf shadow over everything below (table, DOM pages, flat part
-        // of the leaf), where the blur left any of it.
-        gl.enable(gl.SCISSOR_TEST);
-        const ax = Math.max(0, (cx0 - spread) * SHADOW_DIV);
-        const ay = Math.max(0, (cy0 - spread) * SHADOW_DIV);
-        gl.scissor(ax, ay, Math.max(0, Math.min(W, (cx1 + spread) * SHADOW_DIV) - ax), Math.max(0, Math.min(H, (cy1 + spread) * SHADOW_DIV) - ay));
-        gl.useProgram(composite.program);
-        gl.bindVertexArray(tri);
-        gl.uniform1f(composite.loc.uStrength, s.shadow);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.disable(gl.SCISSOR_TEST);
-        // The light goes over that shadow.
-        gl.enable(gl.BLEND);
-        gl.blendEquation(gl.FUNC_ADD);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      }
-
-      // 5. The light, over the table, the pages and the shadow of the leaf.
+      // 4. The afternoon light & komorebi shade over the table and resting pages.
       gl.useProgram(lightProg.program);
       setCommon(gl, lightProg, W, H, dpr, frame);
       const lu = lightProg.loc;
@@ -666,6 +648,24 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
       gl.uniform4f(lu.uCup, key[18], key[19], key[20], key[21]);
       gl.bindVertexArray(tri);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      if (s) {
+        // 5. Leaf shadow composited OVER the light layer (matching LEAF_FS's exact
+        // shadow-after-light order so vD = -uSkirt has zero brightness discontinuity
+        // even across sunlit komorebi patches).
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.SCISSOR_TEST);
+        const ax = Math.max(0, (cx0 - spread) * SHADOW_DIV);
+        const ay = Math.max(0, (cy0 - spread) * SHADOW_DIV);
+        gl.scissor(ax, ay, Math.max(0, Math.min(W, (cx1 + spread) * SHADOW_DIV) - ax), Math.max(0, Math.min(H, (cy1 + spread) * SHADOW_DIV) - ay));
+        gl.useProgram(composite.program);
+        gl.bindVertexArray(tri);
+        gl.uniform1f(composite.loc.uStrength, s.shadow);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.disable(gl.SCISSOR_TEST);
+      }
 
       if (s && lw > 0 && lh > 0) {
         // 6. The lifted part of the leaf, over all of it. It shades itself
