@@ -10,6 +10,7 @@
  */
 
 import site from "@/content/site.json";
+import { paintStainMark, type StainMark } from "../desk/spill";
 import { sound } from "../sound";
 import { clamp, ink, rng, typeFont, type Draw, type Maker, type Point } from "./runtime";
 
@@ -59,6 +60,18 @@ type MarkAnim = {
   adding: boolean;
   at: number;
 };
+
+type FilmStain = {
+  mark: StainMark;
+  /** Position along the looping 35mm strip (0 .. N * PITCH, film units). */
+  filmX: number;
+  /** Position down the 35mm strip (0 .. FILM, film units). */
+  filmY: number;
+  /** Scale converting face logical units (420 x 588) to film units. */
+  scale: number;
+};
+
+const MAX_FILM_STAINS = 24;
 
 /** Build a 256-entry RGB lookup table for warm silver-gelatin paper toning. */
 const SEPIA_R = new Uint8Array(256);
@@ -319,9 +332,39 @@ export const contactSheet: Maker = (host) => {
   let shot = { frame: 0, at: -1 };
   // In-flight draw-on / wipe-off animation for a reader-toggled wax mark.
   let markAnim: MarkAnim | null = null;
-  // Last rendered strip geometry (logical units) for accurate hit-testing.
-  let geom = { stripTop: 28, stripBottom: 178, centerLeft: 90, centerRight: 250 };
+  // Coffee marks that landed on the 35mm film strip: pinned in strip coordinates so they wind with the frames.
+  const filmStains: FilmStain[] = [];
+  // Last rendered strip geometry (logical units) for accurate hit-testing and stain projection.
+  let geom = { stripTop: 28, stripBottom: 178, centerLeft: 90, centerRight: 250, k: 1, x0: 0, vizW: 340, vizH: 260 };
   let downPt: Point | null = null;
+
+  function onStain(e: Event): void {
+    const mark = (e as CustomEvent<StainMark>).detail;
+    if (!mark || mark.ghost) return;
+    const face = host.canvas.closest<HTMLElement>("[data-face]");
+    if (!face) return;
+    const fb = face.getBoundingClientRect();
+    const vb = host.canvas.getBoundingClientRect();
+    if (fb.width < 1 || fb.height < 1 || vb.width < 1 || vb.height < 1) return;
+    const clientX = fb.left + (mark.x / 420) * fb.width;
+    const clientY = fb.top + (mark.y / 588) * fb.height;
+    const lx = ((clientX - vb.left) / vb.width) * geom.vizW;
+    const ly = ((clientY - vb.top) / vb.height) * geom.vizH;
+    const faceToViz = (fb.width / 420) * (geom.vizW / vb.width);
+    const scale = faceToViz / Math.max(0.1, geom.k);
+    const filmY = (ly - geom.stripTop) / Math.max(0.1, geom.k);
+    const reach = mark.r * scale + 18;
+    if (filmY + reach < -2 || filmY - reach > FILM + 2) return;
+    const loopLen = N * PITCH;
+    const rawX = lx / Math.max(0.1, geom.k) - geom.x0;
+    const filmX = ((rawX % loopLen) + loopLen) % loopLen;
+    filmStains.push({ mark, filmX, filmY, scale });
+    if (filmStains.length > MAX_FILM_STAINS) {
+      filmStains.splice(0, filmStains.length - MAX_FILM_STAINS);
+    }
+    host.wake();
+  }
+  host.canvas.addEventListener("folio:stain", onStain);
 
   function loadPrint(i: number): void {
     if (disposed || started[i]) return;
@@ -411,12 +454,18 @@ export const contactSheet: Maker = (host) => {
       const k = clamp((h - 96) / FILM, 0.8, MAX_SCALE);
       const stripTop = 20 + Math.max(8, (h - 62 - FILM * k) / 2);
       const centre = ((Math.round(pos) % N) + N) % N;
+      const stripW = width / k;
+      const x0 = stripW / 2 - FRAME_W / 2 - pos * PITCH;
 
       geom = {
         stripTop,
         stripBottom: stripTop + FILM * k,
         centerLeft: width / 2 - (FRAME_W * k) / 2,
         centerRight: width / 2 + (FRAME_W * k) / 2,
+        k,
+        x0,
+        vizW: width,
+        vizH: h,
       };
 
       ctx.textBaseline = "alphabetic";
@@ -466,7 +515,6 @@ export const contactSheet: Maker = (host) => {
       ctx.rect(0, top, w, FILM);
       ctx.clip();
 
-      const x0 = w / 2 - FRAME_W / 2 - pos * PITCH;
       const first = Math.floor((-x0 - FRAME_W) / PITCH);
       const last = first + Math.ceil(w / PITCH) + 1;
       const fy = top + (FILM - FRAME_H) / 2;
@@ -544,6 +592,45 @@ export const contactSheet: Maker = (host) => {
         }
       }
 
+      // Coffee stains that landed on the 35mm film ride along in strip coordinates,
+      // clipped away from empty sprocket holes so paper stains beneath peek through cleanly.
+      let stainsBlooming = false;
+      if (filmStains.length > 0) {
+        const nowMs = performance.now();
+        const loopLen = N * PITCH;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, top, w, FILM);
+        for (let x = p0; x < w + PERF_PITCH; x += PERF_PITCH) {
+          ctx.roundRect(x, top + 2.05 * MM, PERF_W, PERF_H, 1.6);
+          ctx.roundRect(x, top + FILM - 2.05 * MM - PERF_H, PERF_W, PERF_H, 1.6);
+        }
+        ctx.clip("evenodd");
+        ctx.globalCompositeOperation = "multiply";
+        for (let i = 0; i < filmStains.length; i++) {
+          const fs = filmStains[i];
+          const m = fs.mark;
+          const p = m.dur <= 0 ? 1 : clamp((nowMs - m.bornAt) / m.dur, 0, 1);
+          if (p < 1) stainsBlooming = true;
+          const ageFromTop = filmStains.length - 1 - i;
+          const fade = filmStains.length > 14 ? clamp(1 - Math.max(0, ageFromTop - 10) * 0.035, 0.58, 1) : 1;
+          const pad = m.r * fs.scale + 22;
+          const baseX = x0 + fs.filmX;
+          const rep0 = Math.floor((-pad - baseX) / loopLen);
+          const rep1 = Math.ceil((w + pad - baseX) / loopLen);
+          for (let rep = rep0; rep <= rep1; rep++) {
+            const sx = baseX + rep * loopLen;
+            ctx.save();
+            ctx.translate(sx, fs.filmY);
+            ctx.scale(fs.scale, fs.scale);
+            ctx.translate(-m.x, -m.y);
+            paintStainMark(ctx, m, p, fade);
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+
       ctx.restore();
       ctx.restore();
       w = full;
@@ -559,7 +646,7 @@ export const contactSheet: Maker = (host) => {
       ctx.textAlign = "right";
       ctx.fillText(`${centre + 1} / ${N}`, w, base);
 
-      if (pos !== goal || settle < 1 || markAnim) return 0;
+      if (pos !== goal || settle < 1 || markAnim || stainsBlooming) return 0;
       if (still || hover) return null;
       return Math.max(30, (HOLD - (t - wound)) * 1000);
     },
@@ -630,6 +717,7 @@ export const contactSheet: Maker = (host) => {
     },
     dispose() {
       disposed = true;
+      host.canvas.removeEventListener("folio:stain", onStain);
       for (const id of deferTimers) clearTimeout(id);
       deferTimers.length = 0;
       host.canvas.style.cursor = "";

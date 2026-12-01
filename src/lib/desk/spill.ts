@@ -59,7 +59,7 @@ for (const leaf of LEAVES) {
   REVERSE.set(leaf.back, { face: leaf.front, alpha });
 }
 
-type StainMark = {
+export type StainMark = {
   kind: "drop" | "ring";
   /** Logical face coordinates (0..420, 0..588). */
   x: number;
@@ -109,6 +109,7 @@ type AirborneDrop = {
 export type SpillOverlay = {
   layout(vw: number, vh: number, u: number): void;
   splash(originX: number, originY: number, dirX: number, dirY: number, energy: number, cupScale: number, reduced: boolean): void;
+  drip(originX: number, originY: number, dirX: number, dirY: number, reduced: boolean): boolean;
   stampRing(clientX: number, clientY: number, radiusLogical: number, sloshAngle: number, reduced: boolean): boolean;
   hitsLiveFace(clientX: number, clientY: number, padPx: number): boolean;
   tick(now: number, dt: number): boolean;
@@ -480,6 +481,12 @@ function paintRingMark(ctx: CanvasRenderingContext2D, m: StainMark, p: number, f
   }
 }
 
+/** Render a single organic coffee ring or droplet mark in face logical units (0..420, 0..588). */
+export function paintStainMark(ctx: CanvasRenderingContext2D, m: StainMark, p: number, fade = 1): void {
+  if (m.kind === "ring") paintRingMark(ctx, m, p, fade);
+  else paintDropMark(ctx, m, p, fade);
+}
+
 export function createSpill(
   root: HTMLElement,
   host: HTMLElement,
@@ -564,6 +571,11 @@ export function createSpill(
     return hits;
   }
 
+  function markStainDirty(id: FaceId): void {
+    touch(id);
+    root.dispatchEvent(new CustomEvent("folio:ink", { detail: { face: id } }));
+  }
+
   function pushMark(id: FaceId, mark: StainMark): void {
     const layer = ensureLayer(id);
     if (!layer) return;
@@ -572,7 +584,13 @@ export function createSpill(
       layer.marks.splice(0, layer.marks.length - MAX_MARKS);
     }
     layer.dirty = true;
-    touch(id);
+    markStainDirty(id);
+    // Notify moving physical overlays on the face (e.g. Page 03's winding 35mm film strip)
+    // so stains landing on the strip adhere to that frame and wind with it.
+    if (!mark.ghost) {
+      const viz = root.querySelector<HTMLCanvasElement>(`[data-face="${id}"] canvas.viz`);
+      viz?.dispatchEvent(new CustomEvent<StainMark>("folio:stain", { detail: mark }));
+    }
   }
 
   function addStainWithBleed(
@@ -633,7 +651,7 @@ export function createSpill(
     }
 
     layer.dirty = stillBlooming;
-    if (newlySettled) touch(layer.id);
+    if (newlySettled) markStainDirty(layer.id);
     return stillBlooming;
   }
 
@@ -767,6 +785,39 @@ export function createSpill(
           if (layer.dirty) renderLayer(layer, now);
         }
       }
+    },
+
+    drip(originX, originY, dirX, dirY, reduced) {
+      const len = Math.hypot(dirX, dirY);
+      const ang = len > 0.001 ? Math.atan2(dirY, dirX) : Math.random() * Math.PI * 2;
+      const distPx = (10 + Math.random() * 16) * unit;
+      const x1 = originX + Math.cos(ang) * distPx;
+      const y1 = originY + Math.sin(ang) * distPx;
+      if (findLiveFaces(x1, y1, 8 * unit).length === 0) return false;
+      const now = performance.now();
+      const seed = (nextSeed = (nextSeed + 7919) | 0);
+      const drop: AirborneDrop = {
+        x0: originX,
+        y0: originY,
+        x1,
+        y1,
+        zMax: (8 + Math.random() * 10) * unit,
+        rLogical: 2.6 + Math.random() * 1.6,
+        angle: ang,
+        stretch: 1.08 + Math.random() * 0.22,
+        t: 0,
+        dur: reduced ? 0 : 0.13 + Math.random() * 0.06,
+        seed,
+      };
+      if (reduced) {
+        landDrop(drop, now, true);
+        for (const layer of layers.values()) {
+          if (layer.dirty) renderLayer(layer, now);
+        }
+      } else {
+        airborne.push(drop);
+      }
+      return true;
     },
 
     stampRing(clientX, clientY, radiusLogical, sloshAngle, reduced) {

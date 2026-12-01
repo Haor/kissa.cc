@@ -29,9 +29,19 @@ const FINE = 0.75;
 /** How far a line that began in passing runs before it has its full width, logical units. */
 const ONSET = 16;
 
-/** One touch of the nib: where, and how wide the line is there. */
-export type Dab = { x: number; y: number; w: number };
+/** One touch of the nib: where, how wide the line is, and optional coffee-dipped tint (0..1). */
+export type Dab = { x: number; y: number; w: number; c?: number };
 type Stroke = Dab[];
+
+function dabColor(coffee?: number): string {
+  if (!coffee || coffee <= 0.01) return PEN;
+  const k = clamp(coffee, 0, 1);
+  const r = Math.round(lerp(38, 122, k));
+  const g = Math.round(lerp(30, 72, k));
+  const b = Math.round(lerp(24, 30, k));
+  const a = lerp(0.9, 0.84, k);
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+}
 
 export const sketchpad: Maker = (host) => {
   /** The reader's lines. */
@@ -79,6 +89,11 @@ export const sketchpad: Maker = (host) => {
   /** One span of a stroke, between the midpoints on either side of dab i. */
   function span(ctx: CanvasRenderingContext2D, s: Stroke, i: number): void {
     const b = s[i];
+    const col = dabColor(b.c);
+    if (ctx.strokeStyle !== col) {
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+    }
     if (i === 0) {
       // Where the nib first touches, a little ink pools.
       ctx.beginPath();
@@ -101,6 +116,11 @@ export const sketchpad: Maker = (host) => {
     if (s.length < 2) return;
     const a = s[s.length - 2];
     const b = s[s.length - 1];
+    const col = dabColor(b.c);
+    if (ctx.strokeStyle !== col) {
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+    }
     ctx.lineWidth = b.w;
     ctx.beginPath();
     ctx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
@@ -129,7 +149,7 @@ export const sketchpad: Maker = (host) => {
   }
 
   /** One more point of the stroke being drawn. now: ms; pressure: of a stylus that reports it, or 0. */
-  function add(p: Point, now: number, pressure: number): void {
+  function add(p: Point, now: number, pressure: number, coffee = 0): void {
     if (!current || !size) return;
     const prev = current[current.length - 1];
     if (prev) {
@@ -146,16 +166,17 @@ export const sketchpad: Maker = (host) => {
       run = 0;
     }
     lastAt = now;
-    current.push({ x: p.x, y: p.y, w: soft ? lerp(FINE * 0.45, width, smooth(0, ONSET, run)) : width });
+    const w = soft ? lerp(FINE * 0.45, width, smooth(0, ONSET, run)) : width;
+    current.push(coffee > 0.01 ? { x: p.x, y: p.y, w, c: coffee } : { x: p.x, y: p.y, w });
     const ctx = penOn(size);
     span(ctx, current, current.length - 1);
   }
 
-  function begin(p: Point, now: number, pressure: number, passing = false): void {
+  function begin(p: Point, now: number, pressure: number, passing = false, coffee = 0): void {
     soft = passing;
     current = [];
     strokes.push(current);
-    add(p, now, pressure);
+    add(p, now, pressure, coffee);
     host.wake();
   }
 
@@ -181,9 +202,9 @@ export const sketchpad: Maker = (host) => {
     const k = size.w / Math.max(1, rect.width);
     const p = { x: (n.x - rect.left) * k, y: (n.y - rect.top) * k };
     if (n.kind === "down" || !current) {
-      begin(p, n.t, 0, !!n.soft);
+      begin(p, n.t, 0, !!n.soft, n.coffee ?? 0);
     } else {
-      add(p, n.t, 0);
+      add(p, n.t, 0, n.coffee ?? 0);
       host.wake();
     }
   }

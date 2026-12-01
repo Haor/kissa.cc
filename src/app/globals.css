@@ -248,6 +248,17 @@ html.js .stage {
   mix-blend-mode: multiply;
 }
 
+/* Page 03's 35mm film strip sits physically above the cotton paper: stains on the paper stay beneath it
+   (peeking through sprocket holes), while stains on the strip ride along with the moving frames. */
+[data-face="p3"] .face-stain {
+  z-index: 1;
+}
+
+[data-face="p3"] .viz {
+  position: relative;
+  z-index: 2;
+}
+
 html.js .face {
   position: absolute;
   left: 0;
@@ -1238,6 +1249,7 @@ html.js .face[data-face="cover"] {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  isolation: isolate;
   pointer-events: none;
   visibility: hidden;
   opacity: 0;

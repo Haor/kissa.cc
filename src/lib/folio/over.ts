@@ -203,11 +203,13 @@ function reach(s: OverScene, unit: number, vw: number, vh: number, leaf: Float64
   leaf[1] = ly0 - 2;
   leaf[2] = lx1 + 2;
   leaf[3] = ly1 + 2;
-  // The shadow falls where the paper is, and from there down the light.
+  // The shadow falls where the paper is, and from there down the light (including
+  // the minimum contact shadow height when a steep diagonal curl pinches r -> 0).
+  const zShadow = Math.max(zMax, 4.2);
   cast[0] = sx0 - 2;
   cast[1] = sy0 - 2;
-  cast[2] = sx1 + SUN_X * zMax * unit + 2;
-  cast[3] = sy1 + SUN_Y * zMax * unit + 2;
+  cast[2] = sx1 + SUN_X * zShadow * unit + 2;
+  cast[3] = sy1 + SUN_Y * zShadow * unit + 2;
 }
 
 export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanopy?: () => void): Over {
@@ -243,7 +245,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
   gl.uniform1i(leaf.loc.uShade, UNIT_SHADE);
   gl.uniform1i(leaf.loc.uCast, UNIT_CAST);
   gl.uniform1f(leaf.loc.uFocal, FOCAL);
-  const shadow = createProgram(gl, SHADOW_VS, SHADOW_FS, { aGrid: 0 }, [...CURL_UNIFORMS, "uGain"]);
+  const shadow = createProgram(gl, SHADOW_VS, SHADOW_FS, { aGrid: 0 }, [...CURL_UNIFORMS, "uGain", "uProgress"]);
   gl.uniform1f(shadow.loc.uFocal, FOCAL);
   const blur = createProgram(gl, FULLSCREEN_VS, BLUR_FS, { aPos: 0 }, ["uSrc", "uStep"]);
   const composite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, { aPos: 0 }, ["uSrc", "uStrength"]);
@@ -601,6 +603,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
         gl.useProgram(shadow.program);
         setCommon(gl, shadow, W, H, dpr, frame);
         curlUniforms(shadow, s);
+        gl.uniform1f(shadow.loc.uProgress, s.progress);
         gl.bindVertexArray(mesh);
         // Cast shadow along the light, then a weaker ambient one straight down.
         gl.uniform1f(shadow.loc.uShift, 1);

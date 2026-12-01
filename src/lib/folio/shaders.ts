@@ -744,6 +744,7 @@ void main() {
 `;
 
 export const SHADOW_VS = HEADER + COMMON + CURL_VS_BODY + /* glsl */ `
+uniform float uProgress;
 out vec2 vP;
 out float vD;
 out float vZ;
@@ -751,12 +752,17 @@ void main() {
   vec3 pos; vec3 n; float d;
   vec2 p = pagePoint(d);
   curl(p, d, pos, n);
+  // Steep diagonal drags can pinch the curl radius uR toward zero where the fold
+  // meets the spine corner. Keep a realistic physical contact height whenever the
+  // turned sheet is still skewed or mid-turn, easing to 0 only as it squares up and lands.
+  float air = max(1.0 - smoothstep(0.92, 1.0, uProgress), smoothstep(0.015, 0.12, abs(uFold.w)));
+  float zCast = max(pos.z, 3.8 * air * smoothstep(0.0, 14.0, d));
   // Project onto the table along the light direction.
-  vec2 ground = pos.xy + vec2(-LIGHT.x, -LIGHT.y) / LIGHT.z * pos.z * uShift;
+  vec2 ground = pos.xy + vec2(-LIGHT.x, -LIGHT.y) / LIGHT.z * zCast * uShift;
   vec2 css = uGeo.xy + ground * uUnit;
   vP = p;
   vD = d;
-  vZ = pos.z;
+  vZ = zCast;
   gl_Position = vec4(toNdc(css), 0.0, 1.0);
 }
 `;

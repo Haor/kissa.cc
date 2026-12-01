@@ -32,7 +32,7 @@ export function breeze(from: Element): void {
  * (client px), and when (ms). soft: it came down in passing, carried in from
  * the table, so the line begins fine; otherwise it was pressed to the paper.
  */
-export type Nib = { kind: "down" | "move" | "up"; x: number; y: number; t: number; soft?: boolean };
+export type Nib = { kind: "down" | "move" | "up"; x: number; y: number; t: number; soft?: boolean; coffee?: number };
 
 export function nib(drawing: Element, detail: Nib): void {
   drawing.dispatchEvent(new CustomEvent<Nib>("folio:nib", { detail }));

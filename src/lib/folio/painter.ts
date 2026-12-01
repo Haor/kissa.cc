@@ -13,14 +13,24 @@
 /** Distance from the top of a text box to its baseline, measured by layout. */
 const baselineCache = new Map<string, number>();
 
-function baselineOffset(font: string): number {
-  let off = baselineCache.get(font);
+/**
+ * Coverage-thinning LUT matching macOS/WebKit `-webkit-font-smoothing: antialiased`
+ * linear glyph blending against light paper, leaving opaque stroke cores (a = 255)
+ * intact while keeping coffee stains, hairline rules, and canvases strictly sRGB.
+ */
+const GLYPH_ALPHA_LUT = Uint8Array.from({ length: 256 }, (_, a) => Math.round(255 * Math.pow(a / 255, 1.46)));
+let glyphScratch: HTMLCanvasElement | null = null;
+let glyphCtx: CanvasRenderingContext2D | null = null;
+
+function baselineOffset(font: string, sample = "Hxgy"): number {
+  const key = `${font}\0${sample}`;
+  let off = baselineCache.get(key);
   if (off === undefined) {
     const probe = document.createElement("span");
     probe.style.cssText =
       "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;letter-spacing:0;line-height:normal";
     probe.style.font = font;
-    const text = document.createTextNode("Hxgy");
+    const text = document.createTextNode(sample);
     const mark = document.createElement("span");
     mark.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
     probe.append(text, mark);
@@ -31,7 +41,7 @@ function baselineOffset(font: string): number {
     const box = range.getBoundingClientRect();
     off = mark.getBoundingClientRect().top - box.top;
     probe.remove();
-    baselineCache.set(font, off);
+    baselineCache.set(key, off);
   }
   return off;
 }
@@ -93,6 +103,7 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
   // Shadows, fills and rules, in document order.
   const far = box.width + 4096;
   const multiplyCanvases: Array<{ el: HTMLCanvasElement; r: DOMRect }> = [];
+  const overMultiplyCanvases: Array<{ el: HTMLCanvasElement; r: DOMRect }> = [];
   for (const el of Array.from(face.querySelectorAll<HTMLElement>("*"))) {
     if (skip(el)) continue;
     const cs = getComputedStyle(el);
@@ -103,6 +114,7 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     if (el instanceof HTMLCanvasElement) {
       if (el.width > 0 && el.height > 0) {
         if (cs.mixBlendMode === "multiply") multiplyCanvases.push({ el, r });
+        else if (parseInt(cs.zIndex, 10) >= 2) overMultiplyCanvases.push({ el, r });
         else ctx.drawImage(el, r.left, r.top, r.width, r.height);
       }
       continue;
@@ -153,7 +165,32 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     }
   }
 
-  // Glyphs.
+  // Glyphs: rendered through a dedicated scratch layer when `-webkit-font-smoothing: antialiased`
+  // is active so thin Mincho/typeface serifs match DOM weight cleanly without lightening stains or rules.
+  const thinGlyphs = getComputedStyle(face).getPropertyValue("-webkit-font-smoothing") === "antialiased";
+  let gCtx = ctx;
+  let minGx = out.width;
+  let minGy = out.height;
+  let maxGx = 0;
+  let maxGy = 0;
+  if (thinGlyphs) {
+    if (!glyphScratch) {
+      glyphScratch = document.createElement("canvas");
+      glyphCtx = glyphScratch.getContext("2d", { willReadFrequently: true });
+    }
+    if (glyphScratch && glyphCtx) {
+      if (glyphScratch.width !== out.width || glyphScratch.height !== out.height) {
+        glyphScratch.width = out.width;
+        glyphScratch.height = out.height;
+      } else {
+        glyphCtx.setTransform(1, 0, 0, 1, 0, 0);
+        glyphCtx.clearRect(0, 0, out.width, out.height);
+      }
+      glyphCtx.setTransform(sx, 0, 0, sy, -box.left * sx, -box.top * sy);
+      gCtx = glyphCtx;
+    }
+  }
+
   const range = document.createRange();
   const walker = document.createTreeWalker(face, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
@@ -166,11 +203,12 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const vertical = cs.writingMode.startsWith("vertical");
     const size = parseFloat(cs.fontSize);
-    const base = vertical ? 0 : baselineOffset(font);
-    ctx.font = font;
-    ctx.fillStyle = cs.color;
-    ctx.textAlign = vertical ? "center" : "left";
-    ctx.textBaseline = vertical ? "middle" : "alphabetic";
+    const sample = /[^\x00-\x7f]/.test(text) ? text.trim().slice(0, 2) : "Hxgy";
+    const base = vertical ? 0 : baselineOffset(font, sample);
+    gCtx.font = font;
+    gCtx.fillStyle = cs.color;
+    gCtx.textAlign = vertical ? "center" : "left";
+    gCtx.textBaseline = vertical ? "middle" : "alphabetic";
     let i = 0;
     for (const ch of text) {
       const len = ch.length;
@@ -181,9 +219,16 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
         const r = Array.from(rects).find((q) => q.width > 0 || q.height > 0);
         if (r) {
           if (vertical) {
-            ctx.fillText(ch, r.left + r.width / 2, r.top + size / 2);
+            gCtx.fillText(ch, r.left + r.width / 2, r.top + size / 2);
           } else {
-            ctx.fillText(ch, r.left, r.top + base);
+            gCtx.fillText(ch, r.left, r.top + base);
+          }
+          if (gCtx !== ctx) {
+            const pad = Math.ceil(size * 0.45 * Math.max(sx, sy)) + 4;
+            minGx = Math.min(minGx, Math.max(0, Math.floor((r.left - box.left) * sx) - pad));
+            minGy = Math.min(minGy, Math.max(0, Math.floor((r.top - box.top) * sy) - pad));
+            maxGx = Math.max(maxGx, Math.min(out.width, Math.ceil((r.right - box.left) * sx) + pad));
+            maxGy = Math.max(maxGy, Math.min(out.height, Math.ceil((r.bottom - box.top) * sy) + pad));
           }
         }
       }
@@ -191,6 +236,21 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
     }
   }
   range.detach();
+  if (gCtx !== ctx && glyphScratch && maxGx > minGx && maxGy > minGy) {
+    const bw = maxGx - minGx;
+    const bh = maxGy - minGy;
+    const img = gCtx.getImageData(minGx, minGy, bw, bh);
+    const px = img.data;
+    for (let k = 3; k < px.length; k += 4) {
+      const a = px[k];
+      if (a > 0 && a < 255) px[k] = GLYPH_ALPHA_LUT[a];
+    }
+    gCtx.putImageData(img, minGx, minGy);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(glyphScratch, minGx, minGy, bw, bh, minGx, minGy, bw, bh);
+    ctx.restore();
+  }
   if (multiplyCanvases.length) {
     ctx.save();
     ctx.globalCompositeOperation = "multiply";
@@ -198,6 +258,9 @@ export function paintFace(face: HTMLElement, scale: number, canvas?: HTMLCanvasE
       ctx.drawImage(el, r.left, r.top, r.width, r.height);
     }
     ctx.restore();
+  }
+  for (const { el, r } of overMultiplyCanvases) {
+    ctx.drawImage(el, r.left, r.top, r.width, r.height);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return out;

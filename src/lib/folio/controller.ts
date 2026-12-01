@@ -1539,7 +1539,19 @@ export function mountFolio(root: HTMLElement): () => void {
    * Where the drawing on a face lies in the print of that face (texture
    * pixels): where it is drawn (d), and the whole pixels that takes (p).
    */
-  type LivePatch = { viz: HTMLCanvasElement; dx: number; dy: number; dw: number; dh: number; px: number; py: number; pw: number; ph: number };
+  type LivePatch = {
+    viz: HTMLCanvasElement;
+    dx: number;
+    dy: number;
+    dw: number;
+    dh: number;
+    px: number;
+    py: number;
+    pw: number;
+    ph: number;
+    tw: number;
+    th: number;
+  };
   // Measured once for a print of the face: nothing on a face moves until it is printed again.
   const livePatches = new Map<FaceId, LivePatch | null>();
   // Faces whose DOM changed since they were printed: a patch of the drawing alone would not bring them up to date.
@@ -1565,12 +1577,16 @@ export function mountFolio(root: HTMLElement): () => void {
     const pw = Math.min(tw, Math.ceil(dx + dw)) - px;
     const ph = Math.min(th, Math.ceil(dy + dh)) - py;
     if (pw < 1 || ph < 1) return null;
-    return { viz, dx, dy, dw, dh, px, py, pw, ph };
+    return { viz, dx, dy, dw, dh, px, py, pw, ph, tw, th };
   }
 
   /** Patch only a face's animated <canvas> sub-rect into its GPU ink texture (~0.2 ms). */
   function syncLiveCanvas(id: FaceId): void {
-    if (!over || !over.hasInk(id) || domStale.has(id)) return;
+    if (!over || !over.hasInk(id)) return;
+    if (domStale.has(id)) {
+      printFace(id);
+      return;
+    }
     let p = livePatches.get(id);
     if (p === undefined) {
       p = measureLive(id);
@@ -1583,8 +1599,19 @@ export function mountFolio(root: HTMLElement): () => void {
     }
     const pctx = patchScratch.getContext("2d");
     if (!pctx) return;
+    pctx.globalCompositeOperation = "source-over";
     pctx.clearRect(0, 0, p.pw, p.ph);
     pctx.drawImage(p.viz, p.dx - p.px, p.dy - p.py, p.dw, p.dh);
+    // Preserve soaked coffee stains (.face-stain) over the patched sub-rect,
+    // matching painter.ts's multiply composite bit-for-bit so turning leaf 3
+    // never erases stains inside the invaders canvas box.
+    const stain = faces[id].querySelector<HTMLCanvasElement>("canvas.face-stain");
+    if (stain && stain.width > 0 && stain.height > 0) {
+      pctx.save();
+      pctx.globalCompositeOperation = "multiply";
+      pctx.drawImage(stain, -p.px, -p.py, p.tw, p.th);
+      pctx.restore();
+    }
     if (over.patchInk(id, patchScratch, p.px, p.py)) {
       stale.delete(id);
     }

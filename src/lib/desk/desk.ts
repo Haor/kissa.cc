@@ -86,6 +86,9 @@ const CUP_DETACH_PULL = 22;
 /** ASCII-only status notes when hot coffee splashes or leaves a ring on the cotton pages. */
 const SPILL_NOTES = ["careful, hot hand-drip", "a drop on the page", "easy with the pour"] as const;
 const RING_NOTES = ["a little coffee on the page", "warm ring on the cotton", "left a mark on the sheet"] as const;
+const STIR_NOTES = ["stirring with a brass pen", "crema waking up", "brass against stoneware", "one quiet swirl"] as const;
+const SWIRL_FAST_NOTES = ["a small espresso whirlpool", "ink meets roasted beans", "crema spinning fast"] as const;
+const CLINK_NOTES = ["brass against stoneware", "mind the coffee", "a warm clink"] as const;
 /** Oak kept clear between the book and the coaster, and how far the coaster may run off the table's edge. */
 const CUP_GAP = 16;
 const CUP_BLEED = 20;
@@ -281,6 +284,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // Previous frame mug velocity (cup-scaled logical units/sec) for inertial slosh impulse.
     vx: 0,
     vy: 0,
+    // Tabletop bump impulse velocity when knocked by the brass pen on the right oak margin (CSS px/s).
+    slideVx: 0,
+    slideVy: 0,
+    // Espresso vortex stirred by dipping the brass pen into the cup (rad/s & phase).
+    swirl: 0,
+    swirlPhase: 0,
+    clinkAt: -10,
+    clinkFlavour: 0,
     lastSloshRipple: -10,
     nextSplash: 0,
     spillNoteAt: -10,
@@ -803,8 +814,73 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.restore();
   }
 
+  function paintCupSwirl(ctx: CanvasRenderingContext2D): void {
+    const absSwirl = Math.abs(cup.swirl);
+    if (absSwirl < 0.06) return;
+    const sw = clamp(absSwirl / 5.5, 0, 1);
+    const dir = cup.swirl >= 0 ? 1 : -1;
+    const ph = cup.swirlPhase;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, COFFEE_R - 0.8, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Subtle dark central dimple pulled inward by the espresso vortex.
+    const dimpleR = 9 + 11 * sw;
+    const dimple = ctx.createRadialGradient(0, 0, 0, 0, 0, dimpleR);
+    dimple.addColorStop(0, `rgba(14, 7, 3, ${(0.28 * sw).toFixed(3)})`);
+    dimple.addColorStop(0.55, `rgba(24, 12, 5, ${(0.1 * sw).toFixed(3)})`);
+    dimple.addColorStop(1, "rgba(24, 12, 5, 0)");
+    ctx.fillStyle = dimple;
+    ctx.fillRect(-dimpleR, -dimpleR, dimpleR * 2, dimpleR * 2);
+
+    // Three warm golden-caramel crema spirals rotating cleanly with the stirred coffee.
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const arms = 3;
+    const segs = 26;
+    for (let arm = 0; arm < arms; arm++) {
+      const baseAng = ph + (arm * Math.PI * 2) / arms;
+      const isHighlight = arm === 0;
+      const col = isHighlight ? "244, 198, 142" : arm === 1 ? "214, 156, 92" : "188, 128, 68";
+      const baseAlpha = (isHighlight ? 0.34 : 0.28) * sw;
+      const maxWidth = (isHighlight ? 1.55 : 2.2) * (0.65 + 0.5 * sw);
+      for (let i = 0; i < segs; i++) {
+        const u0 = i / segs;
+        const u1 = (i + 1) / segs;
+        const r0 = 3.5 + u0 * (COFFEE_R - 7.5);
+        const r1 = 3.5 + u1 * (COFFEE_R - 7.5);
+        const a0 = baseAng - dir * u0 * 3.9;
+        const a1 = baseAng - dir * u1 * 3.9;
+        const env = Math.sin(Math.PI * ((u0 + u1) * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a0) * r0, Math.sin(a0) * r0);
+        ctx.lineTo(Math.cos(a1) * r1, Math.sin(a1) * r1);
+        ctx.lineWidth = Math.max(0.45, maxWidth * env);
+        ctx.strokeStyle = `rgba(${col}, ${(baseAlpha * env).toFixed(3)})`;
+        ctx.stroke();
+      }
+    }
+
+    // Tiny orbiting crema micro-bubbles riding the spiral currents.
+    for (let b = 0; b < 6; b++) {
+      const frac = 0.24 + (b / 6) * 0.62;
+      const rad = frac * (COFFEE_R - 6);
+      const ang = ph * (1.15 - frac * 0.35) + b * 2.13;
+      const bx = Math.cos(ang) * rad;
+      const by = Math.sin(ang) * rad;
+      const br = 0.85 + (b % 3) * 0.35;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(248, 214, 168, ${(0.32 * sw).toFixed(3)})`;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function paintCupSurface(ctx: CanvasRenderingContext2D, t: number): void {
     paintCupSlosh(ctx);
+    paintCupSwirl(ctx);
 
     // Rings spreading over the coffee from where it was touched or sloshed.
     if (cup.ripples.length) {
@@ -952,8 +1028,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (!hintSize.w || !hintSize.h) measureHint();
     const half = hintSize.w / 2;
     const tall = hintSize.h / 2;
-    const lo = 6 + half;
-    const hi = Math.max(lo, bookLeft() - 8 * L.u - half);
+    const lo = pen.side === "right" ? Math.min(L.vw - 6 - half, bookRight() + 8 * L.u + half) : 6 + half;
+    const hi = pen.side === "right" ? L.vw - 6 - half : Math.max(lo, bookLeft() - 8 * L.u - half);
     // Far enough from the barrel that the type clears it at any angle.
     const off = (PEN_R + 5) * L.u + Math.abs(Math.sin(pen.a)) * half + Math.abs(Math.cos(pen.a)) * tall;
     let side = Math.cos(pen.a) >= 0 ? 1 : -1;
@@ -1001,22 +1077,39 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     vx: 0,
     vy: 0,
     va: 0,
+    /** Which oak margin the pen currently belongs to ("left" default, or "right" beside the coffee cup). */
+    side: "left" as "left" | "right",
     placed: false,
     drawn: NaN,
     drawnLift: 0,
     drawnPitch: 0,
+    drawnDip: 0,
+    drawnCoffee: 0,
     hintTimer: 0,
     // 0 nib touching oak/paper .. 1 nib hovering above the page ready to write.
     lift: 0,
     // 0 lying flat on the oak .. 1 pitched upright (PEN_PITCH_MAX) in the writer's hand.
     pitch: 0,
+    // 0 dry nib .. 1 dipped into the coffee cup to stir.
+    dip: 0,
+    // 0 clean nib .. 1 coated with fresh espresso from stirring (writes espresso-sepia ink on Page 09).
+    coffeeInk: 0,
+    stirring: false,
+    stirPrevX: 0,
+    stirPrevY: 0,
+    stirAngleAcc: 0,
+    stirClinkAt: -10,
+    stirRippleAt: -10,
+    stirNoteAt: -10,
+    stirFlavour: 0,
+    dripCooldown: 0,
     // Carried over the book: it no longer slides on the table, its point follows the hand.
     carried: false,
     // Picked up with a tap while the notes page lies open: it stays in the
     // hand with no button held, and writes only while the hand presses.
     poised: false,
     // Where it was picked up from, to be put back there.
-    home: null as Pose | null,
+    home: null as (Pose & { side?: "left" | "right" }) | null,
     // The hand that has it (CSS px), where that hand was a frame ago, and its speed (px a second).
     hand: { x: 0, y: 0, x0: 0, y0: 0, v: 0 },
     // The drawing its point is writing on, while it is.
@@ -1359,6 +1452,22 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         };
       };
       const slices = 12;
+      const capArc = (px: number, py: number, rad: number, tx: number, ty: number, alpha: number) => {
+        if (rad <= 0.1 || alpha <= 0.002) return;
+        // Semicircle strictly on the +t (outward) half-plane, matching the ribbon's perpendicular Gaussian profile.
+        const angT = Math.atan2(ty, tx);
+        const g = ctx.createRadialGradient(px, py, 0, px, py, rad);
+        g.addColorStop(0, `rgba(${SHADOW}, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.32, `rgba(${SHADOW}, ${(alpha * 0.74).toFixed(3)})`);
+        g.addColorStop(0.62, `rgba(${SHADOW}, ${(alpha * 0.34).toFixed(3)})`);
+        g.addColorStop(0.84, `rgba(${SHADOW}, ${(alpha * 0.10).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${SHADOW}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, rad, angT - Math.PI / 2, angT + Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+      };
       for (let i = slices - 1; i >= 0; i--) {
         const p0 = shadowPt((i / slices) * PEN_LEN);
         const p1 = shadowPt(((i + 1) / slices) * PEN_LEN);
@@ -1366,20 +1475,28 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         const dx = p1.x - p0.x;
         const dy = p1.y - p0.y;
         const len = Math.hypot(dx, dy) || 1;
-        const nx = -dy / len;
-        const ny = dx / len;
-        const blur = 1.2 + 0.065 * zm;
-        const alpha = (0.32 / (1 + 0.012 * zm)) * standing;
+        const tx = dx / len;
+        const ty = dy / len;
+        const nx = -ty;
+        const ny = tx;
+        const blur0 = 1.2 + 0.068 * p0.z;
+        const blur1 = 1.2 + 0.068 * p1.z;
+        const alpha = (0.31 / (1 + 0.012 * zm)) * standing;
         const mx = (p0.x + p1.x) * 0.5;
         const my = (p0.y + p1.y) * 0.5;
-        const w0 = p0.r + blur * 1.45;
-        const w1 = p1.r + blur * 1.45;
+        const w0 = p0.r + blur0 * 1.65;
+        const w1 = p1.r + blur1 * 1.65;
         const wm = (w0 + w1) * 0.5;
+        if (i === slices - 1) capArc(p1.x, p1.y, w1, tx, ty, alpha);
         const g = ctx.createLinearGradient(mx - nx * wm, my - ny * wm, mx + nx * wm, my + ny * wm);
         g.addColorStop(0, `rgba(${SHADOW}, 0)`);
-        g.addColorStop(0.25, `rgba(${SHADOW}, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(0.08, `rgba(${SHADOW}, ${(alpha * 0.10).toFixed(3)})`);
+        g.addColorStop(0.19, `rgba(${SHADOW}, ${(alpha * 0.34).toFixed(3)})`);
+        g.addColorStop(0.34, `rgba(${SHADOW}, ${(alpha * 0.74).toFixed(3)})`);
         g.addColorStop(0.5, `rgba(${SHADOW}, ${alpha.toFixed(3)})`);
-        g.addColorStop(0.75, `rgba(${SHADOW}, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(0.66, `rgba(${SHADOW}, ${(alpha * 0.74).toFixed(3)})`);
+        g.addColorStop(0.81, `rgba(${SHADOW}, ${(alpha * 0.34).toFixed(3)})`);
+        g.addColorStop(0.92, `rgba(${SHADOW}, ${(alpha * 0.10).toFixed(3)})`);
         g.addColorStop(1, `rgba(${SHADOW}, 0)`);
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -1389,6 +1506,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         ctx.lineTo(p0.x - nx * w0, p0.y - ny * w0);
         ctx.closePath();
         ctx.fill();
+        if (i === 0) capArc(p0.x, p0.y, w0, -tx, -ty, alpha);
       }
       // Where the steel point touches the paper, a soft radial contact speck under it (zero shadowBlur).
       if (zNib < 5) {
@@ -1511,6 +1629,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       seam(half - PEN_POINT - 0.3, 0.7);
     }
 
+    // Coffee-stirring immersion: tint the submerged nib into dark espresso, or keep a wet espresso sheen on the tip.
+    const dip = clamp(pen.dip, 0, 1);
+    const coffee = clamp(pen.coffeeInk, 0, 1);
+    if (dip > 0.01) {
+      const dipLen = 22 * dip;
+      const [sx0] = see(half - dipLen, 0, 0);
+      const [sx1] = see(half, 0, 0);
+      const sub = ctx.createLinearGradient(sx0, 0, sx1, 0);
+      sub.addColorStop(0, "rgba(42, 24, 12, 0)");
+      sub.addColorStop(0.28, `rgba(42, 24, 12, ${(0.68 * dip).toFixed(3)})`);
+      sub.addColorStop(1, `rgba(28, 15, 7, ${(0.95 * dip).toFixed(3)})`);
+      ctx.fillStyle = sub;
+      ctx.fillRect(sx0 - 1, -PEN_R - 2, sx1 - sx0 + 4, PEN_R * 2 + 4);
+    } else if (coffee > 0.04) {
+      const [tx0] = see(half - 8.5, 0, 0);
+      const [tx1] = see(half, 0, 0);
+      const glaze = ctx.createLinearGradient(tx0, 0, tx1, 0);
+      glaze.addColorStop(0, "rgba(104, 58, 24, 0)");
+      glaze.addColorStop(0.45, `rgba(104, 58, 24, ${(0.58 * coffee).toFixed(3)})`);
+      glaze.addColorStop(1, `rgba(74, 38, 14, ${(0.82 * coffee).toFixed(3)})`);
+      ctx.fillStyle = glaze;
+      ctx.fillRect(tx0 - 1, -PEN_R - 2, tx1 - tx0 + 3, PEN_R * 2 + 4);
+    }
+
     // 3. The clip: a slim bar of the same brass, sprung from the end of the
     // cap. It stands a little off the barrel along its ridge, and is
     // foreshortened with it; its shadow lies on the cap under it.
@@ -1630,21 +1772,99 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.restore();
     }
 
+    if (dip > 0.01) {
+      // Bright warm-caramel meniscus hugging the steel cone where it pierces the coffee mirror.
+      const dipX = half - 22 * dip;
+      const [mx, , mk] = see(dipX, 0, 0);
+      const mr = Math.max(0.9, radius(dipX) * mk);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(mx, 0, mr * 0.42, mr * 1.18, 0, -Math.PI * 0.62, Math.PI * 0.62);
+      ctx.lineWidth = 1.35;
+      ctx.strokeStyle = `rgba(218, 158, 92, ${(0.62 * dip).toFixed(3)})`;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(mx + 0.3, 0, mr * 0.35, mr * 1.05, 0, -Math.PI * 0.45, Math.PI * 0.45);
+      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = `rgba(255, 232, 198, ${(0.52 * dip).toFixed(3)})`;
+      ctx.stroke();
+      ctx.restore();
+    } else if (coffee > 0.08) {
+      // Tiny gleaming espresso drop clinging to the steel point right after stirring.
+      const [nx, , nk] = see(half - 1.2, 0, 0);
+      const br = (0.75 + 0.45 * coffee) * nk;
+      ctx.beginPath();
+      ctx.arc(nx, 0, br, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(88, 46, 18, ${(0.72 * coffee).toFixed(3)})`;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(nx - br * 0.25, -br * 0.25, br * 0.36, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 236, 206, ${(0.62 * coffee).toFixed(3)})`;
+      ctx.fill();
+    }
+
     pen.drawn = a;
     pen.drawnLift = up;
     pen.drawnPitch = pitch;
+    pen.drawnDip = dip;
+    pen.drawnCoffee = coffee;
   }
 
   type Body = Pose & { vx: number; vy: number; va: number };
 
+  /** Exact closest parameters (sa, sb) in [-ha..ha] x [-hb..hb] between two 2D line segments. */
+  function closestSegSeg(
+    ax: number,
+    ay: number,
+    aux: number,
+    auy: number,
+    ha: number,
+    bx: number,
+    by: number,
+    bux: number,
+    buy: number,
+    hb: number,
+  ): { sa: number; sb: number; dx: number; dy: number; d: number } {
+    const rx = ax - bx;
+    const ry = ay - by;
+    const e = aux * bux + auy * buy;
+    const c = aux * rx + auy * ry;
+    const f = bux * rx + buy * ry;
+    const denom = 1 - e * e;
+    let sa = 0;
+    let sb = 0;
+    if (denom > 1e-6) {
+      sa = clamp((e * f - c) / denom, -ha, ha);
+      sb = clamp(e * sa + f, -hb, hb);
+      sa = clamp(e * sb - c, -ha, ha);
+    } else {
+      // Nearly parallel: project segment B endpoints onto A and take midpoint overlap.
+      const proj = clamp(-c, -ha, ha);
+      sa = proj;
+      sb = clamp(e * sa + f, -hb, hb);
+    }
+    const dx = ax + aux * sa - (bx + bux * sb);
+    const dy = ay + auy * sa - (by + buy * sb);
+    return { sa, sb, dx, dy, d: Math.hypot(dx, dy) };
+  }
+
   /**
-   * Keep both ends of the pen on its table: left of the book, inside the
-   * window, and clear of the sound switch. Let go, it meets each edge with a soft bounce and one muted
-   * knock. In the hand it has no wall at the book (it is carried over it),
-   * stops dead at the edges of the window, and makes no sound.
+   * Keep both ends of the pen on its oak margin (left or right of the book), inside
+   * the window, and resolve true two-way rigid-body collisions against the AirPods
+   * case (left) and the stoneware coffee mug (right). When `live` is false (static
+   * layout probes via `penRest`), neighboring objects are treated as immovable.
    */
-  function penWalls(body: Body, held: boolean): void {
-    const b = { x0: 8, x1: held ? L.vw - 8 : Math.max(16, bookLeft() - PEN_GAP * L.u), y0: 8, y1: L.vh - 8 };
+  function penWalls(
+    body: Body,
+    held: boolean,
+    side: "left" | "right" = pen.side,
+    audioHeld = false,
+    cupHeld = false,
+    live = false,
+  ): void {
+    const x0 = held ? 8 : side === "right" ? Math.min(L.vw - 16, bookRight() + PEN_GAP * L.u) : 8;
+    const x1 = held ? L.vw - 8 : side === "right" ? L.vw - 8 : Math.max(16, bookLeft() - PEN_GAP * L.u);
+    const b = { x0, x1, y0: 8, y1: L.vh - 8 };
     const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
     // If a narrow oak margin pinches an almost-horizontal pen from both sides, nudge it
     // smoothly toward upright so zero-torque wall pushes never jam it horizontally.
@@ -1677,54 +1897,173 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           body.vx += nx * j;
           body.vy += ny * j;
           body.va += (cross * j) / inertia;
-          if (!held && vn < -150) sound.play("pen");
+          if (live && !held && vn < -150) sound.play("pen");
         }
       }
     }
-    // The sound switch stands in its way like a wall, wherever it has been
-    // put: three rounds along its length, which the barrel may not enter.
-    if (!audio.placed) return;
-    const { w, h, turn } = AUDIO_BOX;
-    const scale = audio.k * L.u;
-    const reach = (Math.min(w, h) / 2) * scale + (PEN_R + 1) * L.u;
-    const spread = (Math.abs(w - h) / 2) * scale;
-    const ax = w > h ? Math.cos(turn) : -Math.sin(turn);
-    const ay = w > h ? Math.sin(turn) : Math.cos(turn);
-    for (const t of [-1, 0, 1]) {
-      const cx = audio.x + ax * spread * t;
-      const cy = audio.y + ay * spread * t;
+
+    const halfPen = (PEN_LEN / 2) * L.u;
+
+    // 1. Two-way capsule-vs-capsule collision with the AirPods Pro case (zero tunneling).
+    if (audio.placed && (side === "left" || held)) {
+      const { w, h, turn } = AUDIO_BOX;
+      const scale = audio.k * L.u;
+      const reach = (Math.min(w, h) / 2) * scale + (PEN_R + 1.5) * L.u;
+      const spread = (Math.abs(w - h) / 2) * scale;
+      const ax = w > h ? Math.cos(turn) : -Math.sin(turn);
+      const ay = w > h ? Math.sin(turn) : Math.cos(turn);
       const ux = Math.cos(body.a);
       const uy = Math.sin(body.a);
-      const at = clamp((cx - body.x) * ux + (cy - body.y) * uy, (-PEN_LEN / 2) * L.u, (PEN_LEN / 2) * L.u);
+      const hit = closestSegSeg(body.x, body.y, ux, uy, halfPen, audio.x, audio.y, ax, ay, spread);
+      if (hit.d < reach) {
+        let nx = hit.dx;
+        let ny = hit.dy;
+        if (hit.d > 1e-4) {
+          nx /= hit.d;
+          ny /= hit.d;
+        } else {
+          // Exact centerline coincidence fallback: push along the pen normal away from relative motion.
+          const relVx = body.vx - audio.vx;
+          const relVy = body.vy - audio.vy;
+          const pnx = -uy;
+          const pny = ux;
+          const sign = relVx * pnx + relVy * pny >= 0 ? 1 : -1;
+          nx = pnx * sign;
+          ny = pny * sign;
+        }
+        const depth = reach - hit.d;
+        const rx = ux * hit.sa;
+        const ry = uy * hit.sa;
+        const cross = rx * ny - ry * nx;
+        const invPenLin = held ? 0.55 : 1.0;
+        const invPen = invPenLin + (cross * cross) / inertia;
+        const invAudio = !live ? 0 : audioHeld ? 0.08 : 0.54;
+        const invSum = invPen + invAudio;
+        const penShare = depth / invSum;
+        body.x += nx * penShare * invPenLin;
+        body.y += ny * penShare * invPenLin;
+        body.a += ((cross * penShare) / inertia) * 0.92;
+        if (invAudio > 0) {
+          const ab = audioBounds();
+          audio.x = clamp(audio.x - nx * penShare * invAudio, ab.x0, ab.x1);
+          audio.y = clamp(audio.y - ny * penShare * invAudio, ab.y0, ab.y1);
+          if (!audioHeld) {
+            audio.tx = audio.x;
+            audio.ty = audio.y;
+          }
+        }
+        const vpX = body.vx - body.va * ry;
+        const vpY = body.vy + body.va * rx;
+        const rvx = vpX - (live ? audio.vx : 0);
+        const rvy = vpY - (live ? audio.vy : 0);
+        const vn = rvx * nx + rvy * ny;
+        if (vn < 0) {
+          const e = held || audioHeld ? 0.16 : 0.48;
+          const j = (-(1 + e) * vn) / invSum;
+          body.vx += nx * j * invPenLin;
+          body.vy += ny * j * invPenLin;
+          body.va += (cross * j) / inertia;
+          if (invAudio > 0) {
+            audio.vx -= nx * j * invAudio;
+            audio.vy -= ny * j * invAudio;
+          }
+          // Subtle tangential friction adds organic roll/spin on glancing knocks.
+          const tx = -ny;
+          const ty = nx;
+          const vt = rvx * tx + rvy * ty;
+          const jt = clamp(-vt * 0.12, -Math.abs(j) * 0.25, Math.abs(j) * 0.25) / invSum;
+          body.va += ((rx * ty - ry * tx) * jt) / inertia;
+          if (live && vn < -65 * L.u) {
+            // Hinge lid shudders softly on impact (open lid dips & springs back; shut lid micro-chatters).
+            const kick = clamp(-vn / (280 * L.u), 0.35, 2.4);
+            audio.vel += audio.on ? -kick * 2.1 : kick * 1.1;
+            if (clock - audio.hitAt > 0.14) {
+              audio.hitAt = clock;
+              sound.play(-vn > 210 * L.u ? "lid" : "pen");
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Two-way capsule-vs-mug collision on the right oak table (pen clinks stoneware & ripples coffee).
+    if (cup.placed && !cup.detached && !pen.stirring && (side === "right" || held)) {
+      const reach = CUP_R * cup.k * L.u + (PEN_R + 1.5) * L.u;
+      const ux = Math.cos(body.a);
+      const uy = Math.sin(body.a);
+      const at = clamp((cup.x - body.x) * ux + (cup.y - body.y) * uy, -halfPen, halfPen);
       const rx = ux * at;
       const ry = uy * at;
-      let nx = body.x + rx - cx;
-      let ny = body.y + ry - cy;
+      let nx = body.x + rx - cup.x;
+      let ny = body.y + ry - cup.y;
       const d = Math.hypot(nx, ny);
-      if (d >= reach || d === 0) continue;
-      nx /= d;
-      ny /= d;
-      const depth = reach - d;
-      const cross = rx * ny - ry * nx;
-      const k = 1 / (1 + (cross * cross) / inertia);
-      body.x += nx * depth * k;
-      body.y += ny * depth * k;
-      body.a += (cross * depth * k) / inertia;
-      const vn = (body.vx - body.va * ry) * nx + (body.vy + body.va * rx) * ny;
-      if (vn < 0) {
-        const j = -(held ? 1 : 1.35) * vn * k;
-        body.vx += nx * j;
-        body.vy += ny * j;
-        body.va += (cross * j) / inertia;
-        if (!held && vn < -150) sound.play("pen");
+      if (d < reach) {
+        if (d > 1e-4) {
+          nx /= d;
+          ny /= d;
+        } else {
+          nx = -uy;
+          ny = ux;
+        }
+        const depth = reach - d;
+        const cross = rx * ny - ry * nx;
+        const invPenLin = held ? 0.55 : 1.0;
+        const invPen = invPenLin + (cross * cross) / inertia;
+        const invCup = !live ? 0 : cupHeld ? 0.04 : 0.16;
+        const invSum = invPen + invCup;
+        const share = depth / invSum;
+        body.x += nx * share * invPenLin;
+        body.y += ny * share * invPenLin;
+        body.a += ((cross * share) / inertia) * 0.92;
+        if (invCup > 0) {
+          const cb = cupBounds();
+          cup.x = clamp(cup.x - nx * share * invCup, cb.x0, cb.x1);
+          cup.y = clamp(cup.y - ny * share * invCup, cb.y0, cb.y1);
+          if (!cupHeld) {
+            cup.tx = cup.x;
+            cup.ty = cup.y;
+          }
+        }
+        const cupVx = live ? (cupHeld ? cup.vx * L.u * cup.k : cup.slideVx) : 0;
+        const cupVy = live ? (cupHeld ? cup.vy * L.u * cup.k : cup.slideVy) : 0;
+        const vpX = body.vx - body.va * ry;
+        const vpY = body.vy + body.va * rx;
+        const vn = (vpX - cupVx) * nx + (vpY - cupVy) * ny;
+        if (vn < 0) {
+          const e = held || cupHeld ? 0.14 : 0.44;
+          const j = (-(1 + e) * vn) / invSum;
+          body.vx += nx * j * invPenLin;
+          body.vy += ny * j * invPenLin;
+          body.va += (cross * j) / inertia;
+          if (invCup > 0 && !cupHeld) {
+            cup.slideVx -= nx * j * invCup;
+            cup.slideVy -= ny * j * invCup;
+          }
+          if (live && vn < -55 * L.u) {
+            const impact = clamp(-vn / (280 * L.u), 0.2, 1.8);
+            // Ceramic clink jiggles the dark coffee inside: visible slosh, rim ripple, and rising steam.
+            cup.sloshVx += clamp(nx * impact * 42, -90, 90);
+            cup.sloshVy += clamp(ny * impact * 42, -90, 90);
+            if (clock - cup.clinkAt > 0.18) {
+              cup.clinkAt = clock;
+              if (cup.ripples.length >= 2) cup.ripples.shift();
+              cup.ripples.push({ x: nx * (COFFEE_R - 7), y: ny * (COFFEE_R - 7), at: clock, soft: impact < 0.7 });
+              if (!api.reduced()) puff(clock, impact > 0.7);
+              sound.play(-vn > 110 * L.u ? "cup" : "pen");
+              if (-vn > 340 * L.u && !note.dataset.on) {
+                showCupNote(CLINK_NOTES[cup.clinkFlavour++ % CLINK_NOTES.length], 2200);
+              }
+            }
+          }
+        }
       }
     }
   }
 
   /** The pose nearest to a given one (the pen's own, if none is given) in which all of the pen lies on its table. */
-  function penRest(from: Pose = pen): Pose {
+  function penRest(from: Pose = pen, side: "left" | "right" = pen.side): Pose {
     const body: Body = { x: from.x, y: from.y, a: from.a, vx: 0, vy: 0, va: 0 };
-    for (let i = 0; i < 6; i++) penWalls(body, false);
+    for (let i = 0; i < 12; i++) penWalls(body, false, side, false, false, false);
     return { x: body.x, y: body.y, a: body.a };
   }
 
@@ -1776,7 +2115,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   }
 
   /** Into the hand, to stay there: its point goes where the pointer does. */
-  function pickUp(home: Pose, x: number, y: number): void {
+  function pickUp(home: Pose & { side?: "left" | "right" }, x: number, y: number): void {
     pen.poised = true;
     pen.home = home;
     pen.glide = null;
@@ -1790,9 +2129,11 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   function putBack(): void {
     if (!pen.poised) return;
     pen.poised = false;
+    pen.stirring = false;
     penUp();
     if (grab?.kind === "ink") grab = null;
     delete root.dataset.deskCursor;
+    if (pen.home?.side) pen.side = pen.home.side;
     setDown(pen.home ?? penRest(), 0.5);
     pen.home = null;
     wake();
@@ -1816,6 +2157,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     y: 0,
     tx: 0,
     ty: 0,
+    // Tabletop sliding velocity (CSS px/s) from pen impacts or quick release flicks.
+    vx: 0,
+    vy: 0,
+    hitAt: -10,
     placed: false,
     // Life size where the table has room for it, smaller beside a book that leaves less.
     k: 1,
@@ -2464,6 +2809,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     audio.ty = clamp(audio.ty, b.y0, b.y1);
     audio.x = audio.tx;
     audio.y = audio.ty;
+    audio.vx = 0;
+    audio.vy = 0;
     place(audioSprite, audio.x, audio.y);
     paintAudio();
     placeAudioType();
@@ -2764,7 +3111,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   type Grab =
     | { kind: "cup"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
     | { kind: "audio"; id: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
-    | { kind: "pen"; id: number; s: number; x0: number; y0: number; moved: boolean; px: number; py: number; home: Pose }
+    | {
+        kind: "pen";
+        id: number;
+        s: number;
+        x0: number;
+        y0: number;
+        moved: boolean;
+        px: number;
+        py: number;
+        home: Pose & { side: "left" | "right" };
+      }
     // The pen that was picked up is pressed to the paper.
     | { kind: "ink"; id: number };
   let grab: Grab | null = null;
@@ -2807,6 +3164,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     pen.hintTimer = window.setTimeout(() => delete hint.dataset.on, 1600);
   }
 
+  /** Compute a neat resting pose beside the coffee cup on the right oak table after stirring. */
+  function poseBesideCup(): Pose {
+    const x0 = bookRight() + PEN_GAP * L.u;
+    const x1 = L.vw - 8;
+    const marginW = Math.max(40, x1 - x0);
+    const wide = marginW > PEN_LEN * L.u * 1.05;
+    const gap = (COASTER_R * cup.k + (wide ? 68 : 115)) * L.u;
+    const below = cup.y + gap;
+    const y = below < L.vh - 95 * L.u ? below : Math.max(95 * L.u, cup.y - gap);
+    const x = x0 + marginW * 0.5;
+    // Match the natural resting lean of the desk: gentle horizontal slant on wide cover margin, upright beside open spreads.
+    const a = wide ? -2.62 : -1.9;
+    return penRest({ x, y, a }, "right");
+  }
+
   /** Safely unwind any active drag (used on lostpointercapture, window blur, hidden tab, or missed mouseup). */
   function releaseGrab(clientX?: number, clientY?: number): void {
     const g = grab;
@@ -2818,6 +3190,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       return;
     }
     delete root.dataset.deskCursor;
+    if (g.kind === "audio") {
+      const cap = 900 * L.u;
+      const sp = Math.hypot(audio.vx, audio.vy);
+      if (sp > cap) {
+        audio.vx *= cap / sp;
+        audio.vy *= cap / sp;
+      }
+      audio.tx = audio.x;
+      audio.ty = audio.y;
+      wake();
+      return;
+    }
     if (g.kind === "cup" && cup.detached) {
       startCupReturn();
       wake();
@@ -2825,16 +3209,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     if (g.kind === "pen") {
       penUp();
-      if (pen.carried) {
+      if (pen.stirring) {
+        pen.stirring = false;
+        pen.carried = false;
+        pen.side = "right";
+        setDown(poseBesideCup(), 0.46);
+      } else if (pen.carried) {
         pen.carried = false;
         const x = clientX ?? pen.hand.x;
         const y = clientY ?? pen.hand.y;
-        const overBook = x <= bookRight() && y >= L.top && y <= L.top + L.H;
-        if (g.moved && overBook && !api.live(site.desk.pen.face)) toSketch();
-        setDown(g.home, 0.56);
+        if (x > bookRight() + 6 * L.u) {
+          pen.side = "right";
+          setDown(penRest({ x, y, a: pen.a }, "right"), 0.38);
+        } else {
+          const overBook = x <= bookRight() && y >= L.top && y <= L.top + L.H;
+          if (g.moved && overBook && !api.live(site.desk.pen.face)) toSketch();
+          pen.side = g.home.side;
+          setDown(g.home, 0.56);
+        }
       } else {
         const rest = penRest();
-        if (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002) setDown(rest, 0.3);
+        const movingFast = Math.hypot(pen.vx, pen.vy) > 45 * L.u;
+        if (!movingFast && (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002)) {
+          setDown(rest, 0.3);
+        }
       }
       wake();
     }
@@ -2876,14 +3274,19 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (s === null && again) s = 0;
     if (s !== null) {
       // Taken while it was being put down, it still belongs where it was going.
-      const home = pen.glide ? pen.glide.to : { x: pen.x, y: pen.y, a: pen.a };
+      const base = pen.glide ? pen.glide.to : { x: pen.x, y: pen.y, a: pen.a };
+      const home = { ...base, side: pen.side };
       pen.glide = null;
       Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
       grab = { kind: "pen", id: e.pointerId, s, x0: x, y0: y, moved: false, px: x, py: y, home };
     } else if (onAudio(x, y)) {
+      audio.vx = 0;
+      audio.vy = 0;
       grab = { kind: "audio", id: e.pointerId, dx: audio.x - x, dy: audio.y - y, x0: x, y0: y, moved: false };
     } else if (onCup(x, y)) {
       cup.action = null;
+      cup.slideVx = 0;
+      cup.slideVy = 0;
       grab = { kind: "cup", id: e.pointerId, dx: cup.x - x, dy: cup.y - y, x0: x, y0: y, moved: false };
     } else {
       return;
@@ -3026,19 +3429,47 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       wake();
       return;
     }
+    if (g.kind === "audio" && g.moved) {
+      // Carry release momentum smoothly across the oak table (clamped to crisp glide speed).
+      const cap = 900 * L.u;
+      const sp = Math.hypot(audio.vx, audio.vy);
+      if (sp > cap) {
+        audio.vx *= cap / sp;
+        audio.vy *= cap / sp;
+      }
+      audio.tx = audio.x;
+      audio.ty = audio.y;
+    }
     if (g.kind === "pen" && g.moved) {
       penUp();
-      if (pen.carried) {
-        // Let go over the book: the book opens at the page to draw on, if
-        // it was not open there, and the pen goes back where it was taken from.
+      if (pen.stirring) {
+        // Set down cleanly beside the coffee cup on the right oak table after stirring.
+        pen.stirring = false;
         pen.carried = false;
-        const overBook = e.clientX <= bookRight() && e.clientY >= L.top && e.clientY <= L.top + L.H;
-        if (overBook && !api.live(site.desk.pen.face)) toSketch();
-        setDown(g.home, 0.56);
+        pen.side = "right";
+        setDown(poseBesideCup(), 0.46);
+      } else if (pen.carried) {
+        pen.carried = false;
+        if (e.clientX > bookRight() + 6 * L.u) {
+          // Released over the right oak table: it stays right here beside the coffee cup.
+          pen.side = "right";
+          setDown(penRest({ x: e.clientX, y: e.clientY, a: pen.a }, "right"), 0.38);
+        } else {
+          // Let go over the book: the book opens at the page to draw on, if
+          // it was not open there, and the pen goes back where it was taken from.
+          const overBook = e.clientX <= bookRight() && e.clientY >= L.top && e.clientY <= L.top + L.H;
+          if (overBook && !api.live(site.desk.pen.face)) toSketch();
+          pen.side = g.home.side;
+          setDown(g.home, 0.56);
+        }
       } else {
-        // Let go with an end of it still over the book: it is laid beside the book.
+        // Only gently lay beside the book if released slowly overlapping the book edge;
+        // brisk flicks preserve full throw velocity for tabletop collisions.
         const rest = penRest();
-        if (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002) setDown(rest, 0.3);
+        const movingFast = Math.hypot(pen.vx, pen.vy) > 45 * L.u;
+        if (!movingFast && (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002)) {
+          setDown(rest, 0.3);
+        }
       }
     }
     if (!g.moved) {
@@ -3146,6 +3577,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cup.tx = clamp(cup.tx, cb.x0, cb.x1);
       if (cup.x < cb.x0) {
         cup.x = cb.x0;
+        if (cup.slideVx < 0) cup.slideVx = 0;
         cup.coasterX = cup.x;
         cup.coasterY = cup.y;
         place(cupSprite, cup.x, cup.y);
@@ -3157,6 +3589,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     audio.tx = clamp(audio.tx, ab.x0, ab.x1);
     if (audio.x > ab.x1) {
       audio.x = ab.x1;
+      if (audio.vx > 0) audio.vx = 0;
       place(audioSprite, audio.x, audio.y);
       placeAudioType();
     }
@@ -3218,13 +3651,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // An edge of the book still on its way (see sweepBook) goes on.
     const swept = sweepBook(now);
 
-    // Cup: follows the hand with the drag of the cloth on the wood, or lifts off
-    // its linen coaster to travel over the folio with sloshing coffee inside.
-    const k = 1 - Math.exp(-dt * 13);
+    // Cup, AirPods case, and brass pen share a unified anti-tunneling tabletop physics pass.
     const cx0 = cup.x;
     const cy0 = cup.y;
     const lift0 = cup.lift;
+    const ax0 = audio.x;
+    const ay0 = audio.y;
+    const px0 = pen.x;
+    const py0 = pen.y;
     const cb = cupBounds();
+    const ab = audioBounds();
     let cupPosMoving = false;
     if (cup.detached) {
       cup.coasterX = clamp(cup.coasterX, cb.x0, cb.x1);
@@ -3288,23 +3724,401 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         if (Math.abs(liftTarget - cup.lift) < 0.005) cup.lift = liftTarget;
         else cupPosMoving = true;
       }
-    } else {
-      cup.tx = clamp(cup.tx, cb.x0, cb.x1);
-      cup.ty = clamp(cup.ty, cb.y0, cb.y1);
-      cup.x += (cup.tx - cup.x) * k;
-      cup.y += (cup.ty - cup.y) * k;
-      if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05) {
+    }
+
+    // Pen zone & coffee-stirring transitions (works across left oak, book, right oak, and inside the mug).
+    const held = grab?.kind === "pen" ? grab : null;
+    const audioHeld = grab?.kind === "audio";
+    const cupHeld = grab?.kind === "cup" && !cup.detached;
+    const activeHandX = held ? held.px : pen.poised ? pen.hand.x : NaN;
+    const activeHandY = held ? held.py : pen.poised ? pen.hand.y : NaN;
+    const distCup = Number.isFinite(activeHandX) && !cup.detached ? Math.hypot(activeHandX - cup.x, activeHandY - cup.y) : Infinity;
+    const enterStirR = (CUP_R + 4) * cup.k * L.u;
+    const exitStirR = (CUP_R + 24) * cup.k * L.u;
+    if (held || pen.poised) {
+      if (!pen.stirring && distCup < enterStirR) {
+        pen.stirring = true;
+        pen.carried = true;
+        pen.side = "right";
+        penUp();
+        delete hint.dataset.on;
+        const rx = clamp((activeHandX - cup.x) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 5, COFFEE_R - 5);
+        const ry = clamp((activeHandY - cup.y) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 5, COFFEE_R - 5);
+        pen.stirPrevX = rx;
+        pen.stirPrevY = ry;
+        pen.stirAngleAcc = 0;
+        pen.coffeeInk = 1;
+        if (cup.ripples.length >= 2) cup.ripples.shift();
+        cup.ripples.push({ x: rx, y: ry, at: clock, soft: true });
+        if (!calm) puff(clock, true);
+        sound.play("drip");
+      } else if (pen.stirring && (cup.detached || distCup > exitStirR)) {
+        pen.stirring = false;
+        pen.dripCooldown = clock + 0.14;
+        if (!cup.detached) {
+          if (cup.ripples.length >= 2) cup.ripples.shift();
+          cup.ripples.push({ x: pen.stirPrevX, y: pen.stirPrevY, at: clock, soft: true });
+          if (!calm) puff(clock, false);
+          sound.play("drip");
+        }
+      }
+    } else if (pen.stirring) {
+      pen.stirring = false;
+    }
+
+    if (held && !pen.stirring) {
+      const leftEdge = bookLeft();
+      const rightEdge = bookRight();
+      if (held.px < leftEdge - 6 * L.u) {
+        pen.side = "left";
+        if (pen.carried) {
+          pen.carried = false;
+          penUp();
+          held.s = PEN_LEN / 2 - PEN_POINT - PEN_CONE - PEN_GRIP / 2;
+        }
+      } else if (held.px > rightEdge + 6 * L.u) {
+        pen.side = "right";
+        // If carried over from the book straight toward the mug, stay lifted so it glides smoothly into the coffee.
+        const headingToMug = pen.carried && distCup < (COASTER_R + 20) * cup.k * L.u;
+        if (pen.carried && !headingToMug) {
+          pen.carried = false;
+          penUp();
+          held.s = PEN_LEN / 2 - PEN_POINT - PEN_CONE - PEN_GRIP / 2;
+        }
+      } else if (!pen.carried && held.px > leftEdge + 2 * L.u && held.px < rightEdge - 2 * L.u) {
+        pen.carried = true;
+        delete hint.dataset.on;
+      }
+    }
+
+    const inHand = pen.poised || (!!held && pen.carried) || pen.stirring;
+    const cursor = inHand ? "write" : held ? "grabbing" : null;
+    if (cursor && root.dataset.deskCursor !== cursor) root.dataset.deskCursor = cursor;
+    const hand = pen.hand;
+    const safeDt = Math.max(dt, 1 / 240);
+    const rawHandV = Math.hypot(hand.x - hand.x0, hand.y - hand.y0) / safeDt;
+    hand.v = Number.isFinite(hand.v) ? mix(hand.v, rawHandV, 0.5) : rawHandV;
+    const handDx = hand.x - hand.x0;
+    const handDy = hand.y - hand.y0;
+    hand.x0 = hand.x;
+    hand.y0 = hand.y;
+
+    // Unified anti-tunneling sub-step loop: advance AirPods, docked cup, and flat pen together
+    // so fast drags across the middle of the pen can never pass through it, and throws transfer momentum.
+    const flatPenActive = !pen.glide && !inHand;
+    const penDisp = flatPenActive
+      ? Math.hypot(pen.vx, pen.vy) * dt + Math.abs(pen.va) * (PEN_LEN * 0.5 * L.u) * dt
+      : 0;
+    const audioDisp = audioHeld
+      ? Math.hypot(clamp(audio.tx, ab.x0, ab.x1) - audio.x, clamp(audio.ty, ab.y0, ab.y1) - audio.y)
+      : Math.hypot(audio.vx, audio.vy) * dt;
+    const cupDisp = !cup.detached
+      ? cupHeld
+        ? Math.hypot(clamp(cup.tx, cb.x0, cb.x1) - cup.x, clamp(cup.ty, cb.y0, cb.y1) - cup.y)
+        : Math.hypot(cup.slideVx, cup.slideVy) * dt
+      : 0;
+    const maxDisp = Math.max(penDisp, audioDisp, cupDisp);
+    const stepCap = Math.max(2.6, PEN_R * L.u * 0.65);
+    const subSteps = clamp(Math.ceil(maxDisp / stepCap), held || audioHeld || cupHeld ? 4 : 2, 16);
+    const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
+    const maxLin = 2400 * Math.max(0.5, L.u);
+    const maxAng = 28;
+    const maxAudioLin = 1400 * Math.max(0.5, L.u);
+
+    for (let i = 0; i < subSteps; i++) {
+      const h = dt / subSteps;
+
+      // 1. AirPods Pro case: dragged incrementally or sliding freely with oak friction + soft wall bounce.
+      if (audioHeld) {
+        audio.tx = clamp(audio.tx, ab.x0, ab.x1);
+        audio.ty = clamp(audio.ty, ab.y0, ab.y1);
+        const kSub = 1 - Math.exp(-h * 18);
+        const prevX = audio.x;
+        const prevY = audio.y;
+        audio.x += (audio.tx - audio.x) * kSub;
+        audio.y += (audio.ty - audio.y) * kSub;
+        audio.vx = (audio.x - prevX) / h;
+        audio.vy = (audio.y - prevY) / h;
+      } else {
+        const av = Math.hypot(audio.vx, audio.vy);
+        if (av > 0) {
+          const slow = Math.max(0, av - (210 * L.u + av * 3.8) * h) / av;
+          audio.vx *= slow;
+          audio.vy *= slow;
+          audio.vx = clamp(audio.vx, -maxAudioLin, maxAudioLin);
+          audio.vy = clamp(audio.vy, -maxAudioLin, maxAudioLin);
+          audio.x += audio.vx * h;
+          audio.y += audio.vy * h;
+          if (audio.x < ab.x0) {
+            audio.x = ab.x0;
+            if (audio.vx < -140 * L.u && clock - audio.hitAt > 0.14) {
+              audio.hitAt = clock;
+              sound.play("pen");
+            }
+            audio.vx = Math.abs(audio.vx) * 0.34;
+          } else if (audio.x > ab.x1) {
+            audio.x = ab.x1;
+            if (audio.vx > 140 * L.u && clock - audio.hitAt > 0.14) {
+              audio.hitAt = clock;
+              sound.play("pen");
+            }
+            audio.vx = -Math.abs(audio.vx) * 0.34;
+          }
+          if (audio.y < ab.y0) {
+            audio.y = ab.y0;
+            audio.vy = Math.abs(audio.vy) * 0.34;
+          } else if (audio.y > ab.y1) {
+            audio.y = ab.y1;
+            audio.vy = -Math.abs(audio.vy) * 0.34;
+          }
+          audio.tx = audio.x;
+          audio.ty = audio.y;
+        } else {
+          audio.tx = clamp(audio.tx, ab.x0, ab.x1);
+          audio.ty = clamp(audio.ty, ab.y0, ab.y1);
+          const kSub = 1 - Math.exp(-h * 13);
+          audio.x += (audio.tx - audio.x) * kSub;
+          audio.y += (audio.ty - audio.y) * kSub;
+        }
+      }
+
+      // 2. Docked coffee cup on linen coaster: dragged incrementally or nudged heavily by a fast pen bump.
+      if (!cup.detached) {
+        if (cupHeld) {
+          cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+          cup.ty = clamp(cup.ty, cb.y0, cb.y1);
+          const kSub = 1 - Math.exp(-h * 13);
+          cup.x += (cup.tx - cup.x) * kSub;
+          cup.y += (cup.ty - cup.y) * kSub;
+        } else {
+          const cv = Math.hypot(cup.slideVx, cup.slideVy);
+          if (cv > 0) {
+            const slow = Math.max(0, cv - (320 * L.u + cv * 9.5) * h) / cv;
+            cup.slideVx *= slow;
+            cup.slideVy *= slow;
+            cup.x = clamp(cup.x + cup.slideVx * h, cb.x0, cb.x1);
+            cup.y = clamp(cup.y + cup.slideVy * h, cb.y0, cb.y1);
+            cup.tx = cup.x;
+            cup.ty = cup.y;
+          } else {
+            cup.tx = clamp(cup.tx, cb.x0, cb.x1);
+            cup.ty = clamp(cup.ty, cb.y0, cb.y1);
+            const kSub = 1 - Math.exp(-h * 13);
+            cup.x += (cup.tx - cup.x) * kSub;
+            cup.y += (cup.ty - cup.y) * kSub;
+          }
+        }
+        cup.x = Math.max(cup.x, cb.x0);
+        cup.coasterX = cup.x;
+        cup.coasterY = cup.y;
+      }
+
+      // 3. Flat brass pen: spring-pulled when held, oak friction, and two-way collisions with AirPods & cup.
+      if (flatPenActive) {
+        if (held) {
+          const rx = Math.cos(pen.a) * held.s * L.u;
+          const ry = Math.sin(pen.a) * held.s * L.u;
+          const vgx = pen.vx - pen.va * ry;
+          const vgy = pen.vy + pen.va * rx;
+          const fx = 260 * (held.px - (pen.x + rx)) - 26 * vgx;
+          const fy = 260 * (held.py - (pen.y + ry)) - 26 * vgy;
+          pen.vx += fx * h;
+          pen.vy += fy * h;
+          pen.va += ((rx * fy - ry * fx) / inertia) * h;
+        }
+        // Oak holds a sliding pen back: steady friction, and a little more with speed.
+        const v = Math.hypot(pen.vx, pen.vy);
+        if (v > 0) {
+          const slow = Math.max(0, v - (60 * L.u + v * 2.6) * h) / v;
+          pen.vx *= slow;
+          pen.vy *= slow;
+        }
+        const w = Math.abs(pen.va);
+        if (w > 0) pen.va *= Math.max(0, w - (0.9 + w * 2.2) * h) / w;
+        pen.vx = clamp(pen.vx, -maxLin, maxLin);
+        pen.vy = clamp(pen.vy, -maxLin, maxLin);
+        pen.va = clamp(pen.va, -maxAng, maxAng);
+        pen.x += pen.vx * h;
+        pen.y += pen.vy * h;
+        pen.a += pen.va * h;
+        penWalls(pen, !!held, pen.side, audioHeld, cupHeld, true);
+      }
+    }
+
+    if (!audioHeld && Math.hypot(audio.vx, audio.vy) < 1.2) {
+      audio.vx = 0;
+      audio.vy = 0;
+      if (Math.hypot(audio.tx - audio.x, audio.ty - audio.y) < 0.05) {
+        audio.x = audio.tx;
+        audio.y = audio.ty;
+      }
+    }
+    audio.x = clamp(audio.x, ab.x0, ab.x1);
+    audio.y = clamp(audio.y, ab.y0, ab.y1);
+    if (!cup.detached) {
+      if (Math.hypot(cup.slideVx, cup.slideVy) < 1.2) {
+        cup.slideVx = 0;
+        cup.slideVy = 0;
+      }
+      if (Math.hypot(cup.tx - cup.x, cup.ty - cup.y) < 0.05 && cup.slideVx === 0 && cup.slideVy === 0) {
         cup.x = cup.tx;
         cup.y = cup.ty;
       } else {
         cupPosMoving = true;
       }
-      cup.x = Math.max(cup.x, cb.x0);
       cup.coasterX = cup.x;
       cup.coasterY = cup.y;
     }
 
-    // Damped 2D liquid slosh spring driven by mug velocity changes (framerate-independent impulse).
+    // Pen lifted, gliding, writing, or stirring the espresso cup.
+    let liftTo = 0;
+    let pitchTo = 0;
+    let dipTo = 0;
+    let settled = true;
+    const gliding = !!pen.glide;
+    if (pen.glide) {
+      const g = pen.glide;
+      // The book may have opened over the place it is going to: it is put down beside the book.
+      g.to = penRest(g.to, pen.side);
+      g.t = Math.min(1, g.t + dt / g.dur);
+      const e = g.t < 0.5 ? 4 * g.t * g.t * g.t : 1 - Math.pow(-2 * g.t + 2, 3) / 2;
+      pen.x = mix(g.from.x, g.to.x, e);
+      pen.y = mix(g.from.y, g.to.y, e);
+      pen.a = mix(g.from.a, g.to.a, e);
+      pen.lift = mix(g.lift, 0.7, smooth(0, 0.3, g.t)) * (1 - smooth(0.62, 1, g.t));
+      pen.pitch = g.pitch * (1 - smooth(0.18, 0.88, g.t));
+      liftTo = pen.lift;
+      pitchTo = pen.pitch;
+      if (g.t >= 1) {
+        pen.glide = null;
+        pen.lift = liftTo = 0;
+        pen.pitch = pitchTo = 0;
+        sound.play("pen");
+      }
+    } else if (pen.stirring) {
+      // Brass pen dipped into the steaming coffee: tracks inside the stoneware rim and spins up a crema vortex.
+      pitchTo = 1;
+      liftTo = 0.22;
+      dipTo = 1;
+      pen.vx = pen.vy = pen.va = 0;
+      pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
+      const maxR = (COFFEE_R - 4.5) * cup.k * L.u;
+      let dx = hand.x - cup.x;
+      let dy = hand.y - cup.y;
+      const dist = Math.hypot(dx, dy);
+      const hittingRim = dist > maxR;
+      if (hittingRim && dist > 1e-3) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      const targetTipX = cup.x + dx;
+      const targetTipY = cup.y + dy;
+      const half = (PEN_LEN / 2) * L.u;
+      const follow = 1 - Math.exp(-dt * 24);
+      const tx = targetTipX - Math.cos(pen.a) * half;
+      const ty = targetTipY - Math.sin(pen.a) * half;
+      pen.x += (tx - pen.x) * follow;
+      pen.y += (ty - pen.y) * follow;
+      settled = false;
+      const tip = penPoint();
+      const rx = clamp((tip.x - cup.x) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 4.5, COFFEE_R - 4.5);
+      const ry = clamp((tip.y - cup.y) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 4.5, COFFEE_R - 4.5);
+      const drx = rx - pen.stirPrevX;
+      const dry = ry - pen.stirPrevY;
+      const moveDist = Math.hypot(drx, dry);
+      pen.stirPrevX = rx;
+      pen.stirPrevY = ry;
+      pen.coffeeInk = 1;
+      if (moveDist > 0.25) {
+        const rSq = Math.max(42, rx * rx + ry * ry);
+        const dTheta = (rx * dry - ry * drx) / rSq;
+        cup.swirl = clamp(cup.swirl + dTheta * 3.9, -11, 11);
+        cup.sloshVx += clamp(drx * 4.5, -18, 18);
+        cup.sloshVy += clamp(dry * 4.5, -18, 18);
+        pen.stirAngleAcc += Math.abs(dTheta);
+        if (moveDist > 1.7 && clock - pen.stirRippleAt > 0.24) {
+          pen.stirRippleAt = clock;
+          if (cup.ripples.length >= 2) cup.ripples.shift();
+          cup.ripples.push({ x: rx, y: ry, at: clock, soft: true });
+          if (!calm) puff(clock, false);
+        }
+        if (hittingRim && moveDist > 1.2 && clock - pen.stirClinkAt > 0.36) {
+          pen.stirClinkAt = clock;
+          if (cup.ripples.length >= 2) cup.ripples.shift();
+          cup.ripples.push({ x: rx, y: ry, at: clock, soft: false });
+          if (!calm) puff(clock, true);
+          sound.play("cup");
+        }
+        if (pen.stirAngleAcc > 1.75 && clock - pen.stirNoteAt > 3.6) {
+          pen.stirNoteAt = clock;
+          pen.stirAngleAcc = 0;
+          const pool = Math.abs(cup.swirl) > 6.2 ? SWIRL_FAST_NOTES : STIR_NOTES;
+          showCupNote(pool[pen.stirFlavour++ % pool.length], 2600);
+        }
+      }
+    } else if (inHand) {
+      pitchTo = 1;
+      pen.vx = pen.vy = pen.va = 0;
+      pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
+      const half = (PEN_LEN / 2) * L.u;
+      const follow = 1 - Math.exp(-dt * 26);
+      const tx = hand.x - Math.cos(pen.a) * half;
+      const ty = hand.y - Math.sin(pen.a) * half;
+      pen.x += (tx - pen.x) * follow;
+      pen.y += (ty - pen.y) * follow;
+      const turned = Math.abs(wrap(PEN_WRITE - pen.a));
+      if (Math.hypot(tx - pen.x, ty - pen.y) < 0.05 && turned < 0.002) {
+        pen.x = tx;
+        pen.y = ty;
+        pen.a += wrap(PEN_WRITE - pen.a);
+      } else {
+        settled = false;
+      }
+      // On the notes page the point comes down and writes; elsewhere it stays above the paper.
+      const pad = sketchPad();
+      const p = penPoint();
+      const rect = pad ? padBox(pad) : null;
+      const ready = Math.hypot(p.x - hand.x, p.y - hand.y) < 5 * L.u && turned < 0.12;
+      let touch = false;
+      if (pad && rect && inBox(rect, p.x, p.y)) {
+        if (pen.poised) {
+          // Picked up, it writes while the hand presses it to the paper.
+          touch = grab?.kind === "ink" && (pen.pad === pad || ready);
+        } else {
+          // Carried in from the table it comes down by itself, but not in
+          // passing: once it is well onto the page, and the hand has slowed
+          // to write. So the way in leaves no line from the edge of the page.
+          touch = pen.pad === pad || (ready && inBox(rect, p.x, p.y, NIB_INSET * L.u) && hand.v < NIB_SPEED * L.u);
+        }
+      }
+      if (pad && touch) {
+        nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now, soft: !pen.poised, coffee: pen.coffeeInk });
+        if (pen.coffeeInk > 0) {
+          const strokeStep = Math.hypot(handDx, handDy) / Math.max(0.5, L.u);
+          pen.coffeeInk = Math.max(0, pen.coffeeInk - strokeStep * 0.0024);
+        }
+        pen.pad = pad;
+      } else {
+        penUp();
+        // A brisk flick right after dipping in coffee can drop one tiny espresso speck onto an open page.
+        if (pen.coffeeInk > 0.55 && clock >= pen.dripCooldown && hand.v > 480 * L.u && spill.hitsLiveFace(p.x, p.y, 12 * L.u)) {
+          if (spill.drip(p.x, p.y, handDx, handDy, calm)) {
+            pen.coffeeInk *= 0.48;
+            pen.dripCooldown = clock + 1.8;
+          }
+        }
+      }
+      // Touching paper drops the steel nib cleanly to z = 0; poised hovers slightly above.
+      liftTo = pen.pad ? 0 : 1;
+    }
+
+    // Coffee coating on the nib gradually dries out over ~18 seconds when not stirring.
+    if (!pen.stirring && pen.coffeeInk > 0) {
+      pen.coffeeInk = Math.max(0, pen.coffeeInk - dt * 0.055);
+      if (pen.coffeeInk < 0.01) pen.coffeeInk = 0;
+    }
+
+    // Damped 2D liquid slosh & crema vortex update for the coffee cup.
     const unitScale = Math.max(0.001, L.u * cup.k * Math.max(dt, 1 / 240));
     const rawVx = (cup.x - cx0) / unitScale;
     const rawVy = (cup.y - cy0) / unitScale;
@@ -3316,6 +4130,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       const gain = cup.detached ? 0.19 : 0.09;
       cup.sloshVx += clamp(-dvx * gain, -240, 240);
       cup.sloshVy += clamp(-dvy * gain, -240, 240);
+    }
+    let swirlActive = Math.abs(cup.swirl) > 0.03;
+    if (swirlActive) {
+      if (calm) {
+        cup.swirl = 0;
+        swirlActive = false;
+      } else {
+        cup.swirlPhase += cup.swirl * dt;
+        cup.swirl *= Math.exp(-dt * 0.52);
+        if (Math.abs(cup.swirl) < 0.03) {
+          cup.swirl = 0;
+          swirlActive = false;
+          cup.drawn = -1;
+        }
+      }
     }
     let sloshActive =
       Math.abs(cup.sloshX) > 0.015 ||
@@ -3410,7 +4239,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cup.nextPuff = clock + 0.55 + Math.random() * 0.5;
     }
     // Steam is slow: about twenty frames a second are plenty for it.
-    const cupDynamic = cup.ripples.length > 0 || cup.detached || cup.lift > 0 || sloshActive;
+    const cupDynamic = cup.ripples.length > 0 || cup.detached || cup.lift > 0 || sloshActive || swirlActive;
     const cupBusy = cupDynamic || cup.puffs.length > 0;
     if (cupBusy && (cupDynamic || cup.drawn < 0 || clock - cup.drawn > 0.045)) {
       paintCup(clock);
@@ -3422,25 +4251,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const spillBusy = spill.tick(now, dt);
     if (cupBusy || spillBusy) moving = true;
     let onlySteam = !moving || (!cupDynamic && !cupPosMoving && !spillBusy && cup.x === cup.tx && cup.y === cup.ty);
-    if (swept || noteMoving || spillBusy || cup.detached || cup.action || sloshActive) {
+    if (swept || noteMoving || spillBusy || cup.detached || cup.action || sloshActive || swirlActive) {
       moving = true;
       onlySteam = false;
     }
 
-    // The sound switch: slid like the cup, and never under the book. Its
-    // switch, or its lid, is sprung; the reels turn for as long as the sound is on.
-    const ax0 = audio.x;
-    const ay0 = audio.y;
-    const ab = audioBounds();
-    audio.tx = clamp(audio.tx, ab.x0, ab.x1);
-    audio.ty = clamp(audio.ty, ab.y0, ab.y1);
-    audio.x += (audio.tx - audio.x) * k;
-    audio.y += (audio.ty - audio.y) * k;
-    if (Math.hypot(audio.tx - audio.x, audio.ty - audio.y) < 0.05) {
-      audio.x = audio.tx;
-      audio.y = audio.ty;
-    }
-    audio.x = Math.min(audio.x, ab.x1);
+    // AirPods placement & spring hinge lid animation.
     if (audio.x !== ax0 || audio.y !== ay0) {
       place(audioSprite, audio.x, audio.y);
       placeAudioType();
@@ -3461,7 +4277,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       for (let i = 0; i < steps; i++) {
         audio.vel += (210 * (openTo - audio.open) - damp * audio.vel) * h;
         audio.open += audio.vel * h;
-        if (openTo === 0 && audio.open <= 0.002) {
+        if (openTo === 0 && audio.open <= 0.002 && audio.vel <= 0) {
           audio.open = 0;
           audio.vel = 0;
           break;
@@ -3473,143 +4289,21 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
     }
     if (audio.open !== audio.drawnOpen) paintAudio();
-    if (audio.x !== audio.tx || audio.y !== audio.ty || audio.open !== openTo) {
+    if (
+      audio.x !== audio.tx ||
+      audio.y !== audio.ty ||
+      audio.vx !== 0 ||
+      audio.vy !== 0 ||
+      audio.open !== openTo ||
+      audio.vel !== 0
+    ) {
       moving = true;
       onlySteam = false;
     }
 
-    // Pen: a rigid body pulled by a spring at the point it was taken; over
-    // the book, or picked up to write, it is in the hand, and its point goes
-    // where the hand does.
-    const held = grab?.kind === "pen" ? grab : null;
-    if (held) {
-      const edge = bookLeft();
-      if (!pen.carried && held.px > edge + 2 * L.u) {
-        pen.carried = true;
-        delete hint.dataset.on;
-      } else if (pen.carried && held.px < edge - 6 * L.u) {
-        // Back over its own table: it is held by the grip now, and lies down again.
-        pen.carried = false;
-        penUp();
-        held.s = PEN_LEN / 2 - PEN_POINT - PEN_CONE - PEN_GRIP / 2;
-      }
-    }
-    const inHand = pen.poised || (!!held && pen.carried);
-    const cursor = inHand ? "write" : held ? "grabbing" : null;
-    if (cursor && root.dataset.deskCursor !== cursor) root.dataset.deskCursor = cursor;
-    const hand = pen.hand;
-    const safeDt = Math.max(dt, 1 / 240);
-    const rawHandV = Math.hypot(hand.x - hand.x0, hand.y - hand.y0) / safeDt;
-    hand.v = Number.isFinite(hand.v) ? mix(hand.v, rawHandV, 0.5) : rawHandV;
-    hand.x0 = hand.x;
-    hand.y0 = hand.y;
-    const px0 = pen.x;
-    const py0 = pen.y;
-    let liftTo = 0;
-    let pitchTo = 0;
-    let settled = true;
-    const gliding = !!pen.glide;
-    if (pen.glide) {
-      const g = pen.glide;
-      // The book may have opened over the place it is going to: it is put down beside the book.
-      g.to = penRest(g.to);
-      g.t = Math.min(1, g.t + dt / g.dur);
-      const e = g.t < 0.5 ? 4 * g.t * g.t * g.t : 1 - Math.pow(-2 * g.t + 2, 3) / 2;
-      pen.x = mix(g.from.x, g.to.x, e);
-      pen.y = mix(g.from.y, g.to.y, e);
-      pen.a = mix(g.from.a, g.to.a, e);
-      pen.lift = mix(g.lift, 0.7, smooth(0, 0.3, g.t)) * (1 - smooth(0.62, 1, g.t));
-      pen.pitch = g.pitch * (1 - smooth(0.18, 0.88, g.t));
-      liftTo = pen.lift;
-      pitchTo = pen.pitch;
-      if (g.t >= 1) {
-        pen.glide = null;
-        pen.lift = liftTo = 0;
-        pen.pitch = pitchTo = 0;
-        sound.play("pen");
-      }
-    } else if (inHand) {
-      pitchTo = 1;
-      pen.vx = pen.vy = pen.va = 0;
-      pen.a += wrap(PEN_WRITE - pen.a) * (1 - Math.exp(-dt * 12));
-      const half = (PEN_LEN / 2) * L.u;
-      const follow = 1 - Math.exp(-dt * 26);
-      const tx = hand.x - Math.cos(pen.a) * half;
-      const ty = hand.y - Math.sin(pen.a) * half;
-      pen.x += (tx - pen.x) * follow;
-      pen.y += (ty - pen.y) * follow;
-      const turned = Math.abs(wrap(PEN_WRITE - pen.a));
-      if (Math.hypot(tx - pen.x, ty - pen.y) < 0.05 && turned < 0.002) {
-        pen.x = tx;
-        pen.y = ty;
-        pen.a += wrap(PEN_WRITE - pen.a);
-      } else {
-        settled = false;
-      }
-      // On the notes page the point comes down and writes; elsewhere it stays above the paper.
-      const pad = sketchPad();
-      const p = penPoint();
-      const rect = pad ? padBox(pad) : null;
-      const ready = Math.hypot(p.x - hand.x, p.y - hand.y) < 5 * L.u && turned < 0.12;
-      let touch = false;
-      if (pad && rect && inBox(rect, p.x, p.y)) {
-        if (pen.poised) {
-          // Picked up, it writes while the hand presses it to the paper.
-          touch = grab?.kind === "ink" && (pen.pad === pad || ready);
-        } else {
-          // Carried in from the table it comes down by itself, but not in
-          // passing: once it is well onto the page, and the hand has slowed
-          // to write. So the way in leaves no line from the edge of the page.
-          touch = pen.pad === pad || (ready && inBox(rect, p.x, p.y, NIB_INSET * L.u) && hand.v < NIB_SPEED * L.u);
-        }
-      }
-      if (pad && touch) {
-        nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now, soft: !pen.poised });
-        pen.pad = pad;
-      } else {
-        penUp();
-      }
-      // Touching paper drops the steel nib cleanly to z = 0; poised hovers slightly above.
-      liftTo = pen.pad ? 0 : 1;
-    } else {
-      const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
-      const steps = held ? 4 : 2;
-      const maxLin = 2400 * Math.max(0.5, L.u);
-      const maxAng = 28;
-      for (let i = 0; i < steps; i++) {
-        const h = dt / steps;
-        if (held) {
-          const rx = Math.cos(pen.a) * held.s * L.u;
-          const ry = Math.sin(pen.a) * held.s * L.u;
-          const vgx = pen.vx - pen.va * ry;
-          const vgy = pen.vy + pen.va * rx;
-          const fx = 260 * (held.px - (pen.x + rx)) - 26 * vgx;
-          const fy = 260 * (held.py - (pen.y + ry)) - 26 * vgy;
-          pen.vx += fx * h;
-          pen.vy += fy * h;
-          pen.va += ((rx * fy - ry * fx) / inertia) * h;
-        }
-        // Oak holds a sliding pen back: steady friction, and a little more with speed.
-        const v = Math.hypot(pen.vx, pen.vy);
-        if (v > 0) {
-          const slow = Math.max(0, v - (60 * L.u + v * 2.6) * h) / v;
-          pen.vx *= slow;
-          pen.vy *= slow;
-        }
-        const w = Math.abs(pen.va);
-        if (w > 0) pen.va *= Math.max(0, w - (0.9 + w * 2.2) * h) / w;
-        pen.vx = clamp(pen.vx, -maxLin, maxLin);
-        pen.vy = clamp(pen.vy, -maxLin, maxLin);
-        pen.va = clamp(pen.va, -maxAng, maxAng);
-        pen.x += pen.vx * h;
-        pen.y += pen.vy * h;
-        pen.a += pen.va * h;
-        // The edge of the book, as it opens, moves the pen out of its way.
-        penWalls(pen, !!held);
-      }
-    }
     // Hard numerical guard: never let non-finite coordinates wedge or spin-loop the pen.
     if (!Number.isFinite(pen.x) || !Number.isFinite(pen.y) || !Number.isFinite(pen.a)) {
+      pen.side = "left";
       pen.x = (L.cx - L.W) * 0.5;
       pen.y = L.top + L.H - 150 * L.u;
       pen.a = -1.24;
@@ -3617,6 +4311,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.glide = null;
       pen.carried = false;
       pen.poised = false;
+      pen.stirring = false;
+      pen.dip = 0;
       Object.assign(pen, penRest());
     }
     if (!pen.glide) {
@@ -3625,6 +4321,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.pitch += (pitchTo - pen.pitch) * (1 - Math.exp(-dt * 12));
       if (Math.abs(pitchTo - pen.pitch) < 0.008) pen.pitch = pitchTo;
     }
+    pen.dip += (dipTo - pen.dip) * (1 - Math.exp(-dt * 15));
+    if (Math.abs(dipTo - pen.dip) < 0.008) pen.dip = dipTo;
     const raised = pen.lift > 0 || pen.pitch > 0 || inHand;
     if (raised !== (penSprite.canvas.dataset.lifted === "1")) {
       if (raised) penSprite.canvas.dataset.lifted = "1";
@@ -3637,6 +4335,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       gliding ||
       pen.lift !== liftTo ||
       pen.pitch !== pitchTo ||
+      pen.dip !== dipTo ||
+      pen.coffeeInk > 0 ||
       !settled ||
       grab?.kind === "ink";
     if (penMoving) {
@@ -3651,14 +4351,70 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     const liftOff = Math.abs(pen.lift - pen.drawnLift);
     const pitchOff = Math.abs(pen.pitch - pen.drawnPitch);
+    const dipOff = Math.abs(pen.dip - pen.drawnDip);
+    const coffeeOff = Math.abs(pen.coffeeInk - pen.drawnCoffee);
     if (
       !(Math.abs(pen.a - pen.drawn) < 0.004) ||
       liftOff > 0.012 ||
       pitchOff > 0.01 ||
+      dipOff > 0.012 ||
+      coffeeOff > 0.03 ||
       (liftOff > 0 && pen.lift === liftTo) ||
-      (pitchOff > 0 && pen.pitch === pitchTo)
+      (pitchOff > 0 && pen.pitch === pitchTo) ||
+      (dipOff > 0 && pen.dip === dipTo) ||
+      (coffeeOff > 0 && pen.coffeeInk === 0)
     ) {
       paintPen();
+    }
+
+    // Moving tabletop objects (flat pen, sliding AirPods, moving coaster) gently sweep nearby fallen petals.
+    if (!calm) {
+      const penSpeed = !inHand && !gliding ? Math.hypot(pen.x - px0, pen.y - py0) / safeDt : 0;
+      const audioSpeed = Math.hypot(audio.x - ax0, audio.y - ay0) / safeDt;
+      const cupSpeed = !cup.detached ? Math.hypot(cup.x - cx0, cup.y - cy0) / safeDt : 0;
+      const penUx = Math.cos(pen.a);
+      const penUy = Math.sin(pen.a);
+      const penHalf = (PEN_LEN / 2) * L.u;
+      for (let i = 0; i < petals.length; i++) {
+        const p = petals[i];
+        if (penSpeed > 24 * L.u) {
+          const at = clamp((p.x - pen.x) * penUx + (p.y - pen.y) * penUy, -penHalf, penHalf);
+          const dx = p.x - (pen.x + penUx * at);
+          const dy = p.y - (pen.y + penUy * at);
+          const d = Math.hypot(dx, dy);
+          const reach = (PEN_R + 14) * L.u;
+          if (d < reach && d > 0.1) {
+            const push = (1 - d / reach) * Math.min(penSpeed, 420 * L.u) * 0.45;
+            p.vx += (dx / d) * push;
+            p.vy += (dy / d) * push;
+            p.va += (at >= 0 ? 1 : -1) * (1 - d / reach) * 2.2;
+          }
+        }
+        if (audioSpeed > 24 * L.u) {
+          const dx = p.x - audio.x;
+          const dy = p.y - audio.y;
+          const d = Math.hypot(dx, dy);
+          const reach = 52 * audio.k * L.u;
+          if (d < reach && d > 0.1) {
+            const push = (1 - d / reach) * Math.min(audioSpeed, 420 * L.u) * 0.48;
+            p.vx += (dx / d) * push;
+            p.vy += (dy / d) * push;
+            p.va += (dx * (audio.y - ay0) - dy * (audio.x - ax0) >= 0 ? 1 : -1) * 1.8;
+          }
+        }
+        if (cupSpeed > 24 * L.u) {
+          const dx = p.x - cup.x;
+          const dy = p.y - cup.y;
+          const d = Math.hypot(dx, dy);
+          const reach = (COASTER_R * cup.k + 12) * L.u;
+          if (d < reach && d > 0.1) {
+            const push = (1 - d / reach) * Math.min(cupSpeed, 360 * L.u) * 0.42;
+            p.vx += (dx / d) * push;
+            p.vy += (dy / d) * push;
+            p.va += (dx * (cup.y - cy0) - dy * (cup.x - cx0) >= 0 ? 1 : -1) * 1.5;
+          }
+        }
+      }
     }
 
     // Petals: almost weightless, stirred both by the pointer and by the same afternoon
@@ -3814,6 +4570,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cup.ty = clamp(cup.ty, cb.y0, cb.y1);
       cup.x = cup.coasterX = cup.tx;
       cup.y = cup.coasterY = cup.ty;
+      cup.slideVx = 0;
+      cup.slideVy = 0;
       syncCoasterVisual();
       place(cupSprite, cup.x, cup.y);
       place(coasterSprite, cup.coasterX, cup.coasterY);
@@ -3823,14 +4581,17 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
       if (!pen.placed) {
         // Left where it was put down: leaning a little off the upright, low on the table left of the book.
+        pen.side = "left";
         pen.x = (l.cx - l.W) * 0.5;
         pen.y = l.top + l.H - 150 * l.u;
         pen.a = -1.24;
         pen.placed = true;
       }
       pen.vx = pen.vy = pen.va = 0;
+      pen.stirring = false;
+      pen.dip = 0;
       if (pen.glide) Object.assign(pen, pen.glide.to, { glide: null, lift: 0, pitch: 0 });
-      if (pen.home) pen.home = penRest(pen.home);
+      if (pen.home) pen.home = { ...penRest(pen.home, pen.home.side ?? pen.side), side: pen.home.side };
       // A pen in the hand is where the hand has it; one on the table stays on the table.
       if (grab?.kind !== "pen") Object.assign(pen, penRest());
       place(penSprite, pen.x, pen.y);
