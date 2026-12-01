@@ -336,8 +336,10 @@ export function mountFolio(root: HTMLElement): () => void {
     if (desk) {
       // The table is laid around the book as it lies now, in the new window.
       const spine = spineAt();
-      const { left, right, slipRight } = bookEdges(spine, buildScene(spine).under, performance.now());
-      desk.layout({ vw: L.vw, vh: L.vh, u: L.u, cx: L.cx, top: L.top, W: L.W, H: L.H, show, book: { left, right, slipRight } });
+      const underScene = buildScene(spine).under;
+      const { left, right, slipRight } = bookEdges(spine, underScene, performance.now());
+      const slipLift = underScene.right.present ? underScene.right.layers / 6 : 0;
+      desk.layout({ vw: L.vw, vh: L.vh, u: L.u, cx: L.cx, top: L.top, W: L.W, H: L.H, show, book: { left, right, slipRight, slipLift } });
     }
   }
 
@@ -1037,7 +1039,8 @@ export function mountFolio(root: HTMLElement): () => void {
     applyDom(scene.plan);
     if (desk) {
       const at = bookEdges(spine, scene.under, now);
-      desk.book(at.left, at.right, at.slipRight, at.turning);
+      const slipLift = scene.under.right.present ? scene.under.right.layers / 6 : 0;
+      desk.book(at.left, at.right, at.slipRight, at.turning, slipLift);
       // The steam of the cup keeps the slow beat of the light (see Desk.beat).
       desk.beat(now);
     }

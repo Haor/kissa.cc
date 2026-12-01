@@ -32,7 +32,7 @@ export type DeskLayout = {
   /** False on a table too narrow to hold anything beside the open spread. */
   show: boolean;
   /** Where the book lies in this window: see Desk.book. */
-  book: { left: number; right: number; slipRight: number | null };
+  book: { left: number; right: number; slipRight: number | null; slipLift: number };
 };
 
 export type DeskApi = {
@@ -53,7 +53,7 @@ export type Desk = {
    * it turns; the edge the receipt is tucked under, or null with no pages on
    * the right; turning: a leaf is in the air.
    */
-  book(left: number, right: number, slipRight: number | null, turning: boolean): void;
+  book(left: number, right: number, slipRight: number | null, turning: boolean, slipLift: number): void;
   /**
    * A frame of the folio (now: its time stamp). While nothing on the table
    * moves but the steam of the cup, the table keeps no clock of its own: the
@@ -199,7 +199,7 @@ function hash(n: number): number {
 
 export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   const root = host.closest<HTMLElement>(".folio") ?? host;
-  let L: DeskLayout = { vw: 0, vh: 0, u: 1, cx: 0, top: 0, W: 0, H: 0, show: false, book: { left: 0, right: 0, slipRight: null } };
+  let L: DeskLayout = { vw: 0, vh: 0, u: 1, cx: 0, top: 0, W: 0, H: 0, show: false, book: { left: 0, right: 0, slipRight: null, slipLift: 0 } };
   let disposed = false;
   let raf = 0;
   let steamTimer = 0;
@@ -3073,22 +3073,66 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     line("slip-total", d.total);
     line("slip-tab", d.tab);
   }
-  slip.appendChild(paper);
-  // The shade of the pages that lie on it: not on the slip but in the port,
-  // at the edge of the book, where it stays while the slip slides under it.
+  // The book's cast shadow on the receipt lives inside .slip-paper (clipped by its
+  // exact sawtooth polygon and moving left edge) and counter-translates with the same
+  // easing as .slip so it stays locked to the book's right fore-edge on every frame.
   const shade = document.createElement("span");
   shade.className = "slip-shade";
-  port.append(slip, shade);
+  paper.appendChild(shade);
+  slip.appendChild(paper);
+  port.append(slip);
   // Under everything else on the table: the cup may stand on it.
   host.prepend(port);
   const slipState = {
     out: false,
     right: null as number | null,
     shownRight: NaN,
+    lift: NaN,
     tucked: true,
     scale: 1,
     drag: null as null | { id: number; x0: number; moved: boolean },
   };
+  /**
+   * Build a CSS multiply gradient matching shaders.ts's dropShadow(dx, lift) at the
+   * book's right fore-edge so the seam blends continuously with the WebGL oak shadow.
+   */
+  function updateSlipShade(rawLift: number): void {
+    const lift = Math.round(clamp(rawLift, 0, 1) * 20) / 20;
+    if (lift === slipState.lift) return;
+    slipState.lift = lift;
+    const erf = (x: number): number => {
+      const s = x < 0 ? -1 : 1;
+      const a = Math.abs(x);
+      let t = 1 + (0.278393 + (0.230389 + 0.078108 * a * a) * a) * a;
+      t *= t;
+      return s - s / (t * t);
+    };
+    const box1d = (dx: number, sigma: number) => 0.5 * (1 - erf(dx / (sigma * Math.SQRT2)));
+    const toSrgb = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+    const far = 0.6 + 0.6 * lift;
+    const near = 0.5 + 0.9 * lift;
+    const bleed = 3; // matches .slip-shade's -3u left margin
+    const total = 42; // matches .slip-shade's 42u width
+    const colorAt = (dx: number): string => {
+      const a = (0.13 + 0.07 * lift) * box1d(dx - 10 * far, 14 + 10 * lift);
+      const b = (0.14 + 0.06 * lift) * box1d(dx - 3 * near, 3.2 + 3 * lift);
+      const c = 0.34 * box1d(dx - 0.9, 1.0);
+      const d = 0.27 * lift * box1d(dx - 0.35 * (4 + 21 * lift), 1.2 + 2 * lift);
+      // Slight 0.94 diffuse-bounce factor because thermal receipt paper sits just above oak.
+      const sh = Math.min(a + b + c + d, 0.8) * 0.94;
+      const r = Math.round(toSrgb(Math.max(0, 1 - sh * 0.9)) * 255);
+      const g = Math.round(toSrgb(Math.max(0, 1 - sh * 1.0)) * 255);
+      const bl = Math.round(toSrgb(Math.max(0, 1 - sh * 1.12)) * 255);
+      return `rgb(${r} ${g} ${bl})`;
+    };
+    const stops: string[] = [`${colorAt(0)} 0%`];
+    for (const dx of [0, 1, 2, 4, 7, 10, 14, 20, 28]) {
+      const pct = (((dx + bleed) / total) * 100).toFixed(2);
+      stops.push(`${colorAt(dx)} ${pct}%`);
+    }
+    stops.push("rgb(255 255 255) 100%");
+    shade.style.backgroundImage = `linear-gradient(to right, ${stops.join(", ")})`;
+  }
   /** Top of the receipt (CSS px): a third of the way down the page, a smaller one centred on the same line. */
   const slipTop = () => L.top + L.H * 0.33 + (SLIP_H * L.u * (1 - slipState.scale)) / 2;
   /** The part of the receipt that shows on the table (CSS px), if any does. */
@@ -4561,6 +4605,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       book.left = book.to.left = l.book.left;
       book.right = book.to.right = l.book.right;
       slipState.right = l.book.slipRight;
+      updateSlipShade(l.book.slipLift);
       padRect = null;
       spill.layout(l.vw, l.vh, l.u);
       if (!l.show) {
@@ -4660,7 +4705,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       placeSlip();
       wake();
     },
-    book(left, right, slipRight, turning) {
+    book(left, right, slipRight, turning, slipLift) {
       if (turning && slipState.out) setSlip(false);
       if (turning && cup.action && cup.action.kind !== "returning") {
         if (cup.action.kind === "landing") {
@@ -4671,6 +4716,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       }
       // Picked up to write on a page that is no longer open: the pen goes back to the table.
       if (pen.poised && !sketchPad()) putBack();
+      updateSlipShade(slipLift);
       if (slipRight !== slipState.right) {
         slipState.right = slipRight;
         placeSlip();

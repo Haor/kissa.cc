@@ -1362,6 +1362,7 @@ html.js .face[data-face="cover"] {
 /* The slip keeps a layer of its own, moving or not: nothing is made or dropped as it starts and stops. */
 .slip {
   --out: var(--slip-peek);
+  --slip-rot: 0deg;
   position: absolute;
   left: 0;
   top: calc(var(--slip-pad) - var(--slip-h) * (1 - var(--slip-scale)) / 2);
@@ -1374,7 +1375,7 @@ html.js .face[data-face="cover"] {
   pointer-events: auto;
   touch-action: none;
   transform-origin: 0 50%;
-  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(0deg);
+  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(var(--slip-rot));
   filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 1.2) rgba(58, 36, 12, 0.22))
     drop-shadow(calc(var(--u) * 2) calc(var(--u) * 4) calc(var(--u) * 7) rgba(58, 36, 12, 0.16));
   transition: transform 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
@@ -1394,7 +1395,7 @@ html.js .face[data-face="cover"] {
 .slip[data-out="1"],
 .folio:not([data-desk-cursor]) .slip[data-out="1"]:hover {
   --out: calc(var(--slip-w) * var(--slip-scale) + var(--slip-clear));
-  transform: translateX(calc(var(--out) - var(--slip-w) * var(--slip-scale))) scale(var(--slip-scale)) rotate(0.7deg);
+  --slip-rot: 0.7deg;
 }
 
 .slip-paper {
@@ -1464,27 +1465,25 @@ html.js .face[data-face="cover"] {
 }
 
 /*
- * The shade of the pages lying on the slip. It belongs to the edge of the
- * book, not to the slip: it stays there while the slip slides under it, and
- * only fades, gone before the end of a slip drawn out passes the edge.
+ * The book's cast shadow on the receipt. It sits inside .slip-paper (so the
+ * receipt's exact sawtooth clip-path and moving left edge clip it naturally,
+ * never double-darkening bare oak) and counter-translates with the same curve
+ * as .slip so the shadow stays glued to the book's right fore-edge on every
+ * frame of hover, pull-out, rest, and tuck-in.
  */
 .slip-shade {
   position: absolute;
   left: 0;
-  top: var(--slip-pad);
-  width: calc(var(--u) * 16);
-  height: calc(var(--slip-h) * var(--slip-scale));
-  background: linear-gradient(to right, rgba(58, 36, 12, 0.3), rgba(58, 36, 12, 0.1) 30%, rgba(58, 36, 12, 0));
-  /* It thins out over the torn head and foot of the slip, where paper and table alternate. */
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6%, #000 98.4%, transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 1.6%, #000 98.4%, transparent);
+  top: -8px;
+  bottom: -8px;
+  margin-left: calc(var(--u) * -3 / var(--slip-scale));
+  width: calc(var(--u) * 42 / var(--slip-scale));
+  mix-blend-mode: multiply;
   pointer-events: none;
-  transition: opacity 0.3s ease-out 0.1s;
-}
-
-.slip[data-out="1"] + .slip-shade {
-  opacity: 0;
-  transition: opacity 0.16s ease-out;
+  transform-origin: calc(var(--u) * 3 / var(--slip-scale)) 50%;
+  transform: translateX(calc(var(--slip-w) - var(--out) / var(--slip-scale))) rotate(calc(var(--slip-rot) * -1));
+  transition: transform 0.62s cubic-bezier(0.22, 0.8, 0.22, 1);
+  will-change: transform;
 }
 
 /* ------------------------------------------------------------ mobile */
