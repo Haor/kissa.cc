@@ -658,10 +658,21 @@ void main() {
   // The normal of the cylinder at this fragment, from its distance past the
   // fold: exact at every pixel, where one interpolated between the vertices
   // of a triangle that straddles the crest is not.
+  // When a steep diagonal drag near a spine corner pinches uR -> 0, keep a
+  // subtle minimum cotton-paper bend radius on the turned-over face so the
+  // folded ridge never flattens into an unshaded white-on-white seam.
+  bool up = gl_FrontFacing;
+  float foldAir = max(1.0 - smoothstep(0.92, 1.0, uProgress), smoothstep(0.015, 0.12, abs(uFold.w)));
+  float pinch = 1.0 - smoothstep(2.0, 9.0, uR);
   vec3 n = vec3(0.0, 0.0, 1.0);
   if (vD > 0.0) {
     if (vD < PI * uR) {
       float th = vD / uR;
+      n = vec3(-uFold.zw * sin(th), cos(th));
+    } else if (!up && pinch > 0.001 && foldAir > 0.001) {
+      float rollW = 10.5 * foldAir * pinch;
+      float uRoll = clamp((vD - PI * uR) / max(rollW, 1e-4), 0.0, 1.0);
+      float th = mix(0.5 * PI, PI, uRoll);
       n = vec3(-uFold.zw * sin(th), cos(th));
     } else {
       n = vec3(0.0, 0.0, -1.0);
@@ -670,7 +681,6 @@ void main() {
   n.x *= uDir;
   // Which face shows is a property of the triangle, not of a shaded normal:
   // over.ts sets the winding so that the front of a triangle is face A.
-  bool up = gl_FrontFacing;
   vec2 uvA = uDir > 0.0 ? pageUV : vec2(1.0 - pageUV.x, pageUV.y);
   vec2 uvB = uDir > 0.0 ? vec2(1.0 - pageUV.x, pageUV.y) : pageUV;
   vec4 face = up ? uFaceA : uFaceB;
@@ -703,6 +713,12 @@ void main() {
   float spineEdge = uOpen < 0.5 ? vP.x : uGeo.z;
   float edge = min(min(spineEdge, uGeo.z - vP.x), min(vP.y, uGeo.w - vP.y));
   c *= edgeShade(edge);
+  // Subtle physical paper-ridge shading right along a pinched crease so identical ivory sheets
+  // still separate cleanly even when the fold faces straight into the window light.
+  if (!up && pinch > 0.001 && foldAir > 0.001) {
+    float ridge = 1.0 - smoothstep(0.0, 3.2, max(vD - PI * uR, 0.0));
+    c *= 1.0 - 0.055 * ridge * pinch * foldAir;
+  }
 
   vec3 s = toSrgb(c);
   vec4 ink = up ? (uFaceA.z > 0.5 ? texture(uInkA, uvA) : vec4(0.0))
@@ -753,10 +769,12 @@ void main() {
   vec2 p = pagePoint(d);
   curl(p, d, pos, n);
   // Steep diagonal drags can pinch the curl radius uR toward zero where the fold
-  // meets the spine corner. Keep a realistic physical contact height whenever the
-  // turned sheet is still skewed or mid-turn, easing to 0 only as it squares up and lands.
+  // meets a spine corner. Apply the contact height floor uniformly on ALL lifted
+  // vertices (d >= 0) so linear vertex interpolation across the single turned-over
+  // strip (k = 65 -> 66) never ramps vZ down to zero along the fold crease.
   float air = max(1.0 - smoothstep(0.92, 1.0, uProgress), smoothstep(0.015, 0.12, abs(uFold.w)));
-  float zCast = max(pos.z, 3.8 * air * smoothstep(0.0, 14.0, d));
+  float pinch = 1.0 - smoothstep(2.0, 12.0, uR);
+  float zCast = d >= 0.0 ? max(pos.z, 5.4 * air * pinch) : pos.z;
   // Project onto the table along the light direction.
   vec2 ground = pos.xy + vec2(-LIGHT.x, -LIGHT.y) / LIGHT.z * zCast * uShift;
   vec2 css = uGeo.xy + ground * uUnit;
@@ -777,7 +795,7 @@ out vec4 outColor;
 void main() {
   if (vD < 0.0) discard;
   if (vP.x < 0.0 || vP.x > uGeo.z || vP.y < 0.0 || vP.y > uGeo.w) discard;
-  float a = smoothstep(0.0, 5.0, vZ) * (1.0 - 0.5 * smoothstep(6.0, 150.0, vZ));
+  float a = smoothstep(0.0, 5.0, vZ) * (1.0 - 0.5 * smoothstep(6.0, 150.0, vZ)) * smoothstep(0.0, 2.0, vD);
   outColor = vec4(a * uGain);
 }
 `;

@@ -205,7 +205,7 @@ function reach(s: OverScene, unit: number, vw: number, vh: number, leaf: Float64
   leaf[3] = ly1 + 2;
   // The shadow falls where the paper is, and from there down the light (including
   // the minimum contact shadow height when a steep diagonal curl pinches r -> 0).
-  const zShadow = Math.max(zMax, 4.2);
+  const zShadow = Math.max(zMax, 5.6);
   cast[0] = sx0 - 2;
   cast[1] = sy0 - 2;
   cast[2] = sx1 + SUN_X * zShadow * unit + 2;
@@ -584,7 +584,7 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
         // 2. Shadow coverage of the leaf, projected along the light, quarter
         // resolution. The blur reaches two sigma: each pass is kept to the
         // texels the next one reads, and no farther.
-        const sigma = ((2.5 + 0.11 * s.fold.r) * frame.unit * dpr) / SHADOW_DIV;
+        const sigma = ((3.4 + 0.105 * s.fold.r) * frame.unit * dpr) / SHADOW_DIV;
         spread = Math.ceil(2 * sigma) + 2;
         const clip = (grow: number, growY = grow) => {
           const ax = Math.max(0, cx0 - grow);
@@ -605,12 +605,13 @@ export function createOver(canvas: HTMLCanvasElement, fiber: Uint8Array, onCanop
         curlUniforms(shadow, s);
         gl.uniform1f(shadow.loc.uProgress, s.progress);
         gl.bindVertexArray(mesh);
-        // Cast shadow along the light, then a weaker ambient one straight down.
+        // Cast shadow along the light, then a soft ambient contact shadow straight down
+        // so backlit cut edges and pinched fold creases stay clearly grounded on the page beneath.
         gl.uniform1f(shadow.loc.uShift, 1);
         gl.uniform1f(shadow.loc.uGain, 1);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
         gl.uniform1f(shadow.loc.uShift, 0);
-        gl.uniform1f(shadow.loc.uGain, 0.6);
+        gl.uniform1f(shadow.loc.uGain, 0.82);
         gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
 
         // 3. Separable blur; the penumbra widens with the curl radius.
