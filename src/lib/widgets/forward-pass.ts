@@ -54,6 +54,8 @@ const USER_HOLD = 18;
 const TEACH_LR = 0.055;
 const GRAD_CLIP = 2.0;
 const BACKPROP_DUR = 0.86;
+const LOSS_REVEAL_DUR = 0.54;
+const STATUS_FADE_DUR = 0.24;
 
 /** Visual synapse connecting layer l node i to visual slot j of layer l + 1. */
 type VisEdge = { l: number; i: number; j: number; w: number };
@@ -61,6 +63,13 @@ type Carrier = { e: VisEdge; jitter: number; strength: number };
 type Hit =
   | { kind: "node"; l: number; i: number }
   | { kind: "outbar"; i: number };
+type PendingTeach = {
+  targetSlot: number;
+  targetName: string;
+  lossBefore: number;
+  lossAfter: number;
+  prevDisplayedLoss: number | null;
+};
 
 const silu = (z: number) => z / (1 + Math.exp(-clamp(z, -12, 12)));
 const dsilu = (z: number) => {
@@ -137,6 +146,79 @@ function drawPulse(
       ctx.fill();
     }
   }
+}
+
+/**
+ * Draw monospace text with a clipped per-character vertical letterpress roll
+ * for glyphs that changed from `fromStr` to `toStr`, leaving unchanged glyphs anchored.
+ */
+function drawRolledText(
+  ctx: CanvasRenderingContext2D,
+  fromStr: string | null,
+  toStr: string,
+  x: number,
+  y: number,
+  align: "left" | "right",
+  progress: number,
+  baseAlpha: number,
+  peakAlpha: number,
+  travel: number,
+  clipAbove: number,
+  clipBelow: number,
+): void {
+  const n = toStr.length;
+  const totalW = ctx.measureText(toStr).width;
+  const startX = align === "right" ? x - totalW : x;
+  const sameLen = fromStr !== null && fromStr.length === n;
+  const clipW = fromStr !== null && !sameLen ? Math.max(totalW, ctx.measureText(fromStr).width) : totalW;
+  const clipX = align === "right" ? x - clipW : x;
+
+  ctx.save();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.beginPath();
+  ctx.rect(clipX - 2, y - clipAbove, clipW + 4, clipAbove + clipBelow);
+  ctx.clip();
+
+  // If the string length changed (e.g. 9.99 -> 10.01 or 09 -> 100), glide the old string out as a unit.
+  if (fromStr !== null && !sameLen && progress < 0.72) {
+    const outEase = 1 - Math.pow(1 - clamp(progress / 0.72, 0, 1), 3);
+    const outA = baseAlpha * Math.pow(1 - progress / 0.72, 1.5);
+    const oldX = align === "right" ? x - ctx.measureText(fromStr).width : x;
+    ctx.fillStyle = ink(outA);
+    ctx.fillText(fromStr, oldX, y - travel * outEase);
+  }
+
+  let changedIdx = 0;
+  for (let idx = 0; idx < n; idx++) {
+    const ch = toStr[idx];
+    const oldCh = sameLen ? fromStr![idx] : null;
+    if (ch === " " && (oldCh === " " || oldCh === null)) continue;
+    const cx = startX + ctx.measureText(toStr.slice(0, idx)).width;
+
+    if (oldCh === ch) {
+      ctx.fillStyle = ink(baseAlpha);
+      ctx.fillText(ch, cx, y);
+      continue;
+    }
+
+    const delay = Math.min(0.24, changedIdx * 0.055);
+    changedIdx++;
+    const localU = clamp((progress - delay) / Math.max(0.01, 1 - delay), 0, 1);
+    const ease = 1 - Math.pow(1 - localU, 3);
+    const inkFlash = Math.sin(Math.min(1, localU * 1.25) * Math.PI);
+
+    if (oldCh !== null && localU < 0.82) {
+      const outA = baseAlpha * Math.pow(1 - localU / 0.82, 1.55);
+      ctx.fillStyle = ink(outA);
+      ctx.fillText(oldCh, cx, y - travel * ease);
+    }
+
+    const inA = lerp(0, baseAlpha, smooth(0, 0.32, localU)) + (peakAlpha - baseAlpha) * inkFlash;
+    ctx.fillStyle = ink(inA);
+    ctx.fillText(ch, cx, y + travel * (1 - ease));
+  }
+  ctx.restore();
 }
 
 export const forwardPass: Maker = (host) => {
@@ -309,7 +391,9 @@ export const forwardPass: Maker = (host) => {
   let pinnedHeads = false;
   let rawAct: number[][] = MODEL_SIZES.map((n) => new Array<number>(n).fill(0));
   let visAct: number[][] = VIS_SIZES.map((n) => new Array<number>(n).fill(0));
+  let prevVisAct: number[][] = VIS_SIZES.map((n) => new Array<number>(n).fill(0));
   let probs: [number, number, number] = [1 / 3, 1 / 3, 1 / 3];
+  let prevProbs: [number, number, number] = [1 / 3, 1 / 3, 1 / 3];
   const shownProbs: [number, number, number] = [0, 0, 0];
   let hasArrived = false;
 
@@ -363,6 +447,14 @@ export const forwardPass: Maker = (host) => {
   let hoverAt = -100;
   let lastLoss: number | null = null;
   const lossHistory: number[] = [];
+  let pendingTeach: PendingTeach | null = null;
+  let commitAt = -100;
+  let commitFromLoss: number | null = null;
+  let commitToLoss: number | null = null;
+  let commitFromStep = 0;
+  let commitPrefix = "";
+  let commitValStr = "";
+  let statusIsCommit = false;
 
   // Hover and cached layout geometry.
   let hover: Hit | null = null;
@@ -434,6 +526,8 @@ export const forwardPass: Maker = (host) => {
   }
 
   function startForward(crisp: boolean, startAt = host.now(), keepHeads = false): void {
+    prevProbs = probs.slice() as [number, number, number];
+    prevVisAct = visAct.map((layer) => layer.slice());
     const res = forward(inputs, true);
     rawAct = res.rawAct;
     if (!keepHeads && !pinnedHeads) {
@@ -450,6 +544,32 @@ export const forwardPass: Maker = (host) => {
     host.wake();
   }
 
+  /** Commit a queued backprop loss / step update once the confirmation wave lands (or on interruption). */
+  function commitPending(at: number, updateStatus: boolean): void {
+    const p = pendingTeach;
+    if (!p) return;
+    pendingTeach = null;
+    trainSteps++;
+    if (lossHistory.length === 0) lossHistory.push(p.lossBefore);
+    lossHistory.push(p.lossAfter);
+    if (lossHistory.length > 16) lossHistory.shift();
+    lastLoss = p.lossAfter;
+
+    commitAt = at;
+    commitFromLoss = p.prevDisplayedLoss;
+    commitToLoss = p.lossAfter;
+    commitFromStep = trainSteps - 1;
+
+    if (updateStatus) {
+      commitPrefix = `backprop · ${p.targetName} · loss ${p.lossBefore.toFixed(2)} `;
+      commitValStr = p.lossAfter.toFixed(2);
+      statusNote = `${commitPrefix}→ ${commitValStr}`;
+      statusAt = at;
+      statusUntil = at + 7.5;
+      statusIsCommit = true;
+    }
+  }
+
   /** Sample the next distinct semantic input region with continuous jitter. */
   function sampleInputs(): void {
     const prevWin = slotClasses[probs.indexOf(Math.max(...probs))];
@@ -463,11 +583,14 @@ export const forwardPass: Maker = (host) => {
     }
     pinnedHeads = false;
     statusUntil = 0;
+    statusIsCommit = false;
   }
 
   /** Real 1-step cross-entropy backpropagation toward target visual output slot k. */
   function teach(targetSlot: number): void {
     const now = host.now();
+    // If another backprop is already in flight, commit its weight step cleanly before queueing the next.
+    if (pendingTeach) commitPending(now, false);
     lastUserAt = now;
     pinnedHeads = true;
     const targetCls = slotClasses[targetSlot];
@@ -546,22 +669,31 @@ export const forwardPass: Maker = (host) => {
 
     const after = forward(inputs, true);
     const lossAfter = -Math.log(Math.max(1e-4, after.allProbs[targetCls]));
-    trainSteps++;
-    if (lossHistory.length === 0) lossHistory.push(lossBefore);
-    lossHistory.push(lossAfter);
-    if (lossHistory.length > 16) lossHistory.shift();
-    lastLoss = lossAfter;
+    const targetName = candidateName(targetSlot);
+
+    pendingTeach = {
+      targetSlot,
+      targetName,
+      lossBefore,
+      lossAfter,
+      prevDisplayedLoss: lastLoss,
+    };
 
     backAt = now;
     backTarget = targetSlot;
-    statusNote = `backprop · ${candidateName(targetSlot)} · loss ${lossBefore.toFixed(2)} → ${lossAfter.toFixed(2)}`;
+    statusNote = `backprop · ${targetName} · loss ${lossBefore.toFixed(2)}`;
     statusAt = now;
     statusUntil = now + 7.5;
+    statusIsCommit = false;
     if (host.audible()) sound.play("mark");
 
-    // Start the confirmation forward pass right as the backward wave finishes reaching inputs.
-    const fwdDelay = host.reduced() ? 0 : BACKPROP_DUR * 0.92;
-    startForward(true, now + fwdDelay, true);
+    // Defer loss/step/status reveal until the backward + confirmation forward wave arrives at `out`.
+    if (host.reduced()) {
+      commitPending(now, true);
+      startForward(true, now, true);
+    } else {
+      startForward(true, now + BACKPROP_DUR * 0.92, true);
+    }
   }
 
   function countMuted(): number {
@@ -607,8 +739,9 @@ export const forwardPass: Maker = (host) => {
 
   function hoverHint(): string {
     if (!hover) return "";
+    const displayProbs = pendingTeach ? prevProbs : probs;
     if (hover.kind === "outbar") {
-      const ce = -Math.log(Math.max(1e-4, probs[hover.i]));
+      const ce = -Math.log(Math.max(1e-4, displayProbs[hover.i]));
       return `out:${candidateName(hover.i)} · L=${ce.toFixed(2)} · click to teach`;
     }
     const { l, i } = hover;
@@ -617,7 +750,7 @@ export const forwardPass: Maker = (host) => {
       return `in:${label} ${inputs[i].toFixed(2)} · click to toggle`;
     }
     if (l === LAYERS - 1) {
-      const ce = -Math.log(Math.max(1e-4, probs[i]));
+      const ce = -Math.log(Math.max(1e-4, displayProbs[i]));
       return `out:${candidateName(i)} · L=${ce.toFixed(2)} · click to teach`;
     }
     if (muted[l][i]) return `${NAMES[l]}:${i + 1} dropped · click to restore`;
@@ -643,6 +776,7 @@ export const forwardPass: Maker = (host) => {
 
       const userQuiet = t - lastUserAt > USER_HOLD;
       if (!still && !inBack && t - passAt > (userQuiet ? IDLE_EVERY : USER_HOLD)) {
+        if (pendingTeach) commitPending(t, false);
         sampleInputs();
         startForward(false, t);
       }
@@ -650,7 +784,14 @@ export const forwardPass: Maker = (host) => {
       const fwdElapsed = t - passAt;
       const front = still ? LAYERS : fwdElapsed < 0 ? -1 : (fwdElapsed / passLen) * (LAYERS - 0.35) - 0.25;
       const done = front >= LAYERS - 1;
-      if (done || still) hasArrived = true;
+      if (done || still) {
+        hasArrived = true;
+        if (pendingTeach) commitPending(t, true);
+      }
+
+      const revealElapsed = t - commitAt;
+      const inReveal = !still && revealElapsed >= 0 && revealElapsed < LOSS_REVEAL_DUR;
+      const revealU = inReveal ? clamp(revealElapsed / LOSS_REVEAL_DUR, 0, 1) : 1;
 
       // Smoothly ease displayed Softmax bars once the forward wave arrives at the output layer.
       const barRate = still ? 1 : 1 - Math.exp(-Math.max(0.001, dt) * 10);
@@ -808,6 +949,9 @@ export const forwardPass: Maker = (host) => {
       }
 
       // 6. Nodes (with arrival ink ripples, hover ring, and Dropout "×").
+      const nodeAct = inBack && pendingTeach ? prevVisAct : visAct;
+      const outNodeProbs = inBack && pendingTeach ? prevProbs : probs;
+      const outNodeBestIdx = outNodeProbs.indexOf(Math.max(...outNodeProbs));
       for (let l = 0; l < LAYERS; l++) {
         for (let i = 0; i < VIS_SIZES[l]; i++) {
           const p = pos[l][i];
@@ -818,9 +962,9 @@ export const forwardPass: Maker = (host) => {
             (hover?.kind === "outbar" && l === LAYERS - 1 && hover.i === i);
 
           const lit = inBack ? 1 : smooth(l - 0.14, l + 0.22, front);
-          let fill = isMuted ? 0 : visAct[l][i] * lit;
+          let fill = isMuted ? 0 : nodeAct[l][i] * lit;
           if (l === LAYERS - 1) {
-            fill = i === bestIdx ? Math.max(0.55, probs[i]) * lit : probs[i] * 0.72 * lit;
+            fill = i === outNodeBestIdx ? Math.max(0.55, outNodeProbs[i]) * lit : outNodeProbs[i] * 0.72 * lit;
           }
 
           if (!still && !isMuted) {
@@ -962,10 +1106,21 @@ export const forwardPass: Maker = (host) => {
       // 10. Quiet contextual interaction / training note + live loss sparkline above the bottom hairline.
       const hovText = hoverHint();
       const mutedN = countMuted();
-      const hasStatus = t < statusUntil && !!statusNote;
+      const hasStatus = t < statusUntil && (!!statusNote || pendingTeach !== null);
       const showStatus = hasStatus && (!hovText || statusAt >= hoverAt);
+      const pendingStatus = showStatus && pendingTeach !== null;
+      const statusElapsed = t - statusAt;
+      const inStatusFade =
+        !still &&
+        showStatus &&
+        (!statusIsCommit || pendingTeach !== null) &&
+        statusElapsed >= 0 &&
+        statusElapsed < STATUS_FADE_DUR;
+
       let quietLine = "";
-      if (showStatus) {
+      if (pendingStatus && pendingTeach) {
+        quietLine = `backprop · ${pendingTeach.targetName} · loss ${pendingTeach.lossBefore.toFixed(2)}`;
+      } else if (showStatus) {
         quietLine = statusNote;
       } else if (hovText) {
         quietLine = hovText;
@@ -976,21 +1131,81 @@ export const forwardPass: Maker = (host) => {
           ? "tap node to toggle or drop · tap output to teach"
           : "click input to toggle · hidden to drop · output to teach";
       }
+
       ctx.font = typeFont(7.2);
       ctx.textAlign = "left";
-      ctx.fillStyle = ink(showStatus || hovText ? 0.58 : 0.32);
-      ctx.fillText(quietLine, 0, layout.noteY);
+      ctx.textBaseline = "alphabetic";
+      let leftOccupiedW = ctx.measureText(quietLine).width;
+
+      if (showStatus && !pendingTeach && statusIsCommit && inReveal) {
+        // Keep the pre-update prefix steady and roll `→ lossAfter` in with fresh ink + fading hairline underscore.
+        ctx.fillStyle = ink(0.58);
+        ctx.fillText(commitPrefix, 0, layout.noteY);
+        const px = ctx.measureText(commitPrefix).width;
+        const suffixText = `→ ${commitValStr}`;
+        drawRolledText(ctx, null, suffixText, px, layout.noteY, "left", revealU, 0.58, 0.92, 6.8, 8.2, 2.6);
+
+        const arrowW = ctx.measureText("→ ").width;
+        const valW = ctx.measureText(commitValStr).width;
+        const lineDraw = smooth(0.1, 0.5, revealU);
+        const lineFade = 1 - smooth(0.55, 1.0, revealU);
+        if (lineDraw > 0 && lineFade > 0.01) {
+          ctx.beginPath();
+          ctx.moveTo(px + arrowW, layout.noteY + 2.2);
+          ctx.lineTo(px + arrowW + valW * lineDraw, layout.noteY + 2.2);
+          ctx.lineWidth = 0.65;
+          ctx.strokeStyle = ink(0.46 * lineFade);
+          ctx.stroke();
+        }
+      } else if (inStatusFade) {
+        const sfU = clamp(statusElapsed / STATUS_FADE_DUR, 0, 1);
+        const sfEase = 1 - Math.pow(1 - sfU, 3);
+        const sfAlpha = 0.58 * sfEase + 0.16 * Math.sin(sfU * Math.PI);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(-2, layout.noteY - 9, w + 4, 12.5);
+        ctx.clip();
+        ctx.fillStyle = ink(sfAlpha);
+        ctx.fillText(quietLine, 0, layout.noteY + 3.5 * (1 - sfEase));
+        ctx.restore();
+      } else {
+        ctx.fillStyle = ink(showStatus || hovText ? 0.58 : 0.32);
+        ctx.fillText(quietLine, 0, layout.noteY);
+      }
+
+      if (pendingStatus && !still) {
+        // Three quiet rippling ink dots while backprop & verification pass travel through the network.
+        for (let d = 0; d < 3; d++) {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 7.2 - d * 1.15);
+          ctx.beginPath();
+          ctx.arc(leftOccupiedW + 4.5 + d * 3.4, layout.noteY - 2.1, 0.72, 0, Math.PI * 2);
+          ctx.fillStyle = ink(0.16 + 0.44 * pulse * pulse);
+          ctx.fill();
+        }
+        leftOccupiedW += 15;
+      }
 
       if (lastLoss !== null) {
-        const leftW = ctx.measureText(quietLine).width;
-        const lossLabel = `L ${lastLoss.toFixed(2)}`;
+        const lossValStr = lastLoss.toFixed(2);
+        const lossLabel = `L ${lossValStr}`;
         const labelW = ctx.measureText(lossLabel).width;
         const sparkW = lossHistory.length >= 2 && !layout.compact ? 26 : 0;
         const sparkGap = sparkW > 0 ? 5 : 0;
-        if (leftW + sparkW + sparkGap + labelW + 10 < w) {
-          ctx.textAlign = "right";
-          ctx.fillStyle = ink(0.5);
-          ctx.fillText(lossLabel, w, layout.noteY);
+        if (leftOccupiedW + sparkW + sparkGap + labelW + 10 < w) {
+          if (inReveal && commitToLoss !== null) {
+            const toVal = commitToLoss.toFixed(2);
+            const fromVal = commitFromLoss !== null ? commitFromLoss.toFixed(2) : null;
+            const valW = ctx.measureText(toVal).width;
+            ctx.textAlign = "right";
+            ctx.fillStyle = ink(fromVal === null ? 0.5 * smooth(0, 0.4, revealU) : 0.5);
+            ctx.fillText("L ", w - valW, layout.noteY);
+            drawRolledText(ctx, fromVal, toVal, w, layout.noteY, "right", revealU, 0.5, 0.88, 7.2, 8.2, 2.6);
+          } else {
+            ctx.textAlign = "right";
+            ctx.fillStyle = ink(0.5);
+            ctx.fillText(lossLabel, w, layout.noteY);
+          }
+
           if (sparkW > 0) {
             const sx0 = w - labelW - sparkGap - sparkW;
             const sy0 = layout.noteY - 6.8;
@@ -998,21 +1213,41 @@ export const forwardPass: Maker = (host) => {
             const maxL = Math.max(0.5, ...lossHistory);
             const minL = Math.min(0, ...lossHistory);
             const span = Math.max(0.25, maxL - minL);
+            const nPts = lossHistory.length;
+            const ptAt = (k: number): Point => ({
+              x: sx0 + (k / (nPts - 1)) * sparkW,
+              y: sy0 + (1 - (lossHistory[k] - minL) / span) * sh,
+            });
+            const segEase = inReveal ? 1 - Math.pow(1 - clamp(revealU / 0.72, 0, 1), 3) : 1;
+            const prevPt = ptAt(nPts - 2);
+            const endPt = ptAt(nPts - 1);
+            const tipX = lerp(prevPt.x, endPt.x, segEase);
+            const tipY = lerp(prevPt.y, endPt.y, segEase);
+
             ctx.beginPath();
-            for (let k = 0; k < lossHistory.length; k++) {
-              const px = sx0 + (k / (lossHistory.length - 1)) * sparkW;
-              const py = sy0 + (1 - (lossHistory[k] - minL) / span) * sh;
-              if (k === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
+            for (let k = 0; k < nPts - 1; k++) {
+              const pt = ptAt(k);
+              if (k === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
             }
+            ctx.lineTo(tipX, tipY);
             ctx.lineWidth = 0.75;
             ctx.strokeStyle = ink(0.42);
             ctx.stroke();
-            const lastY = sy0 + (1 - (lossHistory[lossHistory.length - 1] - minL) / span) * sh;
+
             ctx.beginPath();
-            ctx.arc(sx0 + sparkW, lastY, 1.25, 0, Math.PI * 2);
-            ctx.fillStyle = ink(0.65);
+            ctx.arc(tipX, tipY, 1.25, 0, Math.PI * 2);
+            ctx.fillStyle = ink(inReveal ? 0.65 + 0.25 * (1 - revealU) : 0.65);
             ctx.fill();
+
+            if (inReveal && revealU > 0.14) {
+              const rk = clamp((revealU - 0.14) / 0.86, 0, 1);
+              ctx.beginPath();
+              ctx.arc(tipX, tipY, 1.4 + rk * 4.2, 0, Math.PI * 2);
+              ctx.lineWidth = 0.6 * (1 - rk);
+              ctx.strokeStyle = ink(0.45 * (1 - rk) * (1 - rk));
+              ctx.stroke();
+            }
           }
         }
       }
@@ -1044,14 +1279,35 @@ export const forwardPass: Maker = (host) => {
       ctx.font = typeFont(8.5);
       ctx.fillStyle = ink(0.5);
       ctx.textAlign = "right";
-      const rightBottom =
-        trainSteps > 0
-          ? `step ${String(trainSteps).padStart(2, "0")} · ${site.huggingface.pass} ${String(runs).padStart(2, "0")}`
-          : `${site.huggingface.pass} ${String(runs).padStart(2, "0")}`;
-      ctx.fillText(rightBottom, w, layout.baseY);
+      const shownRuns = pendingTeach && inBack ? Math.max(1, runs - 1) : runs;
+      const passPart = `${site.huggingface.pass} ${String(shownRuns).padStart(2, "0")}`;
+      if (trainSteps > 0) {
+        if (inReveal) {
+          const tailStr = ` · ${passPart}`;
+          const newStepStr = String(trainSteps).padStart(2, "0");
+          if (commitFromStep === 0) {
+            ctx.fillText(passPart, w, layout.baseY);
+            const passW = ctx.measureText(passPart).width;
+            drawRolledText(ctx, null, `step ${newStepStr} · `, w - passW, layout.baseY, "right", revealU, 0.5, 0.85, 8.2, 9.5, 3.0);
+          } else {
+            ctx.fillText(tailStr, w, layout.baseY);
+            const tailW = ctx.measureText(tailStr).width;
+            const stepW = ctx.measureText(newStepStr).width;
+            const oldStepStr = String(commitFromStep).padStart(2, "0");
+            ctx.fillText("step ", w - tailW - stepW, layout.baseY);
+            drawRolledText(ctx, oldStepStr, newStepStr, w - tailW, layout.baseY, "right", revealU, 0.5, 0.88, 8.2, 9.5, 3.0);
+          }
+        } else {
+          ctx.fillText(`step ${String(trainSteps).padStart(2, "0")} · ${passPart}`, w, layout.baseY);
+        }
+      } else {
+        ctx.fillText(passPart, w, layout.baseY);
+      }
 
       if (still) return null;
-      if (inBack || !done || shown < verdict.length || barsMoving || humActive) return 0;
+      if (inBack || !done || shown < verdict.length || barsMoving || humActive || inReveal || inStatusFade || pendingTeach !== null) {
+        return 0;
+      }
 
       const idleSince = t - (passAt + passLen);
       const waitIdle = (userQuiet ? IDLE_EVERY : USER_HOLD) - (t - passAt);
@@ -1090,6 +1346,7 @@ export const forwardPass: Maker = (host) => {
 
       const now = host.now();
       if (!h) {
+        if (pendingTeach) commitPending(now, false);
         lastUserAt = now;
         sampleInputs();
         startForward(true, now);
@@ -1104,18 +1361,21 @@ export const forwardPass: Maker = (host) => {
 
       if (h.l === 0) {
         // Toggle input node cleanly between strong (0.90) and quiet (0.10) and recompute Top-3.
+        if (pendingTeach) commitPending(now, false);
         lastUserAt = now;
         pinnedHeads = false;
         inputs[h.i] = inputs[h.i] > 0.5 ? 0.1 : 0.9;
         statusNote = `in:${INPUT_TAGS[h.i]} → ${inputs[h.i] > 0.5 ? "high" : "low"}`;
         statusAt = now;
         statusUntil = now + 4.5;
+        statusIsCommit = false;
         if (host.audible()) sound.play("pop");
         startForward(true, now);
         return;
       }
 
       // Toggle hidden node inverted Dropout ("×").
+      if (pendingTeach) commitPending(now, false);
       lastUserAt = now;
       muted[h.l][h.i] = !muted[h.l][h.i];
       statusNote = muted[h.l][h.i]
@@ -1123,23 +1383,36 @@ export const forwardPass: Maker = (host) => {
         : `restored ${NAMES[h.l]}:${h.i + 1}`;
       statusAt = now;
       statusUntil = now + 5;
+      statusIsCommit = false;
       if (host.audible()) sound.play("pop");
       startForward(true, now, pinnedHeads);
     },
     act(name) {
       if (name === "pass") {
         const now = host.now();
+        if (pendingTeach) commitPending(now, false);
         lastUserAt = now;
         sampleInputs();
         startForward(true, now);
       }
     },
     rest() {
+      let dirty = false;
       if (hover) {
         hover = null;
         host.canvas.style.cursor = "";
+        dirty = true;
       }
-      return false;
+      if (pendingTeach) {
+        commitPending(host.now(), true);
+        commitAt = -100;
+        statusAt = -100;
+        dirty = true;
+      } else if (host.now() - commitAt < LOSS_REVEAL_DUR) {
+        commitAt = -100;
+        dirty = true;
+      }
+      return dirty;
     },
   };
 };
