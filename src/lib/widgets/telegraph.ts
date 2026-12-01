@@ -4,9 +4,12 @@
  * Hovering holds the paper still; a click types the next thought at once.
  *
  * Each visible line is rasterised once onto a pixel-aligned offscreen row
- * sprite and composited with subpixel bilinear filtering (`drawImage`) as the
- * tape glides upward, eliminating the glyph hinting shimmer / baseline jitter
- * that browsers exhibit when calling `fillText` at slow fractional Y positions.
+ * sprite and composited onto exact integer device pixels via a 2-tap additive
+ * linear blend (`source-over` at `floor(y)` with weight `1 - f`, plus `lighter`
+ * at `floor(y) + 1` with weight `f`). This bypasses BOTH browser glyph hinting
+ * jitter from fractional `fillText` AND Apple CoreGraphics's coarse 3-bit
+ * subpixel quantisation inside `CGContextDrawImage`, giving full 8-bit linear
+ * subpixel motion on 3x iOS Safari displays as well as Chromium/Firefox.
  */
 
 import site from "@/content/site.json";
@@ -131,6 +134,37 @@ export const telegraph: Maker = (host) => {
     return row;
   }
 
+  /**
+   * Blit a horizontal slice of a row sprite onto an empty transparent destination
+   * at continuous device-pixel coordinate `yPx` using exact 2-tap linear weights
+   * on adjacent integer device pixels (`source-over` + `lighter`).
+   */
+  function blitSubpixelRow(
+    ctx: CanvasRenderingContext2D,
+    src: HTMLCanvasElement,
+    sx: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    yPx: number,
+    alpha: number,
+  ): void {
+    if (alpha <= 0.002 || sw <= 0) return;
+    const y0 = Math.floor(yPx);
+    const f = yPx - y0;
+    const w0 = 1 - f;
+    ctx.globalCompositeOperation = "source-over";
+    if (w0 > 0.001) {
+      ctx.globalAlpha = alpha * w0;
+      ctx.drawImage(src, sx, 0, sw, sh, dx, y0, sw, sh);
+    }
+    if (f > 0.001) {
+      ctx.globalCompositeOperation = w0 > 0.001 ? "lighter" : "source-over";
+      ctx.globalAlpha = alpha * f;
+      ctx.drawImage(src, sx, 0, sw, sh, dx, y0 + 1, sw, sh);
+    }
+  }
+
   let shows = "";
   let fed = false;
   function showing(t: number): string {
@@ -175,29 +209,30 @@ export const telegraph: Maker = (host) => {
       ctx.fillRect(0, h - 1, w, 0.5);
 
       ctx.save();
+      // Lock line pitch to an integer number of physical pixels so every visible
+      // row shares the exact same subpixel phase and glides as one rigid paper tape.
+      const linePx = Math.max(12, Math.round(LINE * px));
+      const lineU = linePx / px;
+      const clipTopPx = Math.round(18 * px);
+      const clipBotPx = Math.round((h - 1) * px);
+      const bufW = ctx.canvas.width;
+
+      // Draw scrolling rows FIRST in exact 1:1 device pixels on a clean transparent
+      // clip region so 2-tap `lighter` compositing never interacts with the rule line.
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.beginPath();
-      ctx.rect(0, 18, w, h - 19);
+      ctx.rect(0, clipTopPx, bufW, Math.max(0, clipBotPx - clipTopPx));
       ctx.clip();
+      ctx.imageSmoothingEnabled = false;
 
-      // The time rule: a hairline with a tick for every half line of feed,
-      // travelling UPWARD in lockstep with the timestamp dots & text.
-      ctx.fillStyle = ink(0.2);
-      ctx.fillRect(RULE_X, 18, 0.5, h);
-      const half = LINE / 2;
-      const offset = ((feed * LINE) % half + half) % half;
-      for (let y = typingY - 3 + half - offset; y > 14; y -= half) {
-        ctx.fillStyle = ink(0.2 * smooth(18, 70, y));
-        ctx.fillRect(RULE_X - 3, y, 3, 0.5);
-      }
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
       const splitPx = Math.round(SPLIT_X * px);
-      const splitX = splitPx / px;
-      const baseOff = Math.round(ROW_ABOVE * px) / px;
+      const baseOffPx = Math.round(ROW_ABOVE * px);
+      const typingYPx = typingY * px;
+      let cursorRect: { x: number; yPx: number; w: number; h: number } | null = null;
 
       for (let i = newest; i > newest - 14; i--) {
-        const y = typingY - (feed - i) * LINE;
+        const yPx = typingYPx - (feed - i) * linePx;
+        const y = yPx / px;
         if (y < 10) break;
         // What is on the strip at first sight is already typed.
         if (!born.has(i)) born.set(i, seeded && i === newest && !still ? t : -1e3);
@@ -210,14 +245,9 @@ export const telegraph: Maker = (host) => {
 
         const row = getRow(i, shown, w, px);
         if (row) {
-          const drawY = y - baseOff;
-          const rowW = row.wPx / px;
-          const rowH = row.hPx / px;
-          ctx.globalAlpha = fade;
-          ctx.drawImage(row.canvas, 0, 0, splitPx, row.hPx, 0, drawY, splitX, rowH);
-          ctx.globalAlpha = tone;
-          ctx.drawImage(row.canvas, splitPx, 0, row.wPx - splitPx, row.hPx, splitX, drawY, rowW - splitX, rowH);
-          ctx.globalAlpha = 1;
+          const drawYPx = yPx - baseOffPx;
+          blitSubpixelRow(ctx, row.canvas, 0, splitPx, row.hPx, 0, drawYPx, fade);
+          blitSubpixelRow(ctx, row.canvas, splitPx, row.wPx - splitPx, row.hPx, splitPx, drawYPx, tone);
         }
 
         if (i === newest) {
@@ -226,11 +256,47 @@ export const telegraph: Maker = (host) => {
           // The type head waits after the last letter.
           if (still || shown < item.text.length || Math.floor(t * 1.9) % 2 === 0) {
             const textW = row ? row.textW : 0;
-            ctx.fillStyle = ink(0.78);
-            ctx.fillRect(TEXT_X + textW + 1.5, y - 9, 5.4, 10.5);
+            cursorRect = {
+              x: Math.round((TEXT_X + textW + 1.5) * px),
+              yPx: yPx - Math.round(9 * px),
+              w: Math.max(2, Math.round(5.4 * px)),
+              h: Math.max(4, Math.round(10.5 * px)),
+            };
           }
         }
       }
+
+      // Blinking type-head block using the same exact 2-tap subpixel vertical blend.
+      if (cursorRect) {
+        const { x, yPx: cy, w: cw, h: ch } = cursorRect;
+        const y0 = Math.floor(cy);
+        const f = cy - y0;
+        ctx.fillStyle = ink(0.78);
+        ctx.globalCompositeOperation = "source-over";
+        if (1 - f > 0.001) {
+          ctx.globalAlpha = 1 - f;
+          ctx.fillRect(x, y0, cw, ch);
+        }
+        if (f > 0.001) {
+          ctx.globalCompositeOperation = 1 - f > 0.001 ? "lighter" : "source-over";
+          ctx.globalAlpha = f;
+          ctx.fillRect(x, y0 + 1, cw, ch);
+        }
+      }
+
+      // Draw the vertical time rule and upward-moving ticks cleanly BEHIND the dots.
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.globalAlpha = 1;
+      ctx.setTransform(px, 0, 0, px, 0, 0);
+      ctx.fillStyle = ink(0.2);
+      ctx.fillRect(RULE_X, 18, 0.5, h);
+      const half = lineU / 2;
+      const offset = (((feed * lineU) % half) + half) % half;
+      for (let ty = typingY - 3 + half - offset; ty > 14; ty -= half) {
+        ctx.fillStyle = ink(0.2 * smooth(18, 70, ty));
+        ctx.fillRect(RULE_X - 3, ty, 3, 0.5);
+      }
+
       ctx.restore();
       seeded = true;
       for (const key of born.keys()) if (key < newest - 20) born.delete(key);

@@ -131,7 +131,11 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
     const rect = canvas.getBoundingClientRect();
     const u = parseFloat(getComputedStyle(canvas).getPropertyValue("--u")) || 1;
     if (rect.width < 2 || rect.height < 2) return false;
-    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    // Honour native 3x DPR on compact/mobile widgets so scrolling text maps 1:1
+    // to physical OLED pixels (avoiding 2x -> 3x compositor moire), while keeping
+    // very large desktop canvases capped at 2x for VRAM headroom.
+    const maxScale = rect.width * rect.height <= 180_000 ? 3 : 2;
+    const scale = Math.min(window.devicePixelRatio || 1, maxScale);
     const pw = Math.round(rect.width * scale);
     const ph = Math.round(rect.height * scale);
     const w = rect.width / u;
