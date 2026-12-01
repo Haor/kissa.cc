@@ -27,7 +27,7 @@
   },
   "profile": {
     "folio": "01 · profile",
-    "bio": "Drifting between the physical and the virtual, building quiet tools mostly for myself.",
+    "bio": "Drifting between the physical and the virtual — mostly shipping side quests.",
     "location": "Shenzhen · GMT+8",
     "email": { "value": "i@haor.cc", "href": "mailto:i@haor.cc" },
     "petal": "pressed · no. 03",
@@ -54,7 +54,7 @@
     "folio": "02 · x",
     "title": "X",
     "handle": "@haor233_re",
-    "note": "Thoughts in real time — a feed that never quite ends.",
+    "note": "Short notes, mostly sent too late at night.",
     "link": { "label": "Open X", "href": "https://x.com/haor233_re" },
     "label": "A strip of telegraph tape with short timed thoughts, typed one after another",
     "wire": "wire · live",
@@ -62,19 +62,19 @@
     "held": "held",
     "feed": [
       { "time": "00:14", "text": "still awake" },
-      { "time": "01:08", "text": "half a thought" },
-      { "time": "02:31", "text": "tea went cold" },
-      { "time": "03:04", "text": "drifting between windows" },
-      { "time": "03:42", "text": "one more draft" },
-      { "time": "04:19", "text": "quiet before dawn" },
-      { "time": "05:47", "text": "first light on the desk" },
-      { "time": "09:26", "text": "coffee, then courage" },
-      { "time": "13:30", "text": "afternoon, slowly" },
-      { "time": "15:32", "text": "light through the leaves" },
-      { "time": "17:05", "text": "an idea worth keeping" },
+      { "time": "01:08", "text": "one quick run (it wasn't)" },
+      { "time": "02:31", "text": "coffee went cold again" },
+      { "time": "03:04", "text": "cuda out of memory again" },
+      { "time": "03:42", "text": "loss finally went down" },
+      { "time": "04:19", "text": "should probably sleep" },
+      { "time": "11:20", "text": "woke up, need coffee" },
+      { "time": "13:30", "text": "lunch, then check evals" },
+      { "time": "15:32", "text": "took a photo of a stray cat" },
+      { "time": "17:05", "text": "found a weird rabbit hole" },
       { "time": "19:48", "text": "headset on, world off" },
-      { "time": "22:10", "text": "small fix, long night" },
-      { "time": "23:59", "text": "almost tomorrow" }
+      { "time": "21:15", "text": "tracker battery low" },
+      { "time": "22:10", "text": "small tweak, long night" },
+      { "time": "23:59", "text": "going to bed early (lie)" }
     ],
     "prev": "← Prev",
     "page": "02",
@@ -112,14 +112,14 @@
     "folio": "04 · github",
     "title": "GitHub",
     "handle": "@Haor",
-    "note": "Small tools and sudden rabbit holes — fifty-two weeks of ink.",
+    "note": "Side projects and sudden rabbit holes — the last 52 weeks.",
     "link": { "label": "Open GitHub", "href": "https://github.com/Haor" },
     "label": "Fifty-two weeks by seven days of stamped ink marks; press a day to stamp it",
     "head": "52 weeks × 7 days",
     "hint": "press to stamp",
     "total": "fifty-two weeks · {n} marks",
     "quiet": "quiet",
-    "stamped": "stamped by a passerby",
+    "stamped": "stamped by you",
     "legend": ["quiet", "busy"],
     "prev": "← Prev",
     "page": "04",
@@ -138,7 +138,7 @@
     "guess": "guess",
     "thinking": "thinking ...",
     "pass": "pass",
-    "guesses": ["daydream", "hand_drip", "late_night_fix", "gin_tonic", "afternoon_light", "half_a_thought", "one_more_draft"],
+    "guesses": ["more_vram", "hand_drip", "vrc_afk", "sleep_debt", "cat_on_keyboard", "late_night_fix", "gin_tonic"],
     "prev": "← Prev",
     "page": "05",
     "next": "Next →"
@@ -171,7 +171,7 @@
   },
   "works": {
     "folio": "07 · projects",
-    "intro": "Small tools built mostly to scratch an itch.",
+    "intro": "A few things that actually made it out of localhost.",
     "projects": [
       {
         "title": "Echoless",
@@ -204,7 +204,18 @@
     "vellum": {
       "print": "specimen · 07",
       "count": "note {n} / {of}",
-      "notes": ["built slowly, by hand", "small tools, kept quiet", "first draft, still running", "made for an afternoon"]
+      "notes": [
+        "// do not peel",
+        "todo: write sth deep",
+        "0721 · press proof",
+        "Ciallo～(∠・ω< )⌒☆",
+        "gugugaga!",
+        "iso 114514 · proof",
+        "el psy kongroo",
+        "please close me back",
+        "别翻了，底下真没了",
+        "(╯°□°)╯︵ ┻━┻"
+      ]
     },
     "moreLabel": "Friends & Archive",
     "more": [
@@ -260,7 +271,7 @@
   },
   "notes": {
     "folio": "09 · notes",
-    "intro": "A quiet page for the afternoon — sketch something, or just pause.",
+    "intro": "Leave a doodle — the brass pen works here too.",
     "label": "A dot-grid page to draw on with the mouse or a finger; a small cat is already sketched in its lower corner",
     "undo": "Undo",
     "save": "Save",
@@ -272,7 +283,7 @@
   },
   "contact": {
     "folio": "10 · contact",
-    "intro": "Until another afternoon — always happy to hear from a passerby.",
+    "intro": "End of the notebook — here's where to find me.",
     "postmarkLabel": "A perforated postage stamp with a coffee cup on it; press it to postmark it with today's date",
     "postmark": {
       "head": "KISSA POST",
@@ -324,12 +335,12 @@
       "tab": "REC.",
       "title": "KISSA · AFTERNOON SLIP",
       "arrived": "ARRIVED",
-      "items": ["01 × hand-drip coffee", "01 × daydream", "01 × quiet afternoon"],
+      "items": ["01 × hand-drip coffee", "01 × side quest", "01 × late-night bug"],
       "lines": [
-        "No rush. Stay as long as the light holds.",
-        "The second cup is always quieter.",
-        "Nothing here needs finishing today.",
-        "Leave when the shadows reach the door."
+        "Please don't spill coffee on the book.",
+        "No refunds on lost afternoons.",
+        "Wi-Fi works. Mostly.",
+        "Thanks for stopping by."
       ],
       "total": "TOTAL: 0.00  ·  THANK YOU"
     }

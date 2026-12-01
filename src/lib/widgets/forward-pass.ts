@@ -126,8 +126,17 @@ export const forwardPass: Maker = (host) => {
     }
   }
 
-  // Active 3-candidate head drawn from site.huggingface.guesses (cycles gently on idle if untouched).
-  const candidateIdx = [0, 1, 3];
+  // Active 3-candidate head drawn from site.huggingface.guesses.
+  // Starts at a fresh offset per visit and steps by +3 so every rotation surfaces unseen labels.
+  let headOffset = GUESSES.length >= 3 ? Math.floor(Math.random() * GUESSES.length) : 0;
+  const candidateIdx = [0, 1, 2];
+  function syncCandidates(): void {
+    const n = Math.max(1, GUESSES.length);
+    candidateIdx[0] = headOffset % n;
+    candidateIdx[1] = (headOffset + 1) % n;
+    candidateIdx[2] = (headOffset + 2) % n;
+  }
+  syncCandidates();
   const candidateName = (k: number) => GUESSES[candidateIdx[k] % GUESSES.length];
 
   // Mutable network state.
@@ -146,6 +155,7 @@ export const forwardPass: Maker = (host) => {
   let backAt = -100;
   let backTarget = -1;
   let trainSteps = 0;
+  let lastTrainAt = -100;
   let typedTo = -1;
   let runs = 0;
   let lastUserAt = -100;
@@ -276,10 +286,9 @@ export const forwardPass: Maker = (host) => {
     inputs = next;
 
     if (rotateHead && GUESSES.length >= 3) {
-      const base = Math.floor(rr() * GUESSES.length);
-      candidateIdx[0] = base % GUESSES.length;
-      candidateIdx[1] = (base + 2) % GUESSES.length;
-      candidateIdx[2] = (base + 4) % GUESSES.length;
+      headOffset = (headOffset + 3) % GUESSES.length;
+      syncCandidates();
+      statusUntil = 0;
     }
   }
 
@@ -287,6 +296,7 @@ export const forwardPass: Maker = (host) => {
   function teach(target: number): void {
     const now = host.now();
     lastUserAt = now;
+    lastTrainAt = now;
     const beforeRes = evaluate();
     const lossBefore = -Math.log(Math.max(0.015, beforeRes.probs[target]));
 
@@ -442,8 +452,8 @@ export const forwardPass: Maker = (host) => {
 
       const userQuiet = t - lastUserAt > USER_HOLD;
       if (!still && !inBack && t - passAt > (userQuiet ? IDLE_EVERY : USER_HOLD)) {
-        // When untouched and untrained, gently cycle inputs & head; if user trained weights, keep their head!
-        sampleInputs(runs, trainSteps === 0 && runs % 3 === 0);
+        // Cycle candidate labels every 2 idle passes once any active backprop session has cooled down.
+        sampleInputs(runs, t - lastTrainAt > USER_HOLD && runs % 2 === 0);
         startForward(false, t);
       }
 
@@ -855,9 +865,9 @@ export const forwardPass: Maker = (host) => {
 
       const now = host.now();
       if (!h) {
-        // Clicking open paper triggers a crisp fresh pass with sampled inputs.
+        // Clicking open paper triggers a crisp fresh pass; keeps head steady while actively training.
         lastUserAt = now;
-        sampleInputs(runs + 1, false);
+        sampleInputs(runs + 1, now - lastTrainAt > USER_HOLD);
         startForward(true, now);
         if (host.audible()) sound.play("pop");
         return;
@@ -894,7 +904,7 @@ export const forwardPass: Maker = (host) => {
       if (name === "pass") {
         const now = host.now();
         lastUserAt = now;
-        sampleInputs(runs + 1, false);
+        sampleInputs(runs + 1, true);
         startForward(true, now);
       }
     },
