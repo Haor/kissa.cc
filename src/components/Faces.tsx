@@ -123,6 +123,7 @@ type PlatformData = Nav & {
   title: string;
   handle: string;
   note: string;
+  noteTouch?: string;
   label: string;
   link: { label: string; href: string };
 };
@@ -158,7 +159,16 @@ function Platform({
           <h2 className="plat-title">{data.title}</h2>
           <span className="plat-handle">{data.handle}</span>
         </div>
-        <p className="plat-note">{data.note}</p>
+        <p className="plat-note">
+          {data.noteTouch ? (
+            <>
+              <span className="copy-pointer">{data.note}</span>
+              <span className="copy-touch">{data.noteTouch}</span>
+            </>
+          ) : (
+            data.note
+          )}
+        </p>
         <div className="plat-row">
           <a className="plat-link" href={data.link.href} {...external}>
             {data.link.label}{" "}
@@ -261,7 +271,10 @@ function Notes() {
   return (
     <section className="face face--notes" data-face="p9" data-paper="ivory" data-side="left" id="p9" aria-label="Page 09, notes">
       <p className="pagehead">{notes.folio}</p>
-      <p className="intro">{notes.intro}</p>
+      <p className="intro">
+        <span className="copy-desk">{notes.intro}</span>
+        <span className="copy-plain">{notes.introPlain}</span>
+      </p>
       <Widget kind="sketchpad" face="p9" label={notes.label} hold />
       <div className="pad-tools">
         <button type="button" className="act" data-act="undo">

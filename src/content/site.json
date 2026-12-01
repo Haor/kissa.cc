@@ -148,6 +148,7 @@
     "title": "Steam",
     "handle": "haor233",
     "note": "What I'm playing — move the pointer to jump in.",
+    "noteTouch": "What I'm playing — touch the frame to jump in.",
     "link": { "label": "Open Steam", "href": "https://steamcommunity.com/id/haor233/" },
     "label": "A small shooting game printed in ink; move the pointer over it to play",
     "score": "SCORE",
@@ -272,6 +273,7 @@
   "notes": {
     "folio": "09 · notes",
     "intro": "Leave a doodle — the brass pen works here too.",
+    "introPlain": "Leave a doodle — draw right on the paper.",
     "label": "A dot-grid page to draw on with the mouse or a finger; a small cat is already sketched in its lower corner",
     "undo": "Undo",
     "save": "Save",
@@ -333,7 +335,12 @@
     "pen": { "hint": "sketch ↗", "face": "p9" },
     "slip": {
       "tab": "REC.",
-      "title": "KISSA · AFTERNOON SLIP",
+      "title": {
+        "morning": "KISSA · MORNING SLIP",
+        "afternoon": "KISSA · AFTERNOON SLIP",
+        "evening": "KISSA · EVENING SLIP",
+        "night": "KISSA · NIGHT SLIP"
+      },
       "arrived": "ARRIVED",
       "items": ["01 × hand-drip coffee", "01 × side quest", "01 × late-night bug"],
       "lines": [

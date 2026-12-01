@@ -208,9 +208,23 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   // Nothing but steam is moving: the folio's beat (see Desk.beat) is the clock.
   let slow = false;
 
+  function syncHostAccess(show: boolean): void {
+    if (show) {
+      host.inert = false;
+      host.removeAttribute("aria-hidden");
+    } else {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && host.contains(active)) active.blur();
+      host.inert = true;
+      host.setAttribute("aria-hidden", "true");
+    }
+  }
+  syncHostAccess(false);
+
   function sprite(size: number, name: string): Sprite {
     const canvas = document.createElement("canvas");
     canvas.className = `desk-obj desk-obj--${name}`;
+    canvas.setAttribute("aria-hidden", "true");
     host.appendChild(canvas);
     return { canvas, ctx: canvas.getContext("2d")!, size, px: 1 };
   }
@@ -264,6 +278,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   let swirlStill: { canvas: HTMLCanvasElement; px: number } | null = null;
   const note = document.createElement("p");
   note.className = "desk-note";
+  note.setAttribute("aria-hidden", "true");
   host.appendChild(note);
   const cup = {
     x: 0,
@@ -1098,6 +1113,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   hint.type = "button";
   hint.className = "desk-hint";
   hint.tabIndex = -1;
+  hint.inert = true;
+  hint.setAttribute("aria-hidden", "true");
   hint.textContent = site.desk.pen.hint;
   host.appendChild(hint);
   type Pose = { x: number; y: number; a: number };
@@ -2141,7 +2158,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     pen.pad = null;
   }
 
+  function hideHint(): void {
+    if (document.activeElement === hint) hint.blur();
+    delete hint.dataset.on;
+    hint.inert = true;
+    hint.setAttribute("aria-hidden", "true");
+  }
+
   function toSketch(): void {
+    clearTimeout(pen.hintTimer);
+    hideHint();
     api.goToFace(site.desk.pen.face);
   }
 
@@ -2152,7 +2178,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     pen.glide = null;
     pen.vx = pen.vy = pen.va = 0;
     Object.assign(pen.hand, { x, y, x0: x, y0: y, v: 0 });
-    delete hint.dataset.on;
+    hideHint();
     root.dataset.deskCursor = "write";
   }
 
@@ -2182,6 +2208,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   host.insertBefore(audioSprite.canvas, penSprite.canvas);
   const said = document.createElement("p");
   said.className = "desk-note";
+  said.setAttribute("aria-hidden", "true");
   host.append(said);
   const audio = {
     x: 0,
@@ -3037,10 +3064,14 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   const port = document.createElement("div");
   port.className = "slip-port";
+  port.dataset.tucked = "1";
+  port.inert = true;
+  port.setAttribute("aria-hidden", "true");
   const slip = document.createElement("button");
   slip.type = "button";
   slip.className = "slip";
   slip.tabIndex = -1;
+  slip.setAttribute("aria-expanded", "false");
   const paper = document.createElement("span");
   paper.className = "slip-paper";
   let slipQuoteEl!: HTMLSpanElement;
@@ -3055,7 +3086,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     paper.style.clipPath = `polygon(${pts.join(", ")})`;
     const d = site.desk.slip;
     const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const h = now.getHours();
+    const title = h >= 5 && h < 12 ? d.title.morning : h >= 12 && h < 18 ? d.title.afternoon : h >= 18 && h < 22 ? d.title.evening : d.title.night;
+    const hhmm = `${String(h).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const line = (cls: string, text: string) => {
       const el = document.createElement("span");
       el.className = cls;
@@ -3063,7 +3096,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       paper.appendChild(el);
       return el;
     };
-    line("slip-title", d.title);
+    line("slip-title", title);
     line("slip-rule", "");
     line("slip-row", `${d.arrived}  ${hhmm}`);
     line("slip-rule", "");
@@ -3078,6 +3111,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   // easing as .slip so it stays locked to the book's right fore-edge on every frame.
   const shade = document.createElement("span");
   shade.className = "slip-shade";
+  shade.setAttribute("aria-hidden", "true");
   paper.appendChild(shade);
   slip.appendChild(paper);
   port.append(slip);
@@ -3155,6 +3189,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     slipState.out = out;
     slip.dataset.out = out ? "1" : "0";
+    slip.setAttribute("aria-expanded", out ? "true" : "false");
     sound.play(out ? "slipOut" : "slipIn");
     placeNote();
   }
@@ -3243,10 +3278,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   }
 
   function showHint(): void {
+    hint.inert = false;
+    hint.removeAttribute("aria-hidden");
     hint.dataset.on = "1";
     placeHint();
     clearTimeout(pen.hintTimer);
-    pen.hintTimer = window.setTimeout(() => delete hint.dataset.on, 1600);
+    pen.hintTimer = window.setTimeout(hideHint, 1600);
   }
 
   /** Compute a neat resting pose beside the coffee cup on the right oak table after stirring. */
@@ -3826,7 +3863,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         pen.carried = true;
         pen.side = "right";
         penUp();
-        delete hint.dataset.on;
+        hideHint();
         const rx = clamp((activeHandX - cup.x) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 5, COFFEE_R - 5);
         const ry = clamp((activeHandY - cup.y) / Math.max(0.01, cup.k * L.u), -COFFEE_R + 5, COFFEE_R - 5);
         pen.stirPrevX = rx;
@@ -3872,7 +3909,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         }
       } else if (!pen.carried && held.px > leftEdge + 2 * L.u && held.px < rightEdge - 2 * L.u) {
         pen.carried = true;
-        delete hint.dataset.on;
+        hideHint();
       }
     }
 
@@ -4573,6 +4610,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (tucked !== slipState.tucked) {
       slipState.tucked = tucked;
       port.dataset.tucked = tucked ? "1" : "0";
+      if (tucked) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && port.contains(active)) active.blur();
+        port.inert = true;
+        port.setAttribute("aria-hidden", "true");
+      } else {
+        port.inert = false;
+        port.removeAttribute("aria-hidden");
+      }
     }
     if (r !== null && r !== slipState.shownRight) {
       slipState.shownRight = r;
@@ -4591,6 +4637,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // A pen picked up does not stay in the hand while the table is laid again.
       putBack();
       L = l;
+      syncHostAccess(l.show);
       host.style.setProperty("--u", `${l.u}px`);
       // The receipt is as wide as the table lets it be.
       const room = l.vw - (l.cx + l.W) - 26 * l.u;
@@ -4609,6 +4656,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       padRect = null;
       spill.layout(l.vw, l.vh, l.u);
       if (!l.show) {
+        clearTimeout(pen.hintTimer);
+        hideHint();
         spill.clearAirborne();
         if (cup.detached || cup.action) {
           cup.detached = false;
@@ -4760,6 +4809,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       root.removeEventListener("pointermove", onMove, true);
       root.removeEventListener("lostpointercapture", onLostCapture);
       delete root.dataset.deskCursor;
+      syncHostAccess(false);
       host.replaceChildren();
     },
   };

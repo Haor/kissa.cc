@@ -697,6 +697,30 @@ html.js .face[data-face="cover"] {
   display: none;
 }
 
+/* Copy tuned to pointer vs touch (page 06) and tabletop brass pen vs bare page (page 09). */
+.copy-touch,
+.copy-desk {
+  display: none;
+}
+
+.folio[data-gl="1"][data-desk="1"] .copy-desk {
+  display: inline;
+}
+
+.folio[data-gl="1"][data-desk="1"] .copy-plain {
+  display: none;
+}
+
+@media (max-width: 767.98px), (hover: none) and (pointer: coarse) {
+  .copy-pointer {
+    display: none;
+  }
+
+  .copy-touch {
+    display: inline;
+  }
+}
+
 /* ---------------------------------------------------- pages 02 to 06 */
 
 /* A drawing: ink on the paper below it, so the canvas has no ground of its own. */
@@ -1603,6 +1627,16 @@ html.js .face[data-face="cover"] {
   }
 
   /* One page at a time: both links take the foot, the sound switch a line of its own above it. */
+  .folio-foot .nav {
+    padding: calc(var(--u) * 12) calc(var(--u) * 16) calc(var(--u) * 19);
+    margin: calc(var(--u) * -12) calc(var(--u) * -16) calc(var(--u) * -19);
+  }
+
+  .open {
+    padding: calc(var(--u) * 15);
+    margin: calc(var(--u) * -15);
+  }
+
   .face--profile .folio-foot > * {
     grid-row: 2;
   }

@@ -382,6 +382,14 @@
           ],
           "description": "One line under the title."
         },
+        "noteTouch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of note on narrow or touch screens."
+        },
         "link": {
           "type": "object",
           "required": [
@@ -529,6 +537,14 @@
             }
           ],
           "description": "One line under the title."
+        },
+        "noteTouch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of note on narrow or touch screens."
         },
         "link": {
           "type": "object",
@@ -697,6 +713,14 @@
           ],
           "description": "One line under the title."
         },
+        "noteTouch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of note on narrow or touch screens."
+        },
         "link": {
           "type": "object",
           "required": [
@@ -840,6 +864,14 @@
             }
           ],
           "description": "One line under the title."
+        },
+        "noteTouch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of note on narrow or touch screens."
         },
         "link": {
           "type": "object",
@@ -1004,6 +1036,14 @@
             }
           ],
           "description": "One line under the title."
+        },
+        "noteTouch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of note on narrow or touch screens."
         },
         "link": {
           "type": "object",
@@ -1470,6 +1510,7 @@
       "required": [
         "folio",
         "intro",
+        "introPlain",
         "label",
         "undo",
         "save",
@@ -1486,6 +1527,14 @@
         },
         "intro": {
           "$ref": "#/definitions/text"
+        },
+        "introPlain": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/text"
+            }
+          ],
+          "description": "Shown instead of intro when the tabletop brass pen is not present."
         },
         "label": {
           "allOf": [
@@ -1806,12 +1855,33 @@
               "description": "A few letters set sideways on the stub that shows while the slip is tucked in."
             },
             "title": {
-              "allOf": [
-                {
-                  "$ref": "#/definitions/text"
-                }
+              "type": "object",
+              "description": "Head of the receipt, chosen from the visitor's local time of arrival; one line, at most 22 characters each.",
+              "required": [
+                "morning",
+                "afternoon",
+                "evening",
+                "night"
               ],
-              "description": "Head of the receipt; one line, at most 22 characters."
+              "additionalProperties": false,
+              "properties": {
+                "morning": {
+                  "$ref": "#/definitions/text",
+                  "description": "05:00–11:59 local time."
+                },
+                "afternoon": {
+                  "$ref": "#/definitions/text",
+                  "description": "12:00–17:59 local time."
+                },
+                "evening": {
+                  "$ref": "#/definitions/text",
+                  "description": "18:00–21:59 local time."
+                },
+                "night": {
+                  "$ref": "#/definitions/text",
+                  "description": "22:00–04:59 local time."
+                }
+              }
             },
             "arrived": {
               "allOf": [
