@@ -233,16 +233,22 @@ export const sketchpad: Maker = (host) => {
   }
 
   const pressureOf = (e: PointerEvent) => (e.pointerType === "pen" ? e.pressure : 0);
+  // Cached canvas box during an active stroke so 60fps folio:nib / coalesced pointer moves
+  // never trigger forced synchronous layout after desk sprite transform writes.
+  let strokeRect: DOMRect | null = null;
+  const getStrokeRect = () => (strokeRect ??= host.canvas.getBoundingClientRect());
 
   /** The brass pen from the table, writing here with its point. */
   function onNib(e: Event): void {
     const n = (e as CustomEvent<Nib>).detail;
     if (!size || !n) return;
     if (n.kind === "up") {
+      strokeRect = null;
       end();
       return;
     }
-    const rect = host.canvas.getBoundingClientRect();
+    if (n.kind === "down" || !strokeRect) strokeRect = host.canvas.getBoundingClientRect();
+    const rect = strokeRect;
     const k = size.w / Math.max(1, rect.width);
     const p = { x: (n.x - rect.left) * k, y: (n.y - rect.top) * k };
     if (n.kind === "down" || !current) {
@@ -407,6 +413,7 @@ export const sketchpad: Maker = (host) => {
 
   return {
     resize(d) {
+      strokeRect = null;
       // Strokes keep their place on the page when the page changes size.
       if (size && Math.abs(size.w - d.w) > 0.01) {
         const k = d.w / size.w;
@@ -429,16 +436,18 @@ export const sketchpad: Maker = (host) => {
     },
     pointer(kind, p, e) {
       if (kind === "down") {
+        strokeRect = host.canvas.getBoundingClientRect();
         begin(p, e.timeStamp, pressureOf(e));
       } else if (kind === "move" && current) {
         if (e.pointerType === "mouse" && !(e.buttons & 1)) {
           // The button came up somewhere this page did not see.
+          strokeRect = null;
           end();
           return;
         }
         const batch = e.getCoalescedEvents?.() ?? [];
         if (batch.length > 1 && size) {
-          const rect = host.canvas.getBoundingClientRect();
+          const rect = getStrokeRect();
           const k = size.w / Math.max(1, rect.width);
           for (const c of batch) add({ x: (c.clientX - rect.left) * k, y: (c.clientY - rect.top) * k }, c.timeStamp, pressureOf(c));
         } else {
@@ -446,6 +455,7 @@ export const sketchpad: Maker = (host) => {
         }
         host.wake();
       } else if (kind === "up") {
+        strokeRect = null;
         end();
       }
     },

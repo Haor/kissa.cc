@@ -127,8 +127,14 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
   };
   const widget = make(host);
 
+  let cachedRect: DOMRect | null = null;
+  const invalidateRect = () => {
+    cachedRect = null;
+  };
+
   function measure(): boolean {
     const rect = canvas.getBoundingClientRect();
+    cachedRect = rect;
     const u = parseFloat(getComputedStyle(canvas).getPropertyValue("--u")) || 1;
     if (rect.width < 2 || rect.height < 2) return false;
     // Honour native 3x DPR on compact/mobile widgets so scrolling text maps 1:1
@@ -203,6 +209,7 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
 
   function onLive(e: Event): void {
     const detail = (e as CustomEvent<{ on: boolean; warm?: boolean }>).detail;
+    cachedRect = null;
     const wasRunning = running();
     live = !!detail?.on;
     warm = !live && !!detail?.warm;
@@ -221,8 +228,9 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
     }
   }
 
-  const toPoint = (e: PointerEvent): Point => {
-    const rect = canvas.getBoundingClientRect();
+  const toPoint = (e: PointerEvent, refresh: boolean): Point => {
+    if (refresh || !cachedRect) cachedRect = canvas.getBoundingClientRect();
+    const rect = cachedRect;
     const k = draw ? draw.w / Math.max(1, rect.width) : 1;
     return { x: (e.clientX - rect.left) * k, y: (e.clientY - rect.top) * k };
   };
@@ -246,7 +254,9 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
         }
       }
     }
-    widget.pointer(kind, toPoint(e), e);
+    const pt = toPoint(e, kind === "enter" || kind === "down");
+    if (kind === "leave") cachedRect = null;
+    widget.pointer(kind, pt, e);
   }
 
   function blockDefault(e: Event): void {
@@ -275,6 +285,8 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
     canvas.addEventListener("touchmove", blockDefault, { passive: false });
   }
   motion.addEventListener("change", wake);
+  window.addEventListener("resize", invalidateRect, { passive: true });
+  window.addEventListener("scroll", invalidateRect, { passive: true });
   // Lettering needs its fonts; draw again once they are in.
   void document.fonts.ready.then(() => {
     if (!disposed && (sized || measure())) wake();
@@ -295,6 +307,8 @@ export function mountWidget(canvas: HTMLCanvasElement, face: string, make: Maker
       canvas.removeEventListener("touchmove", blockDefault);
     }
     motion.removeEventListener("change", wake);
+    window.removeEventListener("resize", invalidateRect);
+    window.removeEventListener("scroll", invalidateRect);
     widget.dispose?.();
   };
 }

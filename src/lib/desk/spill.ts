@@ -549,10 +549,28 @@ export function createSpill(
     else airCtx.clearRect(0, 0, airCanvas.width, airCanvas.height);
   }
 
+  const faceEls = new Map<FaceId, HTMLElement>();
+  const faceViz = new Map<FaceId, HTMLCanvasElement | null>();
+  function getFaceEl(id: FaceId): HTMLElement | null {
+    let el = faceEls.get(id);
+    if (el?.isConnected) return el;
+    el = root.querySelector<HTMLElement>(`[data-face="${id}"]`) ?? undefined;
+    if (el) faceEls.set(id, el);
+    return el ?? null;
+  }
+  function getFaceViz(id: FaceId): HTMLCanvasElement | null {
+    const cached = faceViz.get(id);
+    if (cached && cached.isConnected) return cached;
+    if (cached === null) return null;
+    const viz = getFaceEl(id)?.querySelector<HTMLCanvasElement>("canvas.viz") ?? null;
+    faceViz.set(id, viz);
+    return viz;
+  }
+
   function ensureLayer(id: FaceId): FaceLayer | null {
     let layer = layers.get(id);
     if (layer) return layer;
-    const el = root.querySelector<HTMLElement>(`[data-face="${id}"]`);
+    const el = getFaceEl(id);
     if (!el) return null;
     const canvas = document.createElement("canvas");
     canvas.className = "face-stain";
@@ -574,7 +592,7 @@ export function createSpill(
     const hits: Array<{ id: FaceId; u: number; v: number }> = [];
     for (const id of FACE_IDS) {
       if (!live(id)) continue;
-      const el = root.querySelector<HTMLElement>(`[data-face="${id}"]`);
+      const el = getFaceEl(id);
       if (!el || el.inert) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
@@ -606,8 +624,7 @@ export function createSpill(
     // Notify moving physical overlays on the face (e.g. Page 03's winding 35mm film strip)
     // so stains landing on the strip adhere to that frame and wind with it.
     if (!mark.ghost) {
-      const viz = root.querySelector<HTMLCanvasElement>(`[data-face="${id}"] canvas.viz`);
-      viz?.dispatchEvent(new CustomEvent<StainMark>("folio:stain", { detail: mark }));
+      getFaceViz(id)?.dispatchEvent(new CustomEvent<StainMark>("folio:stain", { detail: mark }));
     }
   }
 
@@ -618,10 +635,10 @@ export function createSpill(
    * through ONLY the exact perforations that were open when the spill landed.
    */
   function snapshotFilmStencil(): FilmStencil | undefined {
-    const face = root.querySelector<HTMLElement>('[data-face="p3"]');
-    const viz = face?.querySelector<HTMLCanvasElement>("canvas.viz[data-film-band]");
-    if (!face || !viz) return undefined;
-    const p = (viz.dataset.filmBand ?? "").split(",").map(Number);
+    const face = getFaceEl("p3");
+    const viz = getFaceViz("p3");
+    if (!face || !viz || !viz.dataset.filmBand) return undefined;
+    const p = viz.dataset.filmBand.split(",").map(Number);
     if (p.length !== 9 || p.some((v) => !Number.isFinite(v))) return undefined;
     const fb = face.getBoundingClientRect();
     const vb = viz.getBoundingClientRect();

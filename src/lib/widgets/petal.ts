@@ -61,6 +61,68 @@ export const petal: Maker = (host) => {
   let note = { from: 0, to: 0 };
   let drifters: Drifter[] = [];
   let down: Point | null = null;
+  let baked: { w: number; h: number; px: number; vellum: HTMLCanvasElement; tape: HTMLCanvasElement } | null = null;
+
+  /** Pre-bake static vellum sheet & masking tape (with their soft shadows) once per size so animation uses zero shadowBlur. */
+  function ensureStaticLayers(w: number, h: number, px: number) {
+    if (baked && baked.w === w && baked.h === h && baked.px === px) return baked;
+    const pw = Math.max(1, Math.round(w * px));
+    const ph = Math.max(1, Math.round(h * px));
+    const cx = w / 2;
+    const cy = h / 2 + 3;
+    const vw = Math.min(w - 16, 70);
+    const vh = Math.min(h - 18, 88);
+
+    const vellum = baked?.vellum ?? document.createElement("canvas");
+    vellum.width = pw;
+    vellum.height = ph;
+    const vctx = vellum.getContext("2d")!;
+    vctx.setTransform(px, 0, 0, px, 0, 0);
+    vctx.save();
+    vctx.translate(cx, cy);
+    vctx.rotate(-0.07);
+    vctx.shadowColor = "rgba(60, 38, 14, 0.2)";
+    vctx.shadowBlur = 5 * px;
+    vctx.shadowOffsetX = 0.9 * px;
+    vctx.shadowOffsetY = 1.5 * px;
+    vctx.fillStyle = "rgba(255, 252, 246, 0.5)";
+    vctx.fillRect(-vw / 2, -vh / 2, vw, vh);
+    vctx.shadowColor = "transparent";
+    vctx.strokeStyle = ink(0.1);
+    vctx.lineWidth = 0.5;
+    vctx.strokeRect(-vw / 2, -vh / 2, vw, vh);
+    vctx.restore();
+
+    const tape = baked?.tape ?? document.createElement("canvas");
+    tape.width = pw;
+    tape.height = ph;
+    const tctx = tape.getContext("2d")!;
+    tctx.setTransform(px, 0, 0, px, 0, 0);
+    tctx.save();
+    tctx.translate(cx - vw / 2 + 9, cy - vh / 2 + 5);
+    tctx.rotate(-0.62);
+    const tw = 40;
+    const th = 10.5;
+    tctx.beginPath();
+    tctx.moveTo(-tw / 2, -th / 2);
+    tctx.lineTo(tw / 2, -th / 2);
+    for (let i = 1; i <= 5; i++) tctx.lineTo(tw / 2 + (i % 2 ? 1.5 : 0), -th / 2 + (th * i) / 5);
+    tctx.lineTo(-tw / 2, th / 2);
+    for (let i = 1; i <= 5; i++) tctx.lineTo(-tw / 2 - (i % 2 ? 1.5 : 0), th / 2 - (th * i) / 5);
+    tctx.closePath();
+    tctx.shadowColor = "rgba(60, 38, 14, 0.16)";
+    tctx.shadowBlur = 2.5 * px;
+    tctx.shadowOffsetY = 0.8 * px;
+    tctx.fillStyle = "rgba(226, 208, 184, 0.78)";
+    tctx.fill();
+    tctx.shadowColor = "transparent";
+    tctx.fillStyle = "rgba(255, 248, 236, 0.3)";
+    for (let x = -tw / 2 + 3; x < tw / 2 - 2; x += 5) tctx.fillRect(x, -th / 2, 1.6, th);
+    tctx.restore();
+
+    baked = { w, h, px, vellum, tape };
+    return baked;
+  }
 
   const busy = () => host.now() - at < Math.max(STIR, DRIFT);
 
@@ -119,22 +181,16 @@ export const petal: Maker = (host) => {
       const sway = 0.085 * stirred * Math.sin(since * 8.2);
       const breath = 1 + 0.03 * stirred * Math.sin(since * 6.1 + 0.7);
 
-      // Vellum: a pale, half-clear sheet with a soft shadow of its own.
+      const layers = ensureStaticLayers(w, h, px);
+      const vw = Math.min(w - 16, 70);
+      const vh = Math.min(h - 18, 88);
+
+      // Vellum: pre-baked translucent sheet and shadow (zero per-frame shadowBlur).
+      ctx.drawImage(layers.vellum, 0, 0, w, h);
+
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(-0.07);
-      const vw = Math.min(w - 16, 70);
-      const vh = Math.min(h - 18, 88);
-      ctx.shadowColor = "rgba(60, 38, 14, 0.2)";
-      ctx.shadowBlur = 5 * px;
-      ctx.shadowOffsetX = 0.9 * px;
-      ctx.shadowOffsetY = 1.5 * px;
-      ctx.fillStyle = "rgba(255, 252, 246, 0.5)";
-      ctx.fillRect(-vw / 2, -vh / 2, vw, vh);
-      ctx.shadowColor = "transparent";
-      ctx.strokeStyle = ink(0.1);
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(-vw / 2, -vh / 2, vw, vh);
 
       // Stem and a bare twig, in warm brown.
       ctx.save();
@@ -250,28 +306,8 @@ export const petal: Maker = (host) => {
       }
       ctx.restore();
 
-      // Paper tape across the upper corner, torn at both ends.
-      ctx.save();
-      ctx.translate(cx - vw / 2 + 9, cy - vh / 2 + 5);
-      ctx.rotate(-0.62);
-      const tw = 40;
-      const th = 10.5;
-      ctx.beginPath();
-      ctx.moveTo(-tw / 2, -th / 2);
-      ctx.lineTo(tw / 2, -th / 2);
-      for (let i = 1; i <= 5; i++) ctx.lineTo(tw / 2 + (i % 2 ? 1.5 : 0), -th / 2 + (th * i) / 5);
-      ctx.lineTo(-tw / 2, th / 2);
-      for (let i = 1; i <= 5; i++) ctx.lineTo(-tw / 2 - (i % 2 ? 1.5 : 0), th / 2 - (th * i) / 5);
-      ctx.closePath();
-      ctx.shadowColor = "rgba(60, 38, 14, 0.16)";
-      ctx.shadowBlur = 2.5 * px;
-      ctx.shadowOffsetY = 0.8 * px;
-      ctx.fillStyle = "rgba(226, 208, 184, 0.78)";
-      ctx.fill();
-      ctx.shadowColor = "transparent";
-      ctx.fillStyle = "rgba(255, 248, 236, 0.3)";
-      for (let x = -tw / 2 + 3; x < tw / 2 - 2; x += 5) ctx.fillRect(x, -th / 2, 1.6, th);
-      ctx.restore();
+      // Paper tape across the upper corner (pre-baked with soft shadow).
+      ctx.drawImage(layers.tape, 0, 0, w, h);
 
       if (moving) return 0;
       // At rest: nothing is left in the air, and the caption has changed for good.

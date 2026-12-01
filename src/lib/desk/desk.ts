@@ -261,6 +261,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   const mugStill = document.createElement("canvas");
   const mugShadowRest = document.createElement("canvas");
   const mugShadowLift = document.createElement("canvas");
+  let swirlStill: { canvas: HTMLCanvasElement; px: number } | null = null;
   const note = document.createElement("p");
   note.className = "desk-note";
   host.appendChild(note);
@@ -814,55 +815,86 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     ctx.restore();
   }
 
-  function paintCupSwirl(ctx: CanvasRenderingContext2D): void {
+  function ensureSwirlStill(px: number): HTMLCanvasElement {
+    const qpx = Math.max(0.5, Math.round(px * 4) / 4);
+    if (swirlStill && swirlStill.px === qpx) return swirlStill.canvas;
+    const canvas = swirlStill?.canvas ?? document.createElement("canvas");
+    const side = Math.max(4, Math.ceil(COFFEE_R * 2 * qpx));
+    canvas.width = side;
+    canvas.height = side;
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(qpx, 0, 0, qpx, side / 2, side / 2);
+
+    // Pre-bake central espresso vortex dimple + 3 warm golden-caramel crema spirals once per scale
+    // so active swirling composites with 1 drawImage instead of 78 strokes/frame.
+    const dimpleR = 18;
+    const dimple = ctx.createRadialGradient(0, 0, 0, 0, 0, dimpleR);
+    dimple.addColorStop(0, "rgba(14, 7, 3, 0.28)");
+    dimple.addColorStop(0.55, "rgba(24, 12, 5, 0.1)");
+    dimple.addColorStop(1, "rgba(24, 12, 5, 0)");
+    ctx.fillStyle = dimple;
+    ctx.fillRect(-dimpleR, -dimpleR, dimpleR * 2, dimpleR * 2);
+
+    const arms = 3;
+    const segs = 36;
+    for (let arm = 0; arm < arms; arm++) {
+      const baseAng = (arm * Math.PI * 2) / arms;
+      const isHighlight = arm === 0;
+      const col = isHighlight ? "244, 198, 142" : arm === 1 ? "214, 156, 92" : "188, 128, 68";
+      const baseAlpha = isHighlight ? 0.36 : 0.29;
+      const maxHalfW = (isHighlight ? 0.95 : 1.35);
+      // Trace one continuous tapered silk crema ribbon per arm (zero segment-cap beading).
+      const outer: [number, number][] = [];
+      const inner: [number, number][] = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const r = 3.5 + u * (COFFEE_R - 7.5);
+        const a = baseAng - u * 3.9;
+        const hw = maxHalfW * Math.sin(Math.PI * u);
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        outer.push([ca * (r + hw), sa * (r + hw)]);
+        inner.push([ca * Math.max(0.5, r - hw), sa * Math.max(0.5, r - hw)]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(outer[0][0], outer[0][1]);
+      for (let i = 1; i <= segs; i++) ctx.lineTo(outer[i][0], outer[i][1]);
+      for (let i = segs; i >= 0; i--) ctx.lineTo(inner[i][0], inner[i][1]);
+      ctx.closePath();
+      const rg = ctx.createRadialGradient(0, 0, 3, 0, 0, COFFEE_R - 3.5);
+      rg.addColorStop(0, `rgba(${col}, 0)`);
+      rg.addColorStop(0.28, `rgba(${col}, ${(baseAlpha * 0.9).toFixed(3)})`);
+      rg.addColorStop(0.65, `rgba(${col}, ${baseAlpha.toFixed(3)})`);
+      rg.addColorStop(1, `rgba(${col}, 0)`);
+      ctx.fillStyle = rg;
+      ctx.fill();
+    }
+    swirlStill = { canvas, px: qpx };
+    return canvas;
+  }
+
+  function paintCupSwirl(ctx: CanvasRenderingContext2D, px: number): void {
     const absSwirl = Math.abs(cup.swirl);
     if (absSwirl < 0.06) return;
     const sw = clamp(absSwirl / 5.5, 0, 1);
     const dir = cup.swirl >= 0 ? 1 : -1;
     const ph = cup.swirlPhase;
+    const swirlCanvas = ensureSwirlStill(px);
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, COFFEE_R - 0.8, 0, Math.PI * 2);
     ctx.clip();
 
-    // Subtle dark central dimple pulled inward by the espresso vortex.
-    const dimpleR = 9 + 11 * sw;
-    const dimple = ctx.createRadialGradient(0, 0, 0, 0, 0, dimpleR);
-    dimple.addColorStop(0, `rgba(14, 7, 3, ${(0.28 * sw).toFixed(3)})`);
-    dimple.addColorStop(0.55, `rgba(24, 12, 5, ${(0.1 * sw).toFixed(3)})`);
-    dimple.addColorStop(1, "rgba(24, 12, 5, 0)");
-    ctx.fillStyle = dimple;
-    ctx.fillRect(-dimpleR, -dimpleR, dimpleR * 2, dimpleR * 2);
+    ctx.save();
+    ctx.globalAlpha = sw;
+    ctx.rotate(ph);
+    if (dir < 0) ctx.scale(1, -1);
+    ctx.drawImage(swirlCanvas, -COFFEE_R, -COFFEE_R, COFFEE_R * 2, COFFEE_R * 2);
+    ctx.restore();
 
-    // Three warm golden-caramel crema spirals rotating cleanly with the stirred coffee.
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    const arms = 3;
-    const segs = 26;
-    for (let arm = 0; arm < arms; arm++) {
-      const baseAng = ph + (arm * Math.PI * 2) / arms;
-      const isHighlight = arm === 0;
-      const col = isHighlight ? "244, 198, 142" : arm === 1 ? "214, 156, 92" : "188, 128, 68";
-      const baseAlpha = (isHighlight ? 0.34 : 0.28) * sw;
-      const maxWidth = (isHighlight ? 1.55 : 2.2) * (0.65 + 0.5 * sw);
-      for (let i = 0; i < segs; i++) {
-        const u0 = i / segs;
-        const u1 = (i + 1) / segs;
-        const r0 = 3.5 + u0 * (COFFEE_R - 7.5);
-        const r1 = 3.5 + u1 * (COFFEE_R - 7.5);
-        const a0 = baseAng - dir * u0 * 3.9;
-        const a1 = baseAng - dir * u1 * 3.9;
-        const env = Math.sin(Math.PI * ((u0 + u1) * 0.5));
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a0) * r0, Math.sin(a0) * r0);
-        ctx.lineTo(Math.cos(a1) * r1, Math.sin(a1) * r1);
-        ctx.lineWidth = Math.max(0.45, maxWidth * env);
-        ctx.strokeStyle = `rgba(${col}, ${(baseAlpha * env).toFixed(3)})`;
-        ctx.stroke();
-      }
-    }
-
-    // Tiny orbiting crema micro-bubbles riding the spiral currents.
+    // Batch all 6 orbiting crema micro-bubbles into a single path fill.
+    ctx.fillStyle = `rgba(248, 214, 168, ${(0.32 * sw).toFixed(3)})`;
+    ctx.beginPath();
     for (let b = 0; b < 6; b++) {
       const frac = 0.24 + (b / 6) * 0.62;
       const rad = frac * (COFFEE_R - 6);
@@ -870,17 +902,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       const bx = Math.cos(ang) * rad;
       const by = Math.sin(ang) * rad;
       const br = 0.85 + (b % 3) * 0.35;
-      ctx.beginPath();
+      ctx.moveTo(bx + br, by);
       ctx.arc(bx, by, br, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(248, 214, 168, ${(0.32 * sw).toFixed(3)})`;
-      ctx.fill();
     }
+    ctx.fill();
     ctx.restore();
   }
 
-  function paintCupSurface(ctx: CanvasRenderingContext2D, t: number): void {
+  function paintCupSurface(ctx: CanvasRenderingContext2D, t: number, px: number): void {
     paintCupSlosh(ctx);
-    paintCupSwirl(ctx);
+    paintCupSwirl(ctx, px);
 
     // Rings spreading over the coffee from where it was touched or sloshed.
     if (cup.ripples.length) {
@@ -938,7 +969,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       if (cupStill.width > 1) ctx.drawImage(cupStill, 0, 0);
       ctx.setTransform(s.px, 0, 0, s.px, (s.size / 2) * s.px, (s.size / 2) * s.px);
-      paintCupSurface(ctx, t);
+      paintCupSurface(ctx, t, s.px);
       return;
     }
 
@@ -966,7 +997,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     if (mugStill.width > 1) {
       ctx.drawImage(mugStill, -CUP_SPRITE / 2, -CUP_SPRITE / 2, CUP_SPRITE, CUP_SPRITE);
     }
-    paintCupSurface(ctx, t);
+    paintCupSurface(ctx, t, s.px);
     ctx.restore();
   }
 
@@ -1736,7 +1767,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       ctx.globalAlpha = smooth(0.03, 0.16, sinT);
       ctx.lineJoin = "round";
       const slope = Math.hypot(PEN_BEVEL.along, PEN_BEVEL.inward);
-      const facets = 36;
+      const facets = 18;
       for (let i = 0; i < facets; i++) {
         const p0 = (i / facets) * Math.PI * 2;
         const p1 = ((i + 1) / facets) * Math.PI * 2;
@@ -3819,7 +3850,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       : 0;
     const maxDisp = Math.max(penDisp, audioDisp, cupDisp);
     const stepCap = Math.max(2.6, PEN_R * L.u * 0.65);
-    const subSteps = clamp(Math.ceil(maxDisp / stepCap), held || audioHeld || cupHeld ? 4 : 2, 16);
+    const physicsActive =
+      !!held ||
+      audioHeld ||
+      cupHeld ||
+      swept ||
+      maxDisp > 0 ||
+      Math.abs(audio.tx - audio.x) > 0.05 ||
+      Math.abs(audio.ty - audio.y) > 0.05 ||
+      (!cup.detached && (Math.abs(cup.tx - cup.x) > 0.05 || Math.abs(cup.ty - cup.y) > 0.05));
+    const subSteps = physicsActive ? clamp(Math.ceil(maxDisp / stepCap), held || audioHeld || cupHeld ? 4 : 2, 16) : 0;
     const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
     const maxLin = 2400 * Math.max(0.5, L.u);
     const maxAng = 28;
@@ -4127,15 +4167,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       cup.sloshVx += clamp(-dvx * gain, -240, 240);
       cup.sloshVy += clamp(-dvy * gain, -240, 240);
     }
-    let swirlActive = Math.abs(cup.swirl) > 0.03;
+    let swirlActive = Math.abs(cup.swirl) >= 0.06;
     if (swirlActive) {
       if (calm) {
         cup.swirl = 0;
         swirlActive = false;
       } else {
         cup.swirlPhase += cup.swirl * dt;
-        cup.swirl *= Math.exp(-dt * 0.52);
-        if (Math.abs(cup.swirl) < 0.03) {
+        cup.swirl *= Math.exp(-dt * 0.78);
+        if (Math.abs(cup.swirl) < 0.06) {
           cup.swirl = 0;
           swirlActive = false;
           cup.drawn = -1;
@@ -4353,7 +4393,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       liftOff > 0.012 ||
       pitchOff > 0.01 ||
       dipOff > 0.012 ||
-      coffeeOff > 0.03 ||
+      coffeeOff > 0.08 ||
       (liftOff > 0 && pen.lift === liftTo) ||
       (pitchOff > 0 && pen.pitch === pitchTo) ||
       (dipOff > 0 && pen.dip === dipTo) ||

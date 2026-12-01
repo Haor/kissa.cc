@@ -61,6 +61,13 @@ type MarkAnim = {
   at: number;
 };
 
+type StainSprite = {
+  canvas: HTMLCanvasElement;
+  half: number;
+  size: number;
+  px: number;
+};
+
 type FilmStain = {
   mark: StainMark;
   /** Position along the looping 35mm strip (0 .. N * PITCH, film units). */
@@ -69,6 +76,8 @@ type FilmStain = {
   filmY: number;
   /** Scale converting face logical units (420 x 588) to film units. */
   scale: number;
+  /** Pre-baked sprite once the 360ms capillary bloom settles (zero per-frame procedural cost during winding). */
+  sprite?: StainSprite;
 };
 
 const MAX_FILM_STAINS = 24;
@@ -432,7 +441,7 @@ export const contactSheet: Maker = (host) => {
 
   return {
     resize: build,
-    frame({ ctx, w: width, h }, t, dt) {
+    frame({ ctx, w: width, h, px }, t, dt) {
       let w = width;
       const still = host.reduced();
       if (hover) {
@@ -618,10 +627,13 @@ export const contactSheet: Maker = (host) => {
 
       // Coffee stains that landed on the 35mm film ride along in strip coordinates,
       // clipped away from empty sprocket holes so paper stains beneath peek through cleanly.
+      // Once a stain finishes blooming (360ms), it is baked once into a tight offscreen sprite
+      // so 60fps winding composites with 1 drawImage instead of hundreds of procedural strokes/gradients.
       let stainsBlooming = false;
       if (filmStains.length > 0) {
         const nowMs = performance.now();
         const loopLen = N * PITCH;
+        const filmPx = Math.max(0.5, Math.round(k * px * 4) / 4);
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, top, w, FILM);
@@ -638,18 +650,44 @@ export const contactSheet: Maker = (host) => {
           if (p < 1) stainsBlooming = true;
           const ageFromTop = filmStains.length - 1 - i;
           const fade = filmStains.length > 14 ? clamp(1 - Math.max(0, ageFromTop - 10) * 0.035, 0.58, 1) : 1;
-          const pad = m.r * fs.scale + 22;
+          const halfSpan = (m.kind === "ring" ? m.r + 28 : Math.max(m.r * m.stretch * 2.4 + 6, m.r * 1.3 + 8)) * fs.scale;
           const baseX = x0 + fs.filmX;
-          const rep0 = Math.floor((-pad - baseX) / loopLen);
-          const rep1 = Math.ceil((w + pad - baseX) / loopLen);
-          for (let rep = rep0; rep <= rep1; rep++) {
-            const sx = baseX + rep * loopLen;
-            ctx.save();
-            ctx.translate(sx, fs.filmY);
-            ctx.scale(fs.scale, fs.scale);
-            ctx.translate(-m.x, -m.y);
-            paintStainMark(ctx, m, p, fade);
-            ctx.restore();
+          const rep0 = Math.floor((-halfSpan - baseX) / loopLen);
+          const rep1 = Math.ceil((w + halfSpan - baseX) / loopLen);
+          if (p >= 1) {
+            let sp = fs.sprite;
+            if (!sp || sp.px !== filmPx) {
+              const canvas = sp?.canvas ?? document.createElement("canvas");
+              const sidePx = Math.max(4, Math.ceil(halfSpan * 2 * filmPx));
+              canvas.width = sidePx;
+              canvas.height = sidePx;
+              const sctx = canvas.getContext("2d");
+              if (sctx) {
+                sctx.setTransform(filmPx, 0, 0, filmPx, sidePx / 2, sidePx / 2);
+                sctx.scale(fs.scale, fs.scale);
+                sctx.translate(-m.x, -m.y);
+                paintStainMark(sctx, m, 1, 1);
+              }
+              const size = sidePx / filmPx;
+              sp = { canvas, half: size / 2, size, px: filmPx };
+              fs.sprite = sp;
+            }
+            if (fade < 0.999) ctx.globalAlpha = fade;
+            for (let rep = rep0; rep <= rep1; rep++) {
+              const sx = baseX + rep * loopLen;
+              ctx.drawImage(sp.canvas, sx - sp.half, fs.filmY - sp.half, sp.size, sp.size);
+            }
+            if (fade < 0.999) ctx.globalAlpha = 1;
+          } else {
+            for (let rep = rep0; rep <= rep1; rep++) {
+              const sx = baseX + rep * loopLen;
+              ctx.save();
+              ctx.translate(sx, fs.filmY);
+              ctx.scale(fs.scale, fs.scale);
+              ctx.translate(-m.x, -m.y);
+              paintStainMark(ctx, m, p, fade);
+              ctx.restore();
+            }
           }
         }
         ctx.restore();
