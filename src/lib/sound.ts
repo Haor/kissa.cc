@@ -159,160 +159,14 @@ function prefetchRaw(url: string): Promise<ArrayBuffer | null> {
  */
 const PENDING_MS = 500;
 
-// Strictly opt-in on-device diagnostic HUD (?debug=audio); zero DOM or overhead otherwise.
-const DEBUG_AUDIO =
-  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("debug") === "audio";
-const dbgLines: string[] = [];
-const dbgBoot = typeof performance !== "undefined" ? performance.now() : 0;
-let dbgBox: HTMLDivElement | null = null;
-let dbgHead: HTMLDivElement | null = null;
-let dbgBody: HTMLPreElement | null = null;
-
-function dbgSnapshot(): string {
-  const st = ctx ? (ctx.state as string) : "null";
-  const ct = ctx ? ctx.currentTime.toFixed(3) : "-";
-  const sr = ctx ? ctx.sampleRate : 0;
-  const as =
-    typeof navigator !== "undefined"
-      ? ((navigator as unknown as { audioSession?: { type?: string } }).audioSession?.type ?? "none")
-      : "none";
-  const uaAct =
-    typeof navigator !== "undefined"
-      ? String((navigator as { userActivation?: { isActive?: boolean } }).userActivation?.isActive)
-      : "n/a";
-  return `st=${st} ct=${ct} sr=${sr} arm=${armed ? 1 : 0} en=${enabled ? 1 : 0} res=${resuming ? 1 : 0} as=${as} act=${uaAct}`;
-}
-
-function dbgRender(): void {
-  if (!DEBUG_AUDIO || !dbgHead || !dbgBody) return;
-  dbgHead.textContent = dbgSnapshot();
-  dbgBody.textContent = dbgLines.slice(-14).join("\n");
-}
-
-function dbg(tag: string, extra = ""): void {
-  if (!DEBUG_AUDIO) return;
-  const dt = ((performance.now() - dbgBoot) / 1000).toFixed(2);
-  const st = ctx ? (ctx.state as string) : "null";
-  const ct = ctx ? ctx.currentTime.toFixed(3) : "-";
-  dbgLines.push(`+${dt}s ${tag}${extra ? " " + extra : ""} [${st} ct=${ct} arm=${armed ? 1 : 0} rb=${needsRebuild ? 1 : 0}]`);
-  if (dbgLines.length > 80) dbgLines.shift();
-  dbgRender();
-}
-
-function mountDebugHud(): void {
-  if (!DEBUG_AUDIO || dbgBox || typeof document === "undefined") return;
-  const host = document.body ?? document.documentElement;
-  if (!host) {
-    window.addEventListener("DOMContentLoaded", mountDebugHud, { once: true });
-    return;
-  }
-  const box = document.createElement("div");
-  box.id = "kissa-audio-dbg";
-  Object.assign(box.style, {
-    position: "fixed",
-    top: "6px",
-    left: "6px",
-    right: "6px",
-    maxWidth: "420px",
-    zIndex: "999999",
-    background: "rgba(250, 246, 238, 0.94)",
-    color: "#1f1b17",
-    border: "1px solid rgba(31,27,23,0.28)",
-    borderRadius: "6px",
-    padding: "6px 8px",
-    font: "10px/1.35 ui-monospace, Menlo, monospace",
-    boxShadow: "0 4px 14px rgba(0,0,0,0.14)",
-    userSelect: "text",
-    WebkitUserSelect: "text",
-  });
-  const bar = document.createElement("div");
-  Object.assign(bar.style, { display: "flex", gap: "6px", alignItems: "center", marginBottom: "4px" });
-  const head = document.createElement("div");
-  head.style.flex = "1";
-  head.style.fontWeight = "700";
-  head.style.wordBreak = "break-all";
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.textContent = "Copy";
-  Object.assign(copyBtn.style, {
-    font: "inherit",
-    padding: "2px 6px",
-    border: "1px solid rgba(31,27,23,0.35)",
-    borderRadius: "4px",
-    background: "#fff",
-    color: "#1f1b17",
-  });
-  copyBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const standalone =
-      (navigator as unknown as { standalone?: boolean }).standalone ??
-      window.matchMedia("(display-mode: standalone)").matches;
-    const payload = [
-      `UA: ${navigator.userAgent}`,
-      `standalone=${standalone} hidden=${document.hidden} vis=${document.visibilityState}`,
-      `NOW: ${dbgSnapshot()}`,
-      ...dbgLines,
-    ].join("\n");
-    const done = () => {
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => {
-        copyBtn.textContent = "Copy";
-      }, 1200);
-    };
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(payload).then(done, () => {
-        window.prompt("Copy audio debug log:", payload);
-      });
-    } else {
-      window.prompt("Copy audio debug log:", payload);
-    }
-  });
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.textContent = "×";
-  Object.assign(closeBtn.style, {
-    font: "inherit",
-    padding: "2px 6px",
-    border: "1px solid rgba(31,27,23,0.25)",
-    borderRadius: "4px",
-    background: "transparent",
-    color: "#1f1b17",
-  });
-  closeBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    box.remove();
-  });
-  bar.append(head, copyBtn, closeBtn);
-  const body = document.createElement("pre");
-  Object.assign(body.style, {
-    margin: "0",
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-all",
-    maxHeight: "180px",
-    overflow: "auto",
-    opacity: "0.88",
-  });
-  box.append(bar, body);
-  host.appendChild(box);
-  dbgBox = box;
-  dbgHead = head;
-  dbgBody = body;
-  dbgRender();
-  window.setInterval(dbgRender, 250);
-}
-
 function flushPending(ac: AudioContext): void {
   if (!pendingPlay || !enabled || ac !== ctx || ac.state !== "running") return;
   const { name, at } = pendingPlay;
   pendingPlay = null;
-  if (performance.now() - at > PENDING_MS) {
-    dbg("flush:stale", name);
-    return;
-  }
+  if (performance.now() - at > PENDING_MS) return;
   const now = performance.now();
   if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
   lastPlayed.set(name, now);
-  dbg("flush:play", name);
   VOICES[name](ac, 0.96 + Math.random() * 0.08);
 }
 
@@ -401,9 +255,6 @@ function scheduleHealthCheck(ac: AudioContext): void {
     if (ac.state !== "running" || ac.currentTime <= t0 + 0.005) {
       needsRebuild = true;
       arm();
-      dbg("health:frozen", `t0=${t0.toFixed(3)}`);
-    } else {
-      dbg("health:ok", `dt=${(ac.currentTime - t0).toFixed(3)}`);
     }
   }, 350);
 }
@@ -435,20 +286,17 @@ function unlock(ac: AudioContext): Promise<void> {
   return ac.resume().then(
     () => {
       if (ac !== ctx) return;
-      dbg("unlock:ok");
       settle(ac);
     },
-    (err) => {
+    () => {
       if (ac !== ctx) return;
-      dbg("unlock:err", String(err));
       needsRebuild = true;
       if (enabled) arm();
     },
   );
 }
 
-function onGesture(e?: Event): void {
-  if (DEBUG_AUDIO && dbgBox && e?.target instanceof Node && dbgBox.contains(e.target)) return;
+function onGesture(): void {
   if (!enabled) return;
   const now = performance.now();
   if (
@@ -457,13 +305,10 @@ function onGesture(e?: Event): void {
     (ctx.state === "closed" || now - lastBuildAt > REBUILD_COOLDOWN_MS)
   ) {
     needsRebuild = false;
-    dbg(`gest:${e?.type ?? "?"}`, "REBUILD");
     teardown();
   }
-  const hadCtx = !!ctx;
   const ac = ensure();
   if (!ac) return;
-  dbg(`gest:${e?.type ?? "?"}`, hadCtx ? "" : "NEW");
   if (ac.state === "running") settle(ac);
   else void unlock(ac);
 }
@@ -507,12 +352,9 @@ function onShow(): void {
     void ac.resume().then(
       () => {
         if (ac !== ctx) return;
-        dbg("vis:resume:ok");
         settle(ac);
       },
-      (err) => {
-        dbg("vis:resume:err", String(err));
-      },
+      () => {},
     );
   }
 }
@@ -522,16 +364,7 @@ if (typeof window !== "undefined") {
   // so the very first gesture decodes them immediately with zero network wait.
   for (const url of [PAGE_URL, NIB_URL, ...Object.values(FOLEY_URLS)]) void prefetchRaw(url);
   arm();
-  if (DEBUG_AUDIO) {
-    mountDebugHud();
-    dbg("init", `vis=${document.visibilityState} ios=${IS_IOS ? 1 : 0}`);
-    window.addEventListener("pagehide", (e) => dbg("pagehide", `persisted=${e.persisted}`));
-    window.addEventListener("pageshow", (e) => dbg("pageshow", `persisted=${e.persisted}`));
-    window.addEventListener("blur", () => dbg("blur"));
-    window.addEventListener("focus", () => dbg("focus"));
-  }
   document.addEventListener("visibilitychange", () => {
-    dbg(`vis:${document.visibilityState}`);
     if (document.hidden) onHide();
     else onShow();
   });
@@ -755,7 +588,6 @@ function ensure(): AudioContext | null {
   // both when the tab leaves the screen), it needs the next one.
   ac.addEventListener("statechange", () => {
     if (ac !== ctx) return;
-    dbg(`state:${ac.state as string}`);
     if (ac.state === "running") {
       settle(ac);
     } else if (isBrokenState(ac)) {
@@ -1342,7 +1174,6 @@ export const sound = {
       disarm();
     }
     enabled = on;
-    dbg(`set:${on ? "on" : "off"}`);
     for (const fn of listeners) fn(enabled);
     void ready?.then(() => sound.play("lid"));
   },
@@ -1357,16 +1188,12 @@ export const sound = {
     if (!enabled) return;
     // No context is made outside a gesture (see onGesture): before the first one, nothing sounds.
     if (!ctx && typeof navigator !== "undefined" && (navigator as { userActivation?: { isActive?: boolean } }).userActivation?.isActive) ensure();
-    if (!ctx) {
-      dbg(`play:${name}`, "NOCTX");
-      return;
-    }
+    if (!ctx) return;
     if (ctx.state !== "running") {
       // The context exists, so a gesture has asked for it; keep the sound queued
       // and ensure gesture listeners stay armed. Only try resume() directly on
       // a normal "suspended" context (not an interrupted / pending-rebuild one,
       // which throws InvalidStateError on iOS outside a fresh foreground rebuild).
-      dbg(`play:${name}`, `QUEUED(${ctx.state as string})`);
       pendingPlay = { name, at: performance.now() };
       arm();
       if (!resuming && !needsRebuild && !isBrokenState(ctx)) {
@@ -1375,12 +1202,10 @@ export const sound = {
           ac.resume().then(
             () => {
               if (ac !== ctx) return;
-              dbg("play:resume:ok");
               settle(ac);
             },
-            (err) => {
+            () => {
               if (ac !== ctx) return;
-              dbg("play:resume:err", String(err));
               needsRebuild = true;
               arm();
             },
@@ -1397,7 +1222,6 @@ export const sound = {
     // Non-swallowing passive frozen-clock detector: if currentTime stays stuck across >600ms
     // of foreground playback, flag needsRebuild + arm so the next touch recovers cleanly.
     if (lastWallTime > 0 && now - lastWallTime > 600 && !document.hidden && ctx.currentTime <= lastAudioTime + 0.001) {
-      dbg("play:frozen", `ct=${ctx.currentTime.toFixed(3)}`);
       needsRebuild = true;
       arm();
     }
@@ -1406,7 +1230,6 @@ export const sound = {
 
     if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
     lastPlayed.set(name, now);
-    dbg(`play:${name}`, "OK");
     VOICES[name](ctx, 0.96 + Math.random() * 0.08);
   },
   /** The nib is moving on the paper. speed: logical page units per millisecond. */
