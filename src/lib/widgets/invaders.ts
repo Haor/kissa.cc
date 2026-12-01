@@ -696,7 +696,7 @@ export const invaders: Maker = (host) => {
           alive[i] = false;
           blots.push({ x: cx + SPRITE_W / 2, y: cy + 3.5 * PX, at: t, seed: i * 13 + wave, size: 1 });
           score += (ROWS - Math.floor(i / COLS)) * 10;
-          say("pop");
+          say("gameHit");
           hit = true;
           break;
         }
@@ -898,7 +898,7 @@ export const invaders: Maker = (host) => {
     // A ring of ink runs out from the nib and takes the nearest shots with it.
     rippleAt = t;
     rippleX = nib;
-    say("stamp");
+    say("gameHurt");
     if (lives > 0) return false;
     finish(t);
     return true;
@@ -921,7 +921,7 @@ export const invaders: Maker = (host) => {
       burst(x, y, t, 4);
       score += 10;
       if (fed) gauge = Math.min(1, gauge + 0.008);
-      say("key");
+      say("gameArmor");
       return;
     }
     fell(i, x, y, t, worth, fed, suppressEcho);
@@ -947,7 +947,7 @@ export const invaders: Maker = (host) => {
       const spd = 56 + Math.min(26, grade * 2.5);
       spawnBullet(x, y + 2, (q() - 0.5) * 20, spd, B_SPARK, waveMods & MOD_RICOCHET ? 1 : 0, 0);
     }
-    say("pop");
+    say("gameHit");
   }
 
   /** A shot of theirs is taken out of the air. */
@@ -967,7 +967,7 @@ export const invaders: Maker = (host) => {
     splash(x, FISH_Y + 4, t, 31 + loot, 1.7);
     burst(x, FISH_Y + 4, t, 6);
     lift(x, FISH_Y + 16, t, "+150", true);
-    say("pop");
+    say("gameHit");
     capsules.push({ x: clamp(x, 12, field.w - 12), y: FISH_Y + 8, kind: loot++ % 3, at: t });
   }
 
@@ -1012,7 +1012,7 @@ export const invaders: Maker = (host) => {
           skillT = 0;
           announce("PHASE II", t);
         }
-        say("shutter");
+        say("gameWarn");
       }
       return;
     }
@@ -1068,7 +1068,7 @@ export const invaders: Maker = (host) => {
     }
     // Half of what was eaten out of the shelters grows back.
     for (let k = 0; k < bunk.length; k++) if (!bunk[k] && ARCH_CELLS[k % ARCH_N] && q() < 0.5) bunk[k] = 1;
-    say("petal");
+    say("gameBossClear");
   }
 
   /** Something passing through the shelters from y0 to y1 takes a bite. True if it met any. */
@@ -1419,7 +1419,7 @@ export const invaders: Maker = (host) => {
       const py = Math.max(21, cy + Math.sin(ang) * rad);
       spawnBullet(px, py, Math.cos(ang) * spreadSpd, Math.sin(ang) * spreadSpd * 0.52 + downSpd, B_ORB, 0, 0.38);
     }
-    say("key");
+    say("gameSwoosh");
   }
 
   function emitClawRake(b: Boss, dir: 1 | -1, count = 5, speedMul = 1): void {
@@ -1433,7 +1433,7 @@ export const invaders: Maker = (host) => {
       const spd = (94 + (half - Math.abs(i)) * 7) * zip * speedMul;
       fire(sx, sy, ang, spd, true, B_CLAW, 0, 0);
     }
-    say("slip");
+    say("gameSwoosh");
   }
 
   function emitShockwave(b: Boss, t: number, pairs = 4, bounceOuter = false): void {
@@ -1441,7 +1441,7 @@ export const invaders: Maker = (host) => {
     addRing(b.x, sy, t, 0.48, 8, 54, false, 2);
     addRing(b.x, sy, t, 0.42, 6, 40, true, 1.85);
     burst(b.x, sy, t, 6);
-    say("cup");
+    say("gameShockwave");
     for (let side = -1; side <= 1; side += 2) {
       for (let j = 0; j < pairs; j++) {
         const outer = bounceOuter && j === pairs - 1;
@@ -1487,7 +1487,7 @@ export const invaders: Maker = (host) => {
             streak > 1 ? `NO HIT +100 x${STREAK_LABELS[streak]}` : "NO HIT +100",
             true,
           );
-          say("pen");
+          say("gameReward");
         }
       } else if (t - cleared > 1.1) advance(t);
       return false;
@@ -1571,7 +1571,7 @@ export const invaders: Maker = (host) => {
             if (Math.abs(sx - volleyGapX) < 30) continue;
             spawnBullet(sx, cellY(pick) + SPRITE_H, 0, vSpd, knd, bnc, 0);
           }
-          say("slip");
+          say("gameSwoosh");
         }
       } else if (et >= volleyAt) {
         let lane = Math.floor(q() * 5);
@@ -1580,7 +1580,7 @@ export const invaders: Maker = (host) => {
         volleyGapX = field.w * (0.16 + lane * 0.17);
         volleyWarn = 0.55;
         volleyAt = et + Math.max(2.15, 2.85 - gLo * 0.08 - gHi * 0.03);
-        say("key");
+        say("gameWarn");
       }
     }
     if (q() < edt * (0.35 + gLo * 0.08 + gHi * 0.03)) {
@@ -1721,7 +1721,7 @@ export const invaders: Maker = (host) => {
       if (prevT < 0.05 && skillT >= 0.05) {
         b.lean = nib >= b.x ? 1 : -1;
         addRing(b.x, b.y + 18, t, 0.36, 10, 26, true, 1);
-        say("key");
+        say("gameWarn");
       }
       if (skillT >= 0.05 && skillT < 1.08) {
         b.face = TELL;
@@ -1824,7 +1824,7 @@ export const invaders: Maker = (host) => {
         }
         if (prevT < 0.24 && skillT >= 0.24) {
           b.sightX = bossClampX(b.x, 10);
-          say("shutter");
+          say("gameWarn");
         }
         b.face = TELL;
         b.sight = clamp(skillT / 0.2, 0.25, 1);
@@ -1833,7 +1833,7 @@ export const invaders: Maker = (host) => {
         b.y = glide(b.y, b.top - 5 * coil, 12, edt);
         if (skillT >= 0.24) b.x = b.sightX + Math.sin(skillT * 58) * 1.4;
       } else if (skillT < 0.84) {
-        if (prevT < 0.58) say("slip");
+        if (prevT < 0.58) say("gameSwoosh");
         const u = ease((skillT - 0.58) / 0.26);
         b.face = TELL;
         b.x = b.sightX;
@@ -1923,7 +1923,7 @@ export const invaders: Maker = (host) => {
       if (prevT < 0.22 && skillT >= 0.22) {
         addRing(m0.x, m0.y + 18, t, 0.36, 8, 26, true, 1);
         addRing(m1.x, m1.y + 18, t, 0.36, 8, 26, true, 1);
-        say("key");
+        say("gameWarn");
       }
       if (skillT >= 0.18 && skillT < 0.58) {
         m0.face = TELL;
@@ -1975,7 +1975,7 @@ export const invaders: Maker = (host) => {
         }
         if (prevT < 0.28 && skillT >= 0.28) {
           m1.sightX = bossClampX(m1.x, 10);
-          say("shutter");
+          say("gameWarn");
         }
         m1.face = TELL;
         m1.sight = clamp(skillT / 0.22, 0.25, 1);
@@ -1983,7 +1983,7 @@ export const invaders: Maker = (host) => {
         m1.y = glide(m1.y, 44 - 4 * ease(skillT / 0.35), 11, edt);
         if (skillT >= 0.28) m1.x = m1.sightX + Math.sin(skillT * 58) * 1.4;
       } else if (skillT < 0.92) {
-        if (prevT < 0.66) say("slip");
+        if (prevT < 0.66) say("gameSwoosh");
         const u = ease((skillT - 0.66) / 0.26);
         m1.face = TELL;
         m1.x = m1.sightX;
@@ -2168,7 +2168,7 @@ export const invaders: Maker = (host) => {
         gauge = Math.min(1, gauge + 0.25);
         lift(field.w * 0.5, 118, t, `ESCORT +${bonus}`, true);
         burst(field.w * 0.5, 118, t, 8);
-        say("pen");
+        say("gameReward");
       }
     }
     duoLink = 0;
@@ -2218,7 +2218,7 @@ export const invaders: Maker = (host) => {
         const dx = Math.abs(s.x - b.x);
         if (s.spent & (1 << k) || dx > 21 || s.y < b.y + 5 || s.y > b.y + (dx < 13 ? 33 : 26)) continue;
         splash(s.x, s.y, t, ((s.x * 5) | 0) + k, 0.6);
-        say("pop");
+        say("gameHit");
         strike(s.big ? 2 : 1, t);
         if (!s.big) return true;
         s.spent |= 1 << k;
@@ -2258,7 +2258,7 @@ export const invaders: Maker = (host) => {
       return;
     }
     recoilAt = t;
-    say("slip");
+    say("gameWash");
   }
 
   const washY = (t: number) => {
@@ -2278,7 +2278,7 @@ export const invaders: Maker = (host) => {
       if (stage > cue) {
         cue = stage;
         flashAt = t;
-        say("key");
+        say("gameCharge");
       }
     }
 
@@ -2309,7 +2309,7 @@ export const invaders: Maker = (host) => {
       if (Math.abs(c.x - nib) < 11 && c.y > nibY() - 5) {
         power = c.kind;
         powerUntil = t + 6.5;
-        say("pen");
+        say("gameReward");
         continue;
       }
       capsules[n++] = c;

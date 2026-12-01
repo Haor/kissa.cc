@@ -3155,7 +3155,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     slipState.out = out;
     slip.dataset.out = out ? "1" : "0";
-    sound.play("slip");
+    sound.play(out ? "slipOut" : "slipIn");
     placeNote();
   }
 

@@ -20,14 +20,27 @@ export type SoundName =
   | "drip"
   | "pen"
   | "petal"
-  | "card"
+  | "vellumOpen"
+  | "vellumClose"
+  | "tag"
   | "stamp"
   | "mark"
   | "key"
   | "lid"
-  | "slip"
+  | "slipOut"
+  | "slipIn"
   | "shutter"
-  | "pop";
+  | "pop"
+  | "gameHit"
+  | "gameArmor"
+  | "gameCharge"
+  | "gameWash"
+  | "gameSwoosh"
+  | "gameWarn"
+  | "gameShockwave"
+  | "gameHurt"
+  | "gameReward"
+  | "gameBossClear";
 
 type Listener = (on: boolean) => void;
 type Mode = readonly [freq: number, amp: number, decay: number, phase?: number];
@@ -46,19 +59,58 @@ type Paper = {
 
 const PAGE_URL = "/sounds/page-1.mp3?v=5";
 const NIB_URL = "/sounds/nib.mp3";
-type FoleyKey = "cup" | "shutter" | "key" | "stamp" | "mark" | "lid" | "card" | "pen" | "petal" | "pop" | "drip";
+type FoleyKey =
+  | "cup"
+  | "shutter"
+  | "key"
+  | "stamp"
+  | "mark"
+  | "lid"
+  | "vellumOpen"
+  | "vellumClose"
+  | "tag"
+  | "slipOut"
+  | "slipIn"
+  | "pen"
+  | "petal"
+  | "pop"
+  | "drip"
+  | "gameHit"
+  | "gameArmor"
+  | "gameCharge"
+  | "gameWash"
+  | "gameSwoosh"
+  | "gameWarn"
+  | "gameShockwave"
+  | "gameHurt"
+  | "gameReward"
+  | "gameBossClear";
 const FOLEY_URLS: Readonly<Record<FoleyKey, string>> = {
   cup: "/sounds/cup.mp3?v=2",
   shutter: "/sounds/shutter.mp3",
   key: "/sounds/key.mp3?v=2",
-  stamp: "/sounds/stamp.mp3?v=3",
+  stamp: "/sounds/stamp.mp3?v=4",
   mark: "/sounds/mark.mp3?v=1",
   lid: "/sounds/lid.mp3?v=1",
-  card: "/sounds/card.mp3?v=1",
+  vellumOpen: "/sounds/vellum-open.mp3?v=1",
+  vellumClose: "/sounds/vellum-close.mp3?v=1",
+  tag: "/sounds/tag.mp3?v=1",
+  slipOut: "/sounds/slip-out.mp3?v=1",
+  slipIn: "/sounds/slip-in.mp3?v=1",
   pen: "/sounds/pen.mp3?v=2",
   petal: "/sounds/petal.mp3?v=2",
   pop: "/sounds/pop.mp3?v=2",
   drip: "/sounds/drip.mp3?v=2",
+  gameHit: "/sounds/game-hit.mp3?v=1",
+  gameArmor: "/sounds/game-armor.mp3?v=1",
+  gameCharge: "/sounds/game-charge.mp3?v=1",
+  gameWash: "/sounds/game-wash.mp3?v=1",
+  gameSwoosh: "/sounds/game-swoosh.mp3?v=1",
+  gameWarn: "/sounds/game-warn.mp3?v=1",
+  gameShockwave: "/sounds/game-shockwave.mp3?v=1",
+  gameHurt: "/sounds/game-hurt.mp3?v=1",
+  gameReward: "/sounds/game-reward.mp3?v=1",
+  gameBossClear: "/sounds/game-boss-clear.mp3?v=1",
 };
 
 let ctx: AudioContext | null = null;
@@ -640,16 +692,29 @@ const GAP: Record<SoundName, number> = {
   cup: 180,
   drip: 110,
   petal: 180,
-  card: 140,
+  vellumOpen: 140,
+  vellumClose: 140,
+  tag: 140,
   shutter: 140,
   stamp: 90,
   mark: 55,
-  slip: 260,
+  slipOut: 220,
+  slipIn: 220,
   page: 80,
   riffle: 80,
   key: 30,
   lid: 120,
   pop: 50,
+  gameHit: 40,
+  gameArmor: 45,
+  gameCharge: 120,
+  gameWash: 200,
+  gameSwoosh: 110,
+  gameWarn: 140,
+  gameShockwave: 180,
+  gameHurt: 160,
+  gameReward: 140,
+  gameBossClear: 260,
 };
 
 const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
@@ -728,18 +793,34 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     playPaper(ac, { at: 0.07, dur: 0.11, attack: 0.032, gain: 0.09, hp: 1300, from: 2350 * v, to: 1650 * v, q: 0.7 });
     playPaper(ac, { at: 0.145, dur: 0.105, attack: 0.03, gain: 0.055, hp: 1400, from: 2150 * v, to: 1500 * v, q: 0.65 });
   },
-  // Crisp cardstock / kraft hang-tag flip & specimen swatch fold (Pages 07 & 08).
-  card(ac, v) {
-    if (realFoley.card) {
-      playSample(ac, realFoley.card, 0.3, v, 0, undefined, 0.002, 0.2 + (v - 1) * 10);
+  // Delicate translucent linen/vellum proof lift (Page 07 open).
+  vellumOpen(ac, v) {
+    if (realFoley.vellumOpen) {
+      playSample(ac, realFoley.vellumOpen, 0.34, v, 0, undefined, 0.002, 0.2 + (v - 1) * 8);
       return;
     }
     VOICES.petal(ac, v);
   },
-  // Ceremonial cushioned wooden postmark stamp pressing onto cotton paper (Page 10).
+  // Delicate translucent linen/vellum proof laydown (Page 07 close).
+  vellumClose(ac, v) {
+    if (realFoley.vellumClose) {
+      playSample(ac, realFoley.vellumClose, 0.34, v, 0, undefined, 0.002, -0.2 + (v - 1) * 8);
+      return;
+    }
+    VOICES.petal(ac, v * 0.96);
+  },
+  // Clean suede-cardstock hanging gear tag flip (Page 08).
+  tag(ac, v) {
+    if (realFoley.tag) {
+      playSample(ac, realFoley.tag, 0.34, v, 0, undefined, 0.002, 0.1 + (v - 1) * 8);
+      return;
+    }
+    VOICES.petal(ac, v);
+  },
+  // Single clean, rounded, muffled wooden-handle rubber postmark press (Page 10).
   stamp(ac, v) {
     if (realFoley.stamp) {
-      playSample(ac, realFoley.stamp, 0.4, v, 0, undefined, 0.002, -0.8 + (v - 1) * 8);
+      playSample(ac, realFoley.stamp, 0.32, v, 0, undefined, 0.002, -0.4 + (v - 1) * 6);
       return;
     }
     playModal(ac, "stamp", 0.26, v);
@@ -753,7 +834,7 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     }
     playModal(ac, "pop", 0.22, v * 1.15);
   },
-  // Plush, hushed gasket-mount mechanical keystroke (Page 02 ticker, Page 05 verdict, Page 06 cues).
+  // Plush, hushed gasket-mount mechanical keystroke (Page 02 ticker, Page 05 verdict).
   key(ac, v) {
     if (realFoley.key) {
       playSample(ac, realFoley.key, 0.26, 0.96 + (v - 0.96) * 1.2, 0, undefined, 0.002, -0.4 + (v - 1) * 14);
@@ -769,15 +850,21 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     }
     playModal(ac, "key", 0.22, v);
   },
-  // Thin dry receipt paper sliding quietly from under cotton pages (soft paper glide segment).
-  slip(ac, v) {
-    if (realPageBuffer) {
-      const off = Math.min(0.05, realPageBuffer.duration * 0.15);
-      playSample(ac, realPageBuffer, 0.22, 1.06 * v, off, Math.min(0.28, realPageBuffer.duration - off), 0.032, 1.5);
+  // Smooth satin thermal receipt sliding horizontally out from under the book.
+  slipOut(ac, v) {
+    if (realFoley.slipOut) {
+      playSample(ac, realFoley.slipOut, 0.34, v, 0, undefined, 0.002, 0.2 + (v - 1) * 8);
       return;
     }
     playPaper(ac, { at: 0, dur: 0.26, attack: 0.055, hold: 0.14, gain: 0.24, hp: 850, from: 1750 * v, to: 1320 * v, q: 0.6 });
-    playPaper(ac, { at: 0.025, dur: 0.21, attack: 0.045, gain: 0.09, hp: 1600, from: 2550 * v, to: 1950 * v, q: 0.75 });
+  },
+  // Smooth satin thermal receipt sliding horizontally back under the book.
+  slipIn(ac, v) {
+    if (realFoley.slipIn) {
+      playSample(ac, realFoley.slipIn, 0.34, v, 0, undefined, 0.002, -0.2 + (v - 1) * 8);
+      return;
+    }
+    playPaper(ac, { at: 0, dur: 0.22, attack: 0.045, hold: 0.1, gain: 0.2, hp: 760, from: 1450 * v, to: 1050 * v, q: 0.6 });
   },
   // Damped precision cloth-curtain film shutter.
   shutter(ac, v) {
@@ -789,13 +876,84 @@ const VOICES: Record<SoundName, (ac: AudioContext, v: number) => void> = {
     playModal(ac, "shutterClose", 0.21, v, 0.048);
     playPaper(ac, { at: 0.09, dur: 0.095, attack: 0.02, gain: 0.08, hp: 1200, from: 2100 * v, to: 1650 * v, q: 1 });
   },
-  // Ultra-soft warm felt micro-tick for HF & Steam.
+  // Ultra-soft warm felt micro-tick for Page 05 HF forward-pass.
   pop(ac, v) {
     if (realFoley.pop) {
       playSample(ac, realFoley.pop, 0.24, 0.96 + (v - 0.96) * 1.1, 0, undefined, 0.002, -0.4);
       return;
     }
     playModal(ac, "pop", 0.16, v);
+  },
+  // ---- Page 06 ink-dot pocket arcade voices (Lumina SFX sculpted) ----
+  gameHit(ac, v) {
+    if (realFoley.gameHit) {
+      playSample(ac, realFoley.gameHit, 0.19, 0.97 + (v - 0.96) * 1.1, 0, undefined, 0.001, -0.2);
+      return;
+    }
+    playModal(ac, "pop", 0.16, v);
+  },
+  gameArmor(ac, v) {
+    if (realFoley.gameArmor) {
+      playSample(ac, realFoley.gameArmor, 0.18, 0.97 + (v - 0.96) * 1.1, 0, undefined, 0.001, -0.2);
+      return;
+    }
+    playModal(ac, "key", 0.16, v * 1.1);
+  },
+  gameCharge(ac, v) {
+    if (realFoley.gameCharge) {
+      playSample(ac, realFoley.gameCharge, 0.22, 0.99 + (v - 1) * 0.4, 0, undefined, 0.002, 0);
+      return;
+    }
+    playModal(ac, "pop", 0.18, v * 1.18);
+  },
+  gameWash(ac, v) {
+    if (realFoley.gameWash) {
+      playSample(ac, realFoley.gameWash, 0.22, v, 0, undefined, 0.002, -0.2);
+      return;
+    }
+    VOICES.petal(ac, v);
+  },
+  gameSwoosh(ac, v) {
+    if (realFoley.gameSwoosh) {
+      playSample(ac, realFoley.gameSwoosh, 0.2, 0.96 + (v - 0.96) * 1.1, 0, undefined, 0.002, -0.2);
+      return;
+    }
+    VOICES.petal(ac, v * 1.06);
+  },
+  gameWarn(ac, v) {
+    if (realFoley.gameWarn) {
+      playSample(ac, realFoley.gameWarn, 0.2, 0.99 + (v - 1) * 0.35, 0, undefined, 0.002, -0.2);
+      return;
+    }
+    playModal(ac, "key", 0.18, v * 0.92);
+  },
+  gameShockwave(ac, v) {
+    if (realFoley.gameShockwave) {
+      playSample(ac, realFoley.gameShockwave, 0.25, v, 0, undefined, 0.002, -0.4);
+      return;
+    }
+    playModal(ac, "stamp", 0.24, v * 0.88);
+  },
+  gameHurt(ac, v) {
+    if (realFoley.gameHurt) {
+      playSample(ac, realFoley.gameHurt, 0.24, v, 0, undefined, 0.002, -0.4);
+      return;
+    }
+    playModal(ac, "stamp", 0.24, v);
+  },
+  gameReward(ac, v) {
+    if (realFoley.gameReward) {
+      playSample(ac, realFoley.gameReward, 0.22, 0.99 + (v - 1) * 0.3, 0, undefined, 0.002, 0);
+      return;
+    }
+    playModal(ac, "pop", 0.18, v * 1.24);
+  },
+  gameBossClear(ac, v) {
+    if (realFoley.gameBossClear) {
+      playSample(ac, realFoley.gameBossClear, 0.24, 1.0, 0, undefined, 0.002, 0);
+      return;
+    }
+    VOICES.petal(ac, v);
   },
 };
 
