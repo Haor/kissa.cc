@@ -940,10 +940,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     note.style.transform = `translate(${(x - half).toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
+  /** Cached dimensions of the pen hint button so tick() never forces synchronous layout reflow. */
+  const hintSize = { w: 0, h: 0 };
+  function measureHint(): void {
+    hintSize.w = hint.offsetWidth;
+    hintSize.h = hint.offsetHeight;
+  }
+
   /** The small type by the pen: beside the barrel, on whichever side has table for it. */
   function placeHint(): void {
-    const half = hint.offsetWidth / 2;
-    const tall = hint.offsetHeight / 2;
+    if (!hintSize.w || !hintSize.h) measureHint();
+    const half = hintSize.w / 2;
+    const tall = hintSize.h / 2;
     const lo = 6 + half;
     const hi = Math.max(lo, bookLeft() - 8 * L.u - half);
     // Far enough from the barrel that the type clears it at any angle.
@@ -1079,7 +1087,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
    * frame, and those are drawn as they come.
    */
   type PenShade = { canvas: HTMLCanvasElement; room: number };
-  const penShades = { px: 0, lying: null as PenShade[] | null, clip: null as PenShade | null };
+  const penShades = {
+    px: 0,
+    lying: null as PenShade[] | null,
+    clip: null as PenShade | null,
+    /** Pre-baked angle-invariant surface details (brushed brass, patina, knurling, seams) for flat pen. */
+    flatDetail: null as HTMLCanvasElement | null,
+  };
   /** The layers under a pen that lies flat: strength, blur, and how far down the light (units). */
   const PEN_LYING: ReadonlyArray<readonly [number, number, number]> = [
     [0.2, 5.6, 5],
@@ -1105,6 +1119,71 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   /** Lay a kept shadow down in the frame the pen is drawn in (its middle at the origin, along x). */
   function layPenShade(ctx: CanvasRenderingContext2D, shade: PenShade, px: number): void {
     ctx.drawImage(shade.canvas, -(PEN_LEN / 2 + shade.room), -(PEN_R + shade.room), shade.canvas.width / px, shade.canvas.height / px);
+  }
+
+  /** Bake flat-pose surface texture (brushed metal, patina, walnut knurling, seam hairlines) once per sprite scale. */
+  function buildFlatDetail(px: number): HTMLCanvasElement {
+    const pad = 2;
+    const half = PEN_LEN / 2;
+    const cone0 = half - PEN_POINT - PEN_CONE;
+    const grip0 = cone0 - PEN_GRIP;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.ceil((PEN_LEN + pad * 2) * px));
+    canvas.height = Math.max(2, Math.ceil((PEN_R * 2 + pad * 2) * px));
+    const c = canvas.getContext("2d")!;
+    c.setTransform(px, 0, 0, px, (half + pad) * px, (PEN_R + pad) * px);
+
+    // Brushed lines along the brass barrel.
+    for (let i = 0; i < 64; i++) {
+      const xStart = -half + 3 + hash(i + 90) * (grip0 + half - 30);
+      const xEnd = Math.min(grip0 - 1, xStart + 14 + 60 * hash(i + 160));
+      const y = -PEN_R * Math.cos(Math.acos(-(hash(i + 20) * 2 - 1) * 0.9));
+      c.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
+      c.fillRect(xStart, y, Math.max(0.5, xEnd - xStart), 0.26);
+    }
+
+    // Soft patina patches along the brass barrel.
+    for (let i = 0; i < 12; i++) {
+      const x = -half + 8 + hash(i + 400) * (grip0 + half - 16);
+      const y = -PEN_R * Math.cos(Math.acos(-(hash(i + 410) * 2 - 1) * 0.6));
+      const reach = 9 + 16 * hash(i + 420);
+      c.save();
+      c.translate(x, y);
+      c.scale(1, 0.34);
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, reach);
+      const deep = hash(i + 430) > 0.4;
+      g.addColorStop(0, deep ? "rgba(104, 82, 50, 0.1)" : "rgba(255, 244, 222, 0.07)");
+      g.addColorStop(1, deep ? "rgba(104, 82, 50, 0)" : "rgba(255, 244, 222, 0)");
+      c.fillStyle = g;
+      c.fillRect(-reach, -reach, reach * 2, reach * 2);
+      c.restore();
+    }
+
+    // Walnut knurling rings.
+    for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
+      c.fillStyle = "rgba(20, 14, 9, 0.2)";
+      c.fillRect(x, -PEN_R, 0.36, PEN_R * 2);
+      c.fillStyle = "rgba(190, 168, 142, 0.07)";
+      c.fillRect(x + 0.42, -PEN_R, 0.3, PEN_R * 2);
+    }
+
+    // Fine machined seam hairlines.
+    const seam = (x: number, strength: number) => {
+      c.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
+      c.fillRect(x, -PEN_R, 0.44, PEN_R * 2);
+      c.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
+      c.fillRect(x + 0.48, -PEN_R, 0.36, PEN_R * 2);
+    };
+    seam(-half + 5.6, 0.8);
+    seam(-half + 104, 1);
+    seam(-half + 106.4, 0.55);
+    for (const x of [grip0 - 2.6, cone0]) {
+      seam(x - 0.2, 0.9);
+      seam(x + 2.4, 0.6);
+    }
+    seam(half - PEN_POINT - 0.3, 0.7);
+
+    return canvas;
   }
 
   function paintPen(): void {
@@ -1151,7 +1230,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     // How long an axis unit is on the canvas there, and by how much a fine line is widened to stay a line.
     const foreAt = (x: number) => cosT * perspAt(x);
     const thick = (x: number, least: number) => Math.max(1, least / foreAt(x));
-    const ARC = 12;
+    const ARC = 6;
     /** The near half of the ring round the pen at x, from one edge of the barrel over its ridge to the other. */
     const nearArc = (x: number, back: boolean, c: CanvasRenderingContext2D = ctx): void => {
       const r = radius(x);
@@ -1172,16 +1251,18 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const walnut = cylinder(a, theta, [48, 40, 32], [66, 56, 46], [98, 86, 74], 0.1);
     const steel = cylinder(a, theta, [104, 98, 90], [170, 164, 155], [232, 228, 220], 0.5);
     const clipBrass = cylinder(a, theta, [132, 113, 84], [196, 177, 143], [232, 221, 196], 0.42);
-    // Along the barrel one band after another has the same width, and so the same gradient: each is made once.
+    // Quantize radius to 0.25u buckets so pitched bands reuse a handful of gradients instead of allocating 270 per frame.
     const grads = new Map<Stops, Map<number, CanvasGradient>>();
     const grad = (stops: Stops, r: number) => {
+      const q = Math.max(1, Math.round(r * 4));
+      const rq = q / 4;
       let byWidth = grads.get(stops);
       if (!byWidth) grads.set(stops, (byWidth = new Map()));
-      let g = byWidth.get(r);
+      let g = byWidth.get(q);
       if (!g) {
-        g = ctx.createLinearGradient(0, -r, 0, r);
+        g = ctx.createLinearGradient(0, -rq, 0, rq);
         for (const [t, c] of stops) g.addColorStop(t, c);
-        byWidth.set(r, g);
+        byWidth.set(q, g);
       }
       return g;
     };
@@ -1222,18 +1303,16 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       c.closePath();
     };
 
-    // Flat on the table, the pen's shadows are the ones kept for this size of sprite.
+    // Flat on the table, the pen's shadows and surface details are pre-baked once per sprite scale.
     const flat = pitch === 0 && up === 0;
-    if (flat && penShades.px !== s.px) {
+    if (penShades.px !== s.px) {
       penShades.px = s.px;
       penShades.lying = null;
       penShades.clip = null;
+      penShades.flatDetail = null;
     }
 
-    // 1. Its shadow. Lying on the table: three soft layers close under the
-    // barrel. In the hand: the shadow of a rod that stands on its point, cast
-    // down the light. It starts sharp and dark at the point and leaves the
-    // barrel at an angle, wider and softer the higher the pen is above it.
+    // 1. Its shadow — zero per-frame shadowBlur so lifting/writing stays locked at 60 fps.
     const lying = 1 - smooth(0, 0.3, pitch);
     const standing = smooth(0.02, 0.3, pitch);
     if (flat) {
@@ -1245,22 +1324,25 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         layPenShade(ctx, penShades.lying![i], s.px);
         ctx.restore();
       });
-    } else if (lying > 0) {
-      ctx.save();
-      ctx.rotate(a);
-      for (const [alpha, blur, reach] of [
-        [0.2 - 0.06 * up, 5.6 + 6 * up, 5 + 10.5 * up],
-        [0.27 - 0.14 * up, 2.2 + 4.2 * up, 2.3 + 9 * up],
-        [0.32 * (1 - up), 0.85 + 1.5 * up, 0.65 + 6 * up],
-      ]) {
-        castShadow(s, `rgba(${SHADOW}, ${(alpha * lying).toFixed(3)})`, blur, SX * reach, SY * reach, () => {
-          outline();
-          ctx.fill();
-        });
+    } else if (lying > 0 && penShades.lying) {
+      // Reuse pre-baked flat shadow sprites with smooth lift offset/spread/fade (zero shadowBlur).
+      const liftReaches = [5 + 10.5 * up, 2.3 + 9 * up, 0.65 + 6 * up];
+      const liftFades = [1 - 0.3 * up, 1 - 0.52 * up, 1 - up];
+      const spreadY = 1 + up * 0.45;
+      for (let i = 0; i < penShades.lying.length; i++) {
+        const fade = lying * liftFades[i];
+        if (fade <= 0.01) continue;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(SX * liftReaches[i], SY * liftReaches[i]);
+        ctx.rotate(a);
+        ctx.scale(1 + up * 0.04, spreadY);
+        layPenShade(ctx, penShades.lying[i], s.px);
+        ctx.restore();
       }
-      ctx.restore();
     }
     if (standing > 0) {
+      // Soft perspective rod shadow using feathered perpendicular gradients (zero shadowBlur).
       const sunX = -LIGHT.x / LIGHT.z;
       const sunY = -LIGHT.y / LIGHT.z;
       const cosA = Math.cos(a);
@@ -1276,7 +1358,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
           r: radius(x0) * (1 + 0.008 * z),
         };
       };
-      const slices = 18;
+      const slices = 12;
       for (let i = slices - 1; i >= 0; i--) {
         const p0 = shadowPt((i / slices) * PEN_LEN);
         const p1 = shadowPt(((i + 1) / slices) * PEN_LEN);
@@ -1286,27 +1368,41 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         const len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len;
         const ny = dx / len;
-        const blur = 0.8 + 0.05 * zm;
-        const alpha = (0.34 / (1 + 0.011 * zm)) * standing;
-        castShadow(s, `rgba(${SHADOW}, ${alpha.toFixed(3)})`, blur, 0, 0, () => {
-          ctx.beginPath();
-          ctx.moveTo(p0.x + nx * p0.r, p0.y + ny * p0.r);
-          ctx.lineTo(p1.x + nx * p1.r, p1.y + ny * p1.r);
-          ctx.lineTo(p1.x - nx * p1.r, p1.y - ny * p1.r);
-          ctx.lineTo(p0.x - nx * p0.r, p0.y - ny * p0.r);
-          ctx.closePath();
-          ctx.fill();
-        });
+        const blur = 1.2 + 0.065 * zm;
+        const alpha = (0.32 / (1 + 0.012 * zm)) * standing;
+        const mx = (p0.x + p1.x) * 0.5;
+        const my = (p0.y + p1.y) * 0.5;
+        const w0 = p0.r + blur * 1.45;
+        const w1 = p1.r + blur * 1.45;
+        const wm = (w0 + w1) * 0.5;
+        const g = ctx.createLinearGradient(mx - nx * wm, my - ny * wm, mx + nx * wm, my + ny * wm);
+        g.addColorStop(0, `rgba(${SHADOW}, 0)`);
+        g.addColorStop(0.25, `rgba(${SHADOW}, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(${SHADOW}, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.75, `rgba(${SHADOW}, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${SHADOW}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(p0.x + nx * w0, p0.y + ny * w0);
+        ctx.lineTo(p1.x + nx * w1, p1.y + ny * w1);
+        ctx.lineTo(p1.x - nx * w1, p1.y - ny * w1);
+        ctx.lineTo(p0.x - nx * w0, p0.y - ny * w0);
+        ctx.closePath();
+        ctx.fill();
       }
-      // Where the steel point touches the paper, the shadow is a dark speck under it.
+      // Where the steel point touches the paper, a soft radial contact speck under it (zero shadowBlur).
       if (zNib < 5) {
         const tip = shadowPt(0);
         const contact = (1 - zNib / 5) * standing;
-        castShadow(s, `rgba(${SHADOW}, ${(0.36 * contact).toFixed(3)})`, 1.1 + zNib * 0.4, 0, 0, () => {
-          ctx.beginPath();
-          ctx.arc(tip.x, tip.y, 1.35 + zNib * 0.15, 0, Math.PI * 2);
-          ctx.fill();
-        });
+        const rad = 2.6 + zNib * 0.85;
+        const g = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, rad);
+        g.addColorStop(0, `rgba(${SHADOW}, ${(0.4 * contact).toFixed(3)})`);
+        g.addColorStop(0.45, `rgba(${SHADOW}, ${(0.18 * contact).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${SHADOW}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, rad, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -1315,90 +1411,105 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     outline();
     ctx.clip();
 
-    // 2. Steel point, brass cone, walnut grip and brass barrel: band after
-    // band from the point back to the cap, each laid over the back of the last.
-    const lap = mix(0.15, 0.9, pitch);
-    for (let x = half - 1; x >= -half; x -= 1) {
-      const xm = x + 0.5;
-      const stops = xm < grip0 ? brass : xm < cone0 ? walnut : xm < half - PEN_POINT ? brass : steel;
-      ctx.fillStyle = grad(stops, rAt(xm));
-      band(Math.max(-half, x - lap), x + 1);
-      ctx.fill();
-    }
+    // 2. Steel point, brass cone, walnut grip and brass barrel.
+    if (flat) {
+      // Flat pose: exact cylindrical shading in 4 fast rects + 1 cached detail blit (instead of 270 polygons).
+      ctx.fillStyle = grad(brass, PEN_R);
+      ctx.fillRect(-half - 1, -PEN_R - 1, grip0 + half + 1.5, PEN_R * 2 + 2);
+      ctx.fillStyle = grad(walnut, PEN_R);
+      ctx.fillRect(grip0, -PEN_R - 1, cone0 - grip0 + 0.5, PEN_R * 2 + 2);
+      // Tapered cone & steel tip: 6 short bands so the highlight narrows cleanly toward the nib.
+      for (const [segStart, segEnd, stops, steps] of [
+        [cone0, half - PEN_POINT, brass, 5],
+        [half - PEN_POINT, half, steel, 3],
+      ] as const) {
+        const step = (segEnd - segStart) / steps;
+        for (let i = 0; i < steps; i++) {
+          const x0 = segStart + i * step;
+          const x1 = x0 + step;
+          ctx.fillStyle = grad(stops, radius((x0 + x1) * 0.5));
+          ctx.fillRect(x0 - 0.3, -PEN_R - 1, step + 0.6, PEN_R * 2 + 2);
+        }
+      }
+      // Brass collar rings framing the walnut grip (lit with current angle).
+      for (const x of [grip0 - 2.6, cone0]) {
+        ctx.fillStyle = grad(brass, PEN_R);
+        ctx.fillRect(x, -PEN_R - 1, 2.6, PEN_R * 2 + 2);
+      }
+      penShades.flatDetail ??= buildFlatDetail(s.px);
+      const fd = penShades.flatDetail;
+      ctx.drawImage(fd, -(half + 2), -(PEN_R + 2), fd.width / s.px, fd.height / s.px);
+    } else {
+      // Pitched/lifted pose: adaptive perspective bands (~38 instead of 270) with reused gradient buckets.
+      const lap = mix(0.25, 1.1, pitch);
+      const drawSeg = (xStart: number, xEndSeg: number, stops: Stops, step: number) => {
+        for (let x = xEndSeg; x > xStart; x -= step) {
+          const x0 = Math.max(xStart, x - step);
+          ctx.fillStyle = grad(stops, rAt((x0 + x) * 0.5));
+          band(Math.max(-half, x0 - lap), x);
+          ctx.fill();
+        }
+      };
+      drawSeg(half - PEN_POINT, half, steel, 3.5);
+      drawSeg(cone0, half - PEN_POINT, brass, 5);
+      drawSeg(grip0, cone0, walnut, 8);
+      drawSeg(-half, grip0, brass, 10);
 
-    // Brushed along its length: many fine short lines, lighter and darker than the metal.
-    for (let i = 0; i < 64; i++) {
-      const xStart = -half + 3 + hash(i + 90) * (grip0 + half - 30);
-      const xEnd = Math.min(grip0 - 1, xStart + 14 + 60 * hash(i + 160));
-      // Where round the barrel the line runs, from one edge over the ridge to the other.
-      const phi = Math.acos(-(hash(i + 20) * 2 - 1) * 0.9);
-      const [p0, y0] = see(xStart, radius(xStart), phi);
-      const [far, y1, k1] = see(xEnd, radius(xEnd), phi);
-      const p1 = Math.max(p0 + 0.5, far);
-      const wide = 0.26 * k1;
-      ctx.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
-      ctx.beginPath();
-      ctx.moveTo(p0, y0);
-      ctx.lineTo(p1, y1);
-      ctx.lineTo(p1, y1 + wide);
-      ctx.lineTo(p0, y0 + wide);
-      ctx.closePath();
-      ctx.fill();
-    }
+      // Brushed along its length (reduced count while pitched for crisp look at 60 fps).
+      for (let i = 0; i < 28; i++) {
+        const xStart = -half + 3 + hash(i + 90) * (grip0 + half - 30);
+        const xEndBr = Math.min(grip0 - 1, xStart + 14 + 60 * hash(i + 160));
+        const phi = Math.acos(-(hash(i + 20) * 2 - 1) * 0.9);
+        const [p0, y0] = see(xStart, radius(xStart), phi);
+        const [far, y1, k1] = see(xEndBr, radius(xEndBr), phi);
+        const p1 = Math.max(p0 + 0.5, far);
+        const wide = 0.26 * k1;
+        ctx.fillStyle = hash(i) > 0.5 ? `rgba(255, 246, 226, ${0.05 + 0.07 * hash(i + 230)})` : `rgba(84, 64, 34, ${0.04 + 0.06 * hash(i + 300)})`;
+        ctx.beginPath();
+        ctx.moveTo(p0, y0);
+        ctx.lineTo(p1, y1);
+        ctx.lineTo(p1, y1 + wide);
+        ctx.lineTo(p0, y0 + wide);
+        ctx.closePath();
+        ctx.fill();
+      }
 
-    // Patina: where a hand has held it the brass has gone a shade deeper, in soft patches.
-    for (let i = 0; i < 12; i++) {
-      const x = -half + 8 + hash(i + 400) * (grip0 + half - 16);
-      const [px, py, sc] = see(x, radius(x), Math.acos(-(hash(i + 410) * 2 - 1) * 0.6));
-      const reach = (9 + 16 * hash(i + 420)) * Math.max(0.5, cosT) * sc;
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.scale(1, 0.34 / Math.max(0.55, cosT));
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
-      const deep = hash(i + 430) > 0.4;
-      g.addColorStop(0, deep ? "rgba(104, 82, 50, 0.1)" : "rgba(255, 244, 222, 0.07)");
-      g.addColorStop(1, deep ? "rgba(104, 82, 50, 0)" : "rgba(255, 244, 222, 0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
-      ctx.restore();
-    }
+      // Fine knurling on the walnut: close rings, each with a hair of light on its near side.
+      const every = Math.max(2, Math.round(1.1 / foreAt(grip0)));
+      let groove = 0;
+      for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
+        if (groove++ % every) continue;
+        const k = thick(x, 0.55);
+        ctx.fillStyle = `rgba(20, 14, 9, ${every > 1 ? 0.3 : 0.2})`;
+        band(x, x + 0.36 * k);
+        ctx.fill();
+        ctx.fillStyle = `rgba(190, 168, 142, ${every > 1 ? 0.11 : 0.07})`;
+        band(x + 0.42 * k, x + 0.72 * k);
+        ctx.fill();
+      }
 
-    // Fine knurling on the walnut: close rings, each with a hair of light on
-    // its near side. Seen along the pen they close up, and every second one is drawn.
-    const every = Math.max(1, Math.round(0.8 / foreAt(grip0)));
-    let groove = 0;
-    for (let x = grip0 + 2.4; x < cone0 - 2; x += 1.3) {
-      if (groove++ % every) continue;
-      const k = thick(x, 0.55);
-      ctx.fillStyle = `rgba(20, 14, 9, ${every > 1 ? 0.3 : 0.2})`;
-      band(x, x + 0.36 * k);
-      ctx.fill();
-      ctx.fillStyle = `rgba(190, 168, 142, ${every > 1 ? 0.11 : 0.07})`;
-      band(x + 0.42 * k, x + 0.72 * k);
-      ctx.fill();
+      // Seams: the end of the cap, where the cap meets the barrel, and the brass rings that hold the grip.
+      const seam = (x: number, strength: number) => {
+        const k = thick(x, 0.6);
+        ctx.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
+        band(x, x + 0.44 * k);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
+        band(x + 0.48 * k, x + 0.84 * k);
+        ctx.fill();
+      };
+      seam(-half + 5.6, 0.8);
+      seam(-half + 104, 1);
+      seam(-half + 106.4, 0.55);
+      for (const x of [grip0 - 2.6, cone0]) {
+        ctx.fillStyle = grad(brass, rAt(x + 1.3));
+        band(x, x + 2.6);
+        ctx.fill();
+        seam(x - 0.2, 0.9);
+        seam(x + 2.4, 0.6);
+      }
+      seam(half - PEN_POINT - 0.3, 0.7);
     }
-
-    // Seams: the end of the cap, where the cap meets the barrel, and the brass rings that hold the grip.
-    const seam = (x: number, strength: number) => {
-      const k = thick(x, 0.6);
-      ctx.fillStyle = `rgba(70, 52, 26, ${0.42 * strength})`;
-      band(x, x + 0.44 * k);
-      ctx.fill();
-      ctx.fillStyle = `rgba(255, 245, 222, ${0.3 * strength})`;
-      band(x + 0.48 * k, x + 0.84 * k);
-      ctx.fill();
-    };
-    seam(-half + 5.6, 0.8);
-    seam(-half + 104, 1);
-    seam(-half + 106.4, 0.55);
-    for (const x of [grip0 - 2.6, cone0]) {
-      ctx.fillStyle = grad(brass, rAt(x + 1.3));
-      band(x, x + 2.6);
-      ctx.fill();
-      seam(x - 0.2, 0.9);
-      seam(x + 2.4, 0.6);
-    }
-    seam(half - PEN_POINT - 0.3, 0.7);
 
     // 3. The clip: a slim bar of the same brass, sprung from the end of the
     // cap. It stands a little off the barrel along its ridge, and is
@@ -1430,10 +1541,15 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       layPenShade(ctx, penShades.clip, s.px);
       ctx.restore();
     } else {
-      castShadow(s, `rgba(${SHADOW}, ${0.3 + 0.08 * pitch})`, 1.1 + 0.5 * pitch, SX * (1.3 + 0.9 * pitch), SY * (1.3 + 0.9 * pitch), () => {
-        clip();
-        ctx.fill();
-      });
+      // Soft offset clip shadow without per-frame shadowBlur.
+      const dx = SX * (1.3 + 0.9 * pitch);
+      const dy = SY * (1.3 + 0.9 * pitch);
+      ctx.save();
+      ctx.translate(dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a));
+      clip();
+      ctx.fillStyle = `rgba(${SHADOW}, ${(0.24 + 0.06 * pitch).toFixed(3)})`;
+      ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
     clip();
@@ -1529,7 +1645,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
    */
   function penWalls(body: Body, held: boolean): void {
     const b = { x0: 8, x1: held ? L.vw - 8 : Math.max(16, bookLeft() - PEN_GAP * L.u), y0: 8, y1: L.vh - 8 };
-    const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
+    const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
+    // If a narrow oak margin pinches an almost-horizontal pen from both sides, nudge it
+    // smoothly toward upright so zero-torque wall pushes never jam it horizontally.
+    if (!held && b.x1 - b.x0 < PEN_LEN * L.u * 0.96 && Math.abs(Math.sin(body.a)) < 0.28) {
+      const sign = Math.sin(body.a) >= 0 ? 1 : -1;
+      body.a += sign * 0.08;
+    }
     for (const s of [-PEN_LEN / 2, PEN_LEN / 2]) {
       const rx = Math.cos(body.a) * s * L.u;
       const ry = Math.sin(body.a) * s * L.u;
@@ -2680,12 +2802,51 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   function showHint(): void {
     hint.dataset.on = "1";
+    placeHint();
     clearTimeout(pen.hintTimer);
     pen.hintTimer = window.setTimeout(() => delete hint.dataset.on, 1600);
   }
 
+  /** Safely unwind any active drag (used on lostpointercapture, window blur, hidden tab, or missed mouseup). */
+  function releaseGrab(clientX?: number, clientY?: number): void {
+    const g = grab;
+    if (!g) return;
+    grab = null;
+    if (g.kind === "ink") {
+      penUp();
+      wake();
+      return;
+    }
+    delete root.dataset.deskCursor;
+    if (g.kind === "cup" && cup.detached) {
+      startCupReturn();
+      wake();
+      return;
+    }
+    if (g.kind === "pen") {
+      penUp();
+      if (pen.carried) {
+        pen.carried = false;
+        const x = clientX ?? pen.hand.x;
+        const y = clientY ?? pen.hand.y;
+        const overBook = x <= bookRight() && y >= L.top && y <= L.top + L.H;
+        if (g.moved && overBook && !api.live(site.desk.pen.face)) toSketch();
+        setDown(g.home, 0.56);
+      } else {
+        const rest = penRest();
+        if (Math.hypot(rest.x - pen.x, rest.y - pen.y) > 0.5 || Math.abs(rest.a - pen.a) > 0.002) setDown(rest, 0.3);
+      }
+      wake();
+    }
+  }
+
   function onDown(e: PointerEvent): void {
-    if (!L.show || e.button !== 0 || grab) return;
+    if (!L.show || e.button !== 0) return;
+    // Recover automatically if a prior mouse/same-pointer capture was dropped outside the window.
+    if (grab) {
+      if (e.pointerType === "mouse" || grab.id === e.pointerId) releaseGrab(e.clientX, e.clientY);
+      else return;
+    }
     const x = e.clientX;
     const y = e.clientY;
     if (pen.poised) {
@@ -2770,6 +2931,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
 
     if (grab && e.pointerId === grab.id) {
+      // If the primary mouse button was released outside the browser window (e.g. during
+      // a context menu, alt-tab, or drag off-screen), unwind immediately instead of locking up.
+      if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+        onUp(e);
+        return;
+      }
       e.stopPropagation();
       if (grab.kind !== "ink" && !grab.moved && Math.hypot(x - grab.x0, y - grab.y0) > 4) grab.moved = true;
       if (grab.kind === "cup") {
@@ -2920,17 +3087,30 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     wake();
   }
 
+  function onLostCapture(e: PointerEvent): void {
+    if (grab && e.pointerId === grab.id) releaseGrab(e.clientX, e.clientY);
+  }
+
+  function onBlur(): void {
+    if (grab) releaseGrab();
+  }
+
   function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") putBack();
+    if (e.key === "Escape") {
+      releaseGrab();
+      putBack();
+    }
   }
 
   window.addEventListener("keydown", onKey);
+  window.addEventListener("blur", onBlur);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", onUp, true);
   document.addEventListener("visibilitychange", onVisibility);
   root.addEventListener("folio:breeze", onBreeze);
   root.addEventListener("pointerdown", onDown, true);
   root.addEventListener("pointermove", onMove, true);
-  root.addEventListener("pointerup", onUp, true);
-  root.addEventListener("pointercancel", onUp, true);
+  root.addEventListener("lostpointercapture", onLostCapture);
 
   /* ----------------------------------------------------------------- book */
 
@@ -3011,6 +3191,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   /** A tab out of sight draws nothing and keeps no timer; back in sight, the table starts from a still clock. */
   function onVisibility(): void {
     if (document.hidden) {
+      if (grab) releaseGrab();
       cancelAnimationFrame(raf);
       raf = 0;
       clearTimeout(steamTimer);
@@ -3317,7 +3498,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     const cursor = inHand ? "write" : held ? "grabbing" : null;
     if (cursor && root.dataset.deskCursor !== cursor) root.dataset.deskCursor = cursor;
     const hand = pen.hand;
-    hand.v = mix(hand.v, Math.hypot(hand.x - hand.x0, hand.y - hand.y0) / dt, 0.5);
+    const safeDt = Math.max(dt, 1 / 240);
+    const rawHandV = Math.hypot(hand.x - hand.x0, hand.y - hand.y0) / safeDt;
+    hand.v = Number.isFinite(hand.v) ? mix(hand.v, rawHandV, 0.5) : rawHandV;
     hand.x0 = hand.x;
     hand.y0 = hand.y;
     const px0 = pen.x;
@@ -3389,8 +3572,10 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // Touching paper drops the steel nib cleanly to z = 0; poised hovers slightly above.
       liftTo = pen.pad ? 0 : 1;
     } else {
-      const inertia = Math.pow(PEN_LEN * L.u, 2) / 12;
-      const steps = 2;
+      const inertia = Math.max(1, Math.pow(PEN_LEN * L.u, 2) / 12);
+      const steps = held ? 4 : 2;
+      const maxLin = 2400 * Math.max(0.5, L.u);
+      const maxAng = 28;
       for (let i = 0; i < steps; i++) {
         const h = dt / steps;
         if (held) {
@@ -3413,12 +3598,26 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         }
         const w = Math.abs(pen.va);
         if (w > 0) pen.va *= Math.max(0, w - (0.9 + w * 2.2) * h) / w;
+        pen.vx = clamp(pen.vx, -maxLin, maxLin);
+        pen.vy = clamp(pen.vy, -maxLin, maxLin);
+        pen.va = clamp(pen.va, -maxAng, maxAng);
         pen.x += pen.vx * h;
         pen.y += pen.vy * h;
         pen.a += pen.va * h;
         // The edge of the book, as it opens, moves the pen out of its way.
         penWalls(pen, !!held);
       }
+    }
+    // Hard numerical guard: never let non-finite coordinates wedge or spin-loop the pen.
+    if (!Number.isFinite(pen.x) || !Number.isFinite(pen.y) || !Number.isFinite(pen.a)) {
+      pen.x = (L.cx - L.W) * 0.5;
+      pen.y = L.top + L.H - 150 * L.u;
+      pen.a = -1.24;
+      pen.vx = pen.vy = pen.va = 0;
+      pen.glide = null;
+      pen.carried = false;
+      pen.poised = false;
+      Object.assign(pen, penRest());
     }
     if (!pen.glide) {
       pen.lift += (liftTo - pen.lift) * (1 - Math.exp(-dt * (pen.pad ? 22 : 13)));
@@ -3448,7 +3647,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     }
     if (penMoving || pen.x !== px0 || pen.y !== py0) {
       place(penSprite, pen.x, pen.y);
-      placeHint();
+      if (hint.dataset.on) placeHint();
     }
     const liftOff = Math.abs(pen.lift - pen.drawnLift);
     const pitchOff = Math.abs(pen.pitch - pen.drawnPitch);
@@ -3635,6 +3834,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       // A pen in the hand is where the hand has it; one on the table stays on the table.
       if (grab?.kind !== "pen") Object.assign(pen, penRest());
       place(penSprite, pen.x, pen.y);
+      measureHint();
       placeHint();
       paintPen();
 
@@ -3698,11 +3898,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       clearTimeout(audio.saidTimer);
       stopListening();
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
       root.removeEventListener("folio:breeze", onBreeze);
       root.removeEventListener("pointerdown", onDown, true);
       root.removeEventListener("pointermove", onMove, true);
-      root.removeEventListener("pointerup", onUp, true);
-      root.removeEventListener("pointercancel", onUp, true);
+      root.removeEventListener("lostpointercapture", onLostCapture);
       delete root.dataset.deskCursor;
       host.replaceChildren();
     },
