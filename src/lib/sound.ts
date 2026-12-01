@@ -121,7 +121,9 @@ let nibBuffer: AudioBuffer | null = null;
 let realNibBuffer: AudioBuffer | null = null;
 let realPageBuffer: AudioBuffer | null = null;
 const realFoley: Partial<Record<FoleyKey, AudioBuffer>> = {};
-let samplesRequested = false;
+let cachedSampleRate = 0;
+let ctxGen = 0;
+let loadedGen = -1;
 let lastVariant = -1;
 let lastPageAt = -1e9;
 let riffleStep = 0;
@@ -131,6 +133,12 @@ const listeners = new Set<Listener>();
 const lastPlayed = new Map<SoundName, number>();
 let pendingPlay: { name: SoundName; at: number } | null = null;
 const rawSamples = new Map<string, Promise<ArrayBuffer | null>>();
+
+const IS_IOS =
+  typeof navigator !== "undefined" &&
+  (/iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const REBUILD_COOLDOWN_MS = 800;
 
 function prefetchRaw(url: string): Promise<ArrayBuffer | null> {
   let p = rawSamples.get(url);
@@ -186,7 +194,7 @@ function dbg(tag: string, extra = ""): void {
   const dt = ((performance.now() - dbgBoot) / 1000).toFixed(2);
   const st = ctx ? (ctx.state as string) : "null";
   const ct = ctx ? ctx.currentTime.toFixed(3) : "-";
-  dbgLines.push(`+${dt}s ${tag}${extra ? " " + extra : ""} [${st} ct=${ct} arm=${armed ? 1 : 0}]`);
+  dbgLines.push(`+${dt}s ${tag}${extra ? " " + extra : ""} [${st} ct=${ct} arm=${armed ? 1 : 0} rb=${needsRebuild ? 1 : 0}]`);
   if (dbgLines.length > 80) dbgLines.shift();
   dbgRender();
 }
@@ -294,7 +302,7 @@ function mountDebugHud(): void {
 }
 
 function flushPending(ac: AudioContext): void {
-  if (!pendingPlay || !enabled || ac.state !== "running") return;
+  if (!pendingPlay || !enabled || ac !== ctx || ac.state !== "running") return;
   const { name, at } = pendingPlay;
   pendingPlay = null;
   if (performance.now() - at > PENDING_MS) {
@@ -313,18 +321,36 @@ function flushPending(ac: AudioContext): void {
  * enabled, so the very first tap, drag or keypress is heard. No context is
  * made before that gesture: a page that only loads logs no autoplay warning.
  *
- * Which event counts as the gesture differs. iOS Safari refuses resume() in
- * touchstart and pointerdown and grants it in touchend and click, so the
- * listeners stay on every one of these until the context has in fact started
- * to run. They come back whenever it stops again: a phone suspends or
- * interrupts the context when the tab goes to the background, and only a new
- * gesture brings it back.
+ * On iOS Safari, backgrounding interrupts the AudioContext and calling resume()
+ * inside visibilitychange throws "InvalidStateError: Failed to start the audio
+ * device" and leaves the context in a zombie "running" state with a frozen
+ * currentTime. Instead of calling resume() in visibilitychange or closing in
+ * the background, we mark needsRebuild and cleanly close + recreate the
+ * AudioContext inside the first foreground gesture (reusing the already-decoded
+ * AudioBuffers kept in memory), then verify currentTime actually advances.
  */
 const GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown", "touchstart"] as const;
 let armed = false;
 let silence: AudioBuffer | null = null;
 // A call to resume() made outside a gesture that has not been answered yet: one at a time is enough.
 let resuming: Promise<void> | null = null;
+let needsRebuild = false;
+let lastBuildAt = -1e9;
+let lastAudioTime = 0;
+let lastWallTime = 0;
+let healthTimer = 0;
+
+function cancelHealthCheck(): void {
+  if (healthTimer) {
+    clearTimeout(healthTimer);
+    healthTimer = 0;
+  }
+}
+
+function isBrokenState(ac: AudioContext): boolean {
+  const st = ac.state as string;
+  return st === "closed" || st === "interrupted";
+}
 
 function arm(): void {
   if (armed || typeof window === "undefined") return;
@@ -338,10 +364,56 @@ function disarm(): void {
   for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
 }
 
+/**
+ * Tear down a broken or post-background AudioContext in the foreground while
+ * preserving all context-agnostic decoded AudioBuffers in RAM so the fresh
+ * context plays studio samples immediately with zero network wait.
+ */
+function teardown(): void {
+  closeNib();
+  cancelHealthCheck();
+  const old = ctx;
+  ctx = null;
+  bus = null;
+  foleyBus = null;
+  silence = null;
+  resuming = null;
+  lastWallTime = 0;
+  lastAudioTime = 0;
+  ctxGen++;
+  if (old && old.state !== "closed") {
+    try {
+      void old.close().catch(() => {});
+    } catch {
+      /* already closing */
+    }
+  }
+}
+
+/** Verify 350ms after reaching "running" that the hardware clock (currentTime) actually ticks. */
+function scheduleHealthCheck(ac: AudioContext): void {
+  cancelHealthCheck();
+  if (typeof window === "undefined" || ac !== ctx || ac.state !== "running") return;
+  const t0 = ac.currentTime;
+  healthTimer = window.setTimeout(() => {
+    healthTimer = 0;
+    if (document.hidden || !enabled || ac !== ctx) return;
+    if (ac.state !== "running" || ac.currentTime <= t0 + 0.005) {
+      needsRebuild = true;
+      arm();
+      dbg("health:frozen", `t0=${t0.toFixed(3)}`);
+    } else {
+      dbg("health:ok", `dt=${(ac.currentTime - t0).toFixed(3)}`);
+    }
+  }, 350);
+}
+
 /** The context runs: the gesture listeners have done their work, and a sound that waited for it plays. */
 function settle(ac: AudioContext): void {
-  if (ac.state !== "running") return;
+  if (ac !== ctx || ac.state !== "running" || needsRebuild) return;
+  lastWallTime = 0;
   disarm();
+  scheduleHealthCheck(ac);
   flushPending(ac);
 }
 
@@ -362,11 +434,15 @@ function unlock(ac: AudioContext): Promise<void> {
   }
   return ac.resume().then(
     () => {
+      if (ac !== ctx) return;
       dbg("unlock:ok");
       settle(ac);
     },
     (err) => {
+      if (ac !== ctx) return;
       dbg("unlock:err", String(err));
+      needsRebuild = true;
+      if (enabled) arm();
     },
   );
 }
@@ -374,6 +450,16 @@ function unlock(ac: AudioContext): Promise<void> {
 function onGesture(e?: Event): void {
   if (DEBUG_AUDIO && dbgBox && e?.target instanceof Node && dbgBox.contains(e.target)) return;
   if (!enabled) return;
+  const now = performance.now();
+  if (
+    ctx &&
+    (needsRebuild || isBrokenState(ctx)) &&
+    (ctx.state === "closed" || now - lastBuildAt > REBUILD_COOLDOWN_MS)
+  ) {
+    needsRebuild = false;
+    dbg(`gest:${e?.type ?? "?"}`, "REBUILD");
+    teardown();
+  }
   const hadCtx = !!ctx;
   const ac = ensure();
   if (!ac) return;
@@ -382,27 +468,45 @@ function onGesture(e?: Event): void {
   else void unlock(ac);
 }
 
-if (typeof window !== "undefined") {
-  // Prefetch the small CC0 recordings (~37 KB total) as raw bytes (no AudioContext yet)
-  // so the very first gesture decodes them immediately with zero network wait.
-  for (const url of [PAGE_URL, NIB_URL, ...Object.values(FOLEY_URLS)]) void prefetchRaw(url);
-  arm();
-  if (DEBUG_AUDIO) {
-    mountDebugHud();
-    dbg("init", `vis=${document.visibilityState}`);
-    window.addEventListener("pagehide", (e) => dbg("pagehide", `persisted=${e.persisted}`));
-    window.addEventListener("pageshow", (e) => dbg("pageshow", `persisted=${e.persisted}`));
-    window.addEventListener("blur", () => dbg("blur"));
-    window.addEventListener("focus", () => dbg("focus"));
+function onHide(): void {
+  closeNib();
+  pendingPlay = null;
+  lastWallTime = 0;
+  cancelHealthCheck();
+  if (!ctx) return;
+  if (enabled) arm();
+  if (IS_IOS) {
+    // Do not call close() or resume() during iOS backgrounding: defer clean
+    // teardown + rebuild until the reader's first touch back in the foreground.
+    needsRebuild = true;
+  } else if (ctx.state === "running") {
+    try {
+      void ctx.suspend().catch(() => {});
+    } catch {
+      /* closing */
+    }
   }
-  // Back in sight: a desktop browser lets the context run again at once; a phone waits for a gesture.
-  document.addEventListener("visibilitychange", () => {
-    dbg(`vis:${document.visibilityState}`);
-    if (document.hidden || !ctx || !enabled || ctx.state === "running" || ctx.state === "closed") return;
+}
+
+function onShow(): void {
+  if (document.hidden || !enabled) return;
+  if (!ctx) {
+    arm();
+    return;
+  }
+  if (IS_IOS || needsRebuild || isBrokenState(ctx)) {
+    // On iOS, never call ac.resume() inside visibilitychange (causes InvalidStateError
+    // and wedges currentTime); keep gesture listeners armed for clean foreground rebuild.
+    if (IS_IOS && (ctx.state !== "running" || needsRebuild)) needsRebuild = true;
+    arm();
+    return;
+  }
+  if (ctx.state !== "running") {
     arm();
     const ac = ctx;
     void ac.resume().then(
       () => {
+        if (ac !== ctx) return;
         dbg("vis:resume:ok");
         settle(ac);
       },
@@ -410,6 +514,31 @@ if (typeof window !== "undefined") {
         dbg("vis:resume:err", String(err));
       },
     );
+  }
+}
+
+if (typeof window !== "undefined") {
+  // Prefetch the small CC0 recordings as raw bytes (no AudioContext yet)
+  // so the very first gesture decodes them immediately with zero network wait.
+  for (const url of [PAGE_URL, NIB_URL, ...Object.values(FOLEY_URLS)]) void prefetchRaw(url);
+  arm();
+  if (DEBUG_AUDIO) {
+    mountDebugHud();
+    dbg("init", `vis=${document.visibilityState} ios=${IS_IOS ? 1 : 0}`);
+    window.addEventListener("pagehide", (e) => dbg("pagehide", `persisted=${e.persisted}`));
+    window.addEventListener("pageshow", (e) => dbg("pageshow", `persisted=${e.persisted}`));
+    window.addEventListener("blur", () => dbg("blur"));
+    window.addEventListener("focus", () => dbg("focus"));
+  }
+  document.addEventListener("visibilitychange", () => {
+    dbg(`vis:${document.visibilityState}`);
+    if (document.hidden) onHide();
+    else onShow();
+  });
+  window.addEventListener("pagehide", onHide);
+  window.addEventListener("pageshow", onShow);
+  window.addEventListener("blur", () => {
+    closeNib();
   });
 }
 
@@ -578,33 +707,39 @@ function buildDrip(ac: AudioContext): AudioBuffer {
   return buf;
 }
 
-/** Lazy-load real CC0 studio foley samples once when sound is enabled. */
+/** Lazy-load any not-yet-decoded studio foley samples onto `ac` from the RAM prefetch cache. */
 function loadRealSamples(ac: AudioContext): void {
-  if (samplesRequested) return;
-  samplesRequested = true;
+  if (loadedGen === ctxGen) return;
+  loadedGen = ctxGen;
+  const gen = ctxGen;
   const load = async (url: string): Promise<AudioBuffer | null> => {
     try {
       const raw = await prefetchRaw(url);
-      if (!raw) return null;
+      if (!raw || gen !== ctxGen) return null;
       return await ac.decodeAudioData(raw.slice(0));
     } catch {
       return null;
     }
   };
-  void load(PAGE_URL).then((buf) => {
-    if (buf) realPageBuffer = buf;
-  });
-  void load(NIB_URL).then((buf) => {
-    if (buf) {
-      realNibBuffer = buf;
-      // If a fallback nib loop wasn't active, next stroke automatically picks up the real recording.
-      if (!nib) return;
-      closeNib();
-    }
-  });
+  if (!realPageBuffer) {
+    void load(PAGE_URL).then((buf) => {
+      if (buf && gen === ctxGen) realPageBuffer = buf;
+    });
+  }
+  if (!realNibBuffer) {
+    void load(NIB_URL).then((buf) => {
+      if (buf && gen === ctxGen) {
+        realNibBuffer = buf;
+        // If a fallback nib loop wasn't active, next stroke automatically picks up the real recording.
+        if (!nib) return;
+        closeNib();
+      }
+    });
+  }
   for (const [k, url] of Object.entries(FOLEY_URLS) as Array<[FoleyKey, string]>) {
+    if (realFoley[k]) continue;
     void load(url).then((buf) => {
-      if (buf) realFoley[k] = buf;
+      if (buf && gen === ctxGen) realFoley[k] = buf;
     });
   }
 }
@@ -614,13 +749,23 @@ function ensure(): AudioContext | null {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   ctx = new Ctor();
+  lastBuildAt = performance.now();
+  const ac = ctx;
   // Running, it needs no gesture; suspended or interrupted (a phone does
   // both when the tab leaves the screen), it needs the next one.
-  const ac = ctx;
   ac.addEventListener("statechange", () => {
+    if (ac !== ctx) return;
     dbg(`state:${ac.state as string}`);
-    if (ac.state === "running") settle(ac);
-    else if (ac.state !== "closed") arm();
+    if (ac.state === "running") {
+      settle(ac);
+    } else if (isBrokenState(ac)) {
+      lastWallTime = 0;
+      needsRebuild = true;
+      if (enabled) arm();
+    } else {
+      lastWallTime = 0;
+      if (enabled) arm();
+    }
   });
 
   const conv = ctx.createConvolver();
@@ -670,97 +815,107 @@ function ensure(): AudioContext | null {
   foleyLp.connect(conv).connect(foleyWet).connect(master);
   foleyBus = foleyLp;
 
-  paperBuffer = buildPaperBuffer(ctx);
-  nibBuffer = buildNibBuffer(ctx);
+  // Reuse cached AudioBuffers across foreground rebuilds when sample rate matches;
+  // re-synthesize / re-decode from RAM only on initial build or hardware sample-rate change.
+  if (cachedSampleRate !== ctx.sampleRate || !paperBuffer || !nibBuffer || !modalCache) {
+    if (cachedSampleRate !== 0 && cachedSampleRate !== ctx.sampleRate) {
+      realPageBuffer = null;
+      realNibBuffer = null;
+      for (const k of Object.keys(realFoley) as FoleyKey[]) delete realFoley[k];
+    }
+    cachedSampleRate = ctx.sampleRate;
+    paperBuffer = buildPaperBuffer(ctx);
+    nibBuffer = buildNibBuffer(ctx);
 
-  modalCache = {
-    pagePat: buildModal(ctx, 0.08, [[145, 0.22, 0.018, 0], [265, 0.09, 0.01, 0.5]], { dur: 0.009, amp: 0.1, alpha: 0.18 }, 0.004),
-    // Heavy matte hand-thrown ceramic coffee mug filled with hot coffee on woven linen.
-    cup: buildModal(
-      ctx,
-      0.18,
-      [
-        [685, 0.42, 0.034, 0],
-        [1585, 0.16, 0.013, 0.8],
-        [255, 0.24, 0.019, 0.3],
-      ],
-      { dur: 0.0045, amp: 0.18, alpha: 0.28 },
-      0.0032,
-    ),
-    // Heavy solid brushed brass pen resting onto thick oiled oak (two-point settle).
-    penA: buildModal(
-      ctx,
-      0.09,
-      [
-        [255, 0.42, 0.016, 0],
-        [475, 0.24, 0.01, 0.5],
-        [1240, 0.1, 0.006, 1.1],
-      ],
-      { dur: 0.003, amp: 0.24, alpha: 0.35 },
-      0.002,
-    ),
-    penB: buildModal(
-      ctx,
-      0.07,
-      [
-        [310, 0.24, 0.012, 0.2],
-        [590, 0.14, 0.008, 0.8],
-        [1480, 0.06, 0.005, 0.1],
-      ],
-      { dur: 0.0025, amp: 0.16, alpha: 0.35 },
-      0.002,
-    ),
-    // Small wooden hanko rubber stamp cushioned on thick cotton sheets.
-    stamp: buildModal(
-      ctx,
-      0.09,
-      [
-        [155, 0.42, 0.016, 0],
-        [295, 0.26, 0.011, 0.4],
-        [620, 0.13, 0.007, 1],
-      ],
-      { dur: 0.006, amp: 0.22, alpha: 0.24 },
-      0.003,
-    ),
-    // Plush, hushed vintage mechanical typewriter key thock.
-    key: buildModal(
-      ctx,
-      0.06,
-      [
-        [380, 0.34, 0.012, 0],
-        [920, 0.16, 0.007, 0.5],
-        [1680, 0.06, 0.004, 1.1],
-      ],
-      { dur: 0.0032, amp: 0.28, alpha: 0.36 },
-      0.0018,
-    ),
-    // Damped brass cloth-curtain Leica M shutter.
-    shutterOpen: buildModal(
-      ctx,
-      0.05,
-      [
-        [780, 0.28, 0.008, 0],
-        [1620, 0.16, 0.005, 0.5],
-        [2650, 0.05, 0.003, 1.1],
-      ],
-      { dur: 0.0026, amp: 0.28, alpha: 0.42 },
-      0.0016,
-    ),
-    shutterClose: buildModal(
-      ctx,
-      0.06,
-      [
-        [540, 0.3, 0.01, 0.2],
-        [1220, 0.14, 0.006, 0.9],
-      ],
-      { dur: 0.003, amp: 0.22, alpha: 0.36 },
-      0.002,
-    ),
-    // Ultra-soft minimal warm woodblock breath for HF & Steam.
-    pop: buildModal(ctx, 0.06, [[510, 0.32, 0.012, 0], [890, 0.11, 0.006, 0.7]], { dur: 0.0028, amp: 0.12, alpha: 0.3 }, 0.0025),
-    // Soft hot coffee droplet landing on cotton paper.
-    drip: buildDrip(ctx),
-  };
+    modalCache = {
+      pagePat: buildModal(ctx, 0.08, [[145, 0.22, 0.018, 0], [265, 0.09, 0.01, 0.5]], { dur: 0.009, amp: 0.1, alpha: 0.18 }, 0.004),
+      // Heavy matte hand-thrown ceramic coffee mug filled with hot coffee on woven linen.
+      cup: buildModal(
+        ctx,
+        0.18,
+        [
+          [685, 0.42, 0.034, 0],
+          [1585, 0.16, 0.013, 0.8],
+          [255, 0.24, 0.019, 0.3],
+        ],
+        { dur: 0.0045, amp: 0.18, alpha: 0.28 },
+        0.0032,
+      ),
+      // Heavy solid brushed brass pen resting onto thick oiled oak (two-point settle).
+      penA: buildModal(
+        ctx,
+        0.09,
+        [
+          [255, 0.42, 0.016, 0],
+          [475, 0.24, 0.01, 0.5],
+          [1240, 0.1, 0.006, 1.1],
+        ],
+        { dur: 0.003, amp: 0.24, alpha: 0.35 },
+        0.002,
+      ),
+      penB: buildModal(
+        ctx,
+        0.07,
+        [
+          [310, 0.24, 0.012, 0.2],
+          [590, 0.14, 0.008, 0.8],
+          [1480, 0.06, 0.005, 0.1],
+        ],
+        { dur: 0.0025, amp: 0.16, alpha: 0.35 },
+        0.002,
+      ),
+      // Small wooden hanko rubber stamp cushioned on thick cotton sheets.
+      stamp: buildModal(
+        ctx,
+        0.09,
+        [
+          [155, 0.42, 0.016, 0],
+          [295, 0.26, 0.011, 0.4],
+          [620, 0.13, 0.007, 1],
+        ],
+        { dur: 0.006, amp: 0.22, alpha: 0.24 },
+        0.003,
+      ),
+      // Plush, hushed vintage mechanical typewriter key thock.
+      key: buildModal(
+        ctx,
+        0.06,
+        [
+          [380, 0.34, 0.012, 0],
+          [920, 0.16, 0.007, 0.5],
+          [1680, 0.06, 0.004, 1.1],
+        ],
+        { dur: 0.0032, amp: 0.28, alpha: 0.36 },
+        0.0018,
+      ),
+      // Damped brass cloth-curtain Leica M shutter.
+      shutterOpen: buildModal(
+        ctx,
+        0.05,
+        [
+          [780, 0.28, 0.008, 0],
+          [1620, 0.16, 0.005, 0.5],
+          [2650, 0.05, 0.003, 1.1],
+        ],
+        { dur: 0.0026, amp: 0.28, alpha: 0.42 },
+        0.0016,
+      ),
+      shutterClose: buildModal(
+        ctx,
+        0.06,
+        [
+          [540, 0.3, 0.01, 0.2],
+          [1220, 0.14, 0.006, 0.9],
+        ],
+        { dur: 0.003, amp: 0.22, alpha: 0.36 },
+        0.002,
+      ),
+      // Ultra-soft minimal warm woodblock breath for HF & Steam.
+      pop: buildModal(ctx, 0.06, [[510, 0.32, 0.012, 0], [890, 0.11, 0.006, 0.7]], { dur: 0.0028, amp: 0.12, alpha: 0.3 }, 0.0025),
+      // Soft hot coffee droplet landing on cotton paper.
+      drip: buildDrip(ctx),
+    };
+  }
 
   loadRealSamples(ctx);
   return ctx;
@@ -1172,11 +1327,19 @@ export const sound = {
   set(on: boolean): void {
     let ready: Promise<void> | null = null;
     if (on) {
+      if (ctx && (needsRebuild || isBrokenState(ctx) || ctx.state !== "running")) {
+        needsRebuild = false;
+        teardown();
+      }
       const ac = ensure();
       if (!ac) return;
+      if (ac.state !== "running") arm();
       ready = unlock(ac);
     } else {
       closeNib();
+      pendingPlay = null;
+      cancelHealthCheck();
+      disarm();
     }
     enabled = on;
     dbg(`set:${on ? "on" : "off"}`);
@@ -1199,33 +1362,48 @@ export const sound = {
       return;
     }
     if (ctx.state !== "running") {
-      // The context exists, so a gesture has asked for it; it may still be
-      // on its way up. Keep the sound for when it runs, and ask again:
-      // whether this call still counts as part of that gesture is for the
-      // browser to say (Safari tells nothing, or forgets before the frame
-      // in which a page turn starts).
+      // The context exists, so a gesture has asked for it; keep the sound queued
+      // and ensure gesture listeners stay armed. Only try resume() directly on
+      // a normal "suspended" context (not an interrupted / pending-rebuild one,
+      // which throws InvalidStateError on iOS outside a fresh foreground rebuild).
       dbg(`play:${name}`, `QUEUED(${ctx.state as string})`);
       pendingPlay = { name, at: performance.now() };
-      if (!resuming) {
+      arm();
+      if (!resuming && !needsRebuild && !isBrokenState(ctx)) {
         const ac = ctx;
-        resuming = ac
-          .resume()
-          .then(
+        const p = Promise.race([
+          ac.resume().then(
             () => {
+              if (ac !== ctx) return;
               dbg("play:resume:ok");
               settle(ac);
             },
             (err) => {
+              if (ac !== ctx) return;
               dbg("play:resume:err", String(err));
+              needsRebuild = true;
+              arm();
             },
-          )
-          .finally(() => {
-            resuming = null;
-          });
+          ),
+          new Promise<void>((r) => window.setTimeout(r, 600)),
+        ]).finally(() => {
+          if (resuming === p) resuming = null;
+        });
+        resuming = p;
       }
       return;
     }
     const now = performance.now();
+    // Non-swallowing passive frozen-clock detector: if currentTime stays stuck across >600ms
+    // of foreground playback, flag needsRebuild + arm so the next touch recovers cleanly.
+    if (lastWallTime > 0 && now - lastWallTime > 600 && !document.hidden && ctx.currentTime <= lastAudioTime + 0.001) {
+      dbg("play:frozen", `ct=${ctx.currentTime.toFixed(3)}`);
+      needsRebuild = true;
+      arm();
+    }
+    lastAudioTime = ctx.currentTime;
+    lastWallTime = now;
+
     if (now - (lastPlayed.get(name) ?? -1e9) < GAP[name]) return;
     lastPlayed.set(name, now);
     dbg(`play:${name}`, "OK");
@@ -1233,7 +1411,11 @@ export const sound = {
   },
   /** The nib is moving on the paper. speed: logical page units per millisecond. */
   stroke(speed: number): void {
-    if (!enabled || !ctx || !bus || !foleyBus || !nibBuffer || ctx.state !== "running") return;
+    if (!enabled || !ctx || !bus || !foleyBus || !nibBuffer) return;
+    if (ctx.state !== "running") {
+      arm();
+      return;
+    }
     const t = ctx.currentTime;
     if (!nib) {
       const useReal = !!realNibBuffer;
