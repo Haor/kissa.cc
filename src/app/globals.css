@@ -568,11 +568,11 @@ html.js .face[data-face="cover"] {
 }
 
 .role {
-  margin-top: calc(var(--u) * 5) !important;
-  font-family: var(--type);
-  font-size: calc(var(--u) * 10);
+  margin-top: calc(var(--u) * 6) !important;
+  font-family: var(--mincho);
+  font-size: calc(var(--u) * 10.5);
   line-height: 1.4;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   color: var(--ink-2);
 }
 

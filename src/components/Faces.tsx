@@ -78,7 +78,9 @@ function Profile() {
             {identity.nameJa}
           </span>
         </h2>
-        <p className="role">{identity.role}</p>
+        <p className="role" lang="ja">
+          {identity.role}
+        </p>
         <p className="bio">{profile.bio}</p>
         <p className="place">
           <span>{profile.location}</span>
