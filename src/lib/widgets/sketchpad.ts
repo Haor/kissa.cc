@@ -35,12 +35,21 @@ type Stroke = Dab[];
 
 function dabColor(coffee?: number): string {
   if (!coffee || coffee <= 0.01) return PEN;
-  const k = clamp(coffee, 0, 1);
-  const r = Math.round(lerp(38, 122, k));
-  const g = Math.round(lerp(30, 72, k));
-  const b = Math.round(lerp(24, 30, k));
-  const a = lerp(0.9, 0.84, k);
+  // Warm roasted caramel-coffee ink at high opacity (matching PEN's 0.90) so consecutive
+  // quadratic spans stay silky-smooth with zero joint beading, while unmistakably contrasting
+  // against dark charcoal PEN and darkening back smoothly as coffee writes off the nib.
+  const k = Math.pow(clamp(coffee, 0, 1), 0.76);
+  const r = Math.round(lerp(38, 166, k));
+  const g = Math.round(lerp(30, 102, k));
+  const b = Math.round(lerp(24, 46, k));
+  const a = lerp(0.9, 0.92, k);
   return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+}
+
+function dabBleed(coffee?: number): string | null {
+  if (!coffee || coffee <= 0.14) return null;
+  const k = clamp((coffee - 0.14) / 0.86, 0, 1);
+  return `rgba(184, 122, 60, ${(0.14 * k).toFixed(3)})`;
 }
 
 export const sketchpad: Maker = (host) => {
@@ -90,26 +99,49 @@ export const sketchpad: Maker = (host) => {
   function span(ctx: CanvasRenderingContext2D, s: Stroke, i: number): void {
     const b = s[i];
     const col = dabColor(b.c);
-    if (ctx.strokeStyle !== col) {
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-    }
+    const bleed = dabBleed(b.c);
+    const swell = b.c && b.c > 0.01 ? 1 + 0.24 * clamp(b.c, 0, 1) : 1;
     if (i === 0) {
-      // Where the nib first touches, a little ink pools.
+      // Where the nib first touches, a little ink (or warm coffee wash) pools.
+      ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, b.w * 0.55, 0, Math.PI * 2);
+      ctx.arc(b.x, b.y, b.w * swell * 0.55, 0, Math.PI * 2);
       ctx.fill();
+      if (bleed) {
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.fillStyle = bleed;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.w * swell * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       return;
     }
     const a = s[i - 1];
     const from = i === 1 ? a : { x: (s[i - 2].x + a.x) / 2, y: (s[i - 2].y + a.y) / 2 };
     const to = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    ctx.lineWidth = (a.w + b.w) / 2;
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    if (i === 1) ctx.lineTo(to.x, to.y);
-    else ctx.quadraticCurveTo(a.x, a.y, to.x, to.y);
+    const lw = ((a.w + b.w) / 2) * swell;
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      if (i === 1) ctx.lineTo(to.x, to.y);
+      else ctx.quadraticCurveTo(a.x, a.y, to.x, to.y);
+    };
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    trace();
     ctx.stroke();
+    if (bleed) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = bleed;
+      ctx.lineWidth = lw * 1.9;
+      trace();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function finish(ctx: CanvasRenderingContext2D, s: Stroke): void {
@@ -117,15 +149,27 @@ export const sketchpad: Maker = (host) => {
     const a = s[s.length - 2];
     const b = s[s.length - 1];
     const col = dabColor(b.c);
-    if (ctx.strokeStyle !== col) {
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-    }
-    ctx.lineWidth = b.w;
-    ctx.beginPath();
-    ctx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
-    ctx.lineTo(b.x, b.y);
+    const bleed = dabBleed(b.c);
+    const swell = b.c && b.c > 0.01 ? 1 + 0.24 * clamp(b.c, 0, 1) : 1;
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
+      ctx.lineTo(b.x, b.y);
+    };
+    ctx.strokeStyle = col;
+    ctx.lineWidth = b.w * swell;
+    trace();
     ctx.stroke();
+    if (bleed) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = bleed;
+      ctx.lineWidth = b.w * swell * 1.9;
+      trace();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function penOn(d: Draw): CanvasRenderingContext2D {
@@ -332,7 +376,8 @@ export const sketchpad: Maker = (host) => {
     for (const s of [...cat, ...strokes]) {
       if (!s.length) continue;
       if (s.length === 1) {
-        parts.push(`<circle cx="${fmt(s[0].x)}" cy="${fmt(s[0].y)}" r="${fmt(s[0].w * 0.55)}" fill="#261e18" fill-opacity="0.9" stroke="none"/>`);
+        const col = dabColor(s[0].c);
+        parts.push(`<circle cx="${fmt(s[0].x)}" cy="${fmt(s[0].y)}" r="${fmt(s[0].w * 0.55)}" fill="${col}" stroke="none"/>`);
         continue;
       }
       for (let i = 1; i < s.length; i++) {
@@ -345,11 +390,13 @@ export const sketchpad: Maker = (host) => {
           i === 1
             ? `M${fmt(from.x)} ${fmt(from.y)}L${fmt(to.x)} ${fmt(to.y)}`
             : `M${fmt(from.x)} ${fmt(from.y)}Q${fmt(a.x)} ${fmt(a.y)} ${fmt(to.x)} ${fmt(to.y)}`;
-        parts.push(`<path d="${seg}" stroke-width="${w}"/>`);
+        const strokeAttr = b.c && b.c > 0.01 ? ` stroke="${dabColor(b.c)}" stroke-opacity="1"` : "";
+        parts.push(`<path d="${seg}" stroke-width="${w}"${strokeAttr}/>`);
       }
       const a = s[s.length - 2];
       const b = s[s.length - 1];
-      parts.push(`<path d="M${fmt((a.x + b.x) / 2)} ${fmt((a.y + b.y) / 2)}L${fmt(b.x)} ${fmt(b.y)}" stroke-width="${fmt(b.w)}"/>`);
+      const strokeAttr = b.c && b.c > 0.01 ? ` stroke="${dabColor(b.c)}" stroke-opacity="1"` : "";
+      parts.push(`<path d="M${fmt((a.x + b.x) / 2)} ${fmt((a.y + b.y) / 2)}L${fmt(b.x)} ${fmt(b.y)}" stroke-width="${fmt(b.w)}"${strokeAttr}/>`);
     }
     parts.push(`</g></g>`);
     parts.push(`<text x="${padX}" y="${ch - 15}" font-family="ui-monospace,monospace" font-size="8.5" fill="rgba(31,27,23,0.4)">kissa.cc · 09</text>`);

@@ -59,6 +59,22 @@ for (const leaf of LEAVES) {
   REVERSE.set(leaf.back, { face: leaf.front, alpha });
 }
 
+export type FilmStencil = {
+  /** Film strip rect in face logical units (0..420, 0..588). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Open sprocket hole grid in face logical units captured at the exact moment this stain landed. */
+  holeX0: number;
+  holePitch: number;
+  holeW: number;
+  holeH: number;
+  holeR: number;
+  topHoleY: number;
+  botHoleY: number;
+};
+
 export type StainMark = {
   kind: "drop" | "ring";
   /** Logical face coordinates (0..420, 0..588). */
@@ -82,6 +98,8 @@ export type StainMark = {
   dur: number;
   /** True once the final settled frame has been painted and synced to WebGL. */
   settled: boolean;
+  /** Snapshot of Page 03's film strip & open sprocket holes at the instant this stain landed. */
+  stencil?: FilmStencil;
 };
 
 type FaceLayer = {
@@ -593,11 +611,46 @@ export function createSpill(
     }
   }
 
+  /**
+   * Snapshot Page 03's opaque 35mm film strip AND its currently open sprocket holes
+   * in face logical units (0..420, 0..588). Solid film shields the cotton paper beneath
+   * while open sprocket holes act as a true physical stencil, letting coffee drop
+   * through ONLY the exact perforations that were open when the spill landed.
+   */
+  function snapshotFilmStencil(): FilmStencil | undefined {
+    const face = root.querySelector<HTMLElement>('[data-face="p3"]');
+    const viz = face?.querySelector<HTMLCanvasElement>("canvas.viz[data-film-band]");
+    if (!face || !viz) return undefined;
+    const p = (viz.dataset.filmBand ?? "").split(",").map(Number);
+    if (p.length !== 9 || p.some((v) => !Number.isFinite(v))) return undefined;
+    const fb = face.getBoundingClientRect();
+    const vb = viz.getBoundingClientRect();
+    if (fb.width < 1 || fb.height < 1 || vb.width < 1 || vb.height < 1) return undefined;
+    const vx = ((vb.left - fb.left) / fb.width) * FACE_W;
+    const vw = (vb.width / fb.width) * FACE_W;
+    const vy = ((vb.top - fb.top) / fb.height) * FACE_H;
+    const vh = (vb.height / fb.height) * FACE_H;
+    return {
+      x: vx,
+      y: vy + p[0] * vh,
+      w: vw,
+      h: (p[1] - p[0]) * vh,
+      holeX0: vx + p[2] * vw,
+      holePitch: p[3] * vw,
+      holeW: p[4] * vw,
+      holeH: p[5] * vh,
+      holeR: p[6] * vw,
+      topHoleY: vy + p[7] * vh,
+      botHoleY: vy + p[8] * vh,
+    };
+  }
+
   function addStainWithBleed(
     id: FaceId,
     base: Omit<StainMark, "ghost" | "settled">,
   ): void {
-    const primary: StainMark = { ...base, ghost: false, settled: base.dur <= 0 };
+    const stencil = id === "p3" ? snapshotFilmStencil() : undefined;
+    const primary: StainMark = { ...base, ghost: false, settled: base.dur <= 0, stencil };
     pushMark(id, primary);
 
     // Reverse face of the same physical leaf receives a subtle horizontally mirrored bleed-through ghost.
@@ -608,32 +661,10 @@ export function createSpill(
         alpha: base.alpha * rev.alpha,
         ghost: true,
         settled: base.dur <= 0,
+        stencil,
       };
       pushMark(rev.face, ghost);
     }
-  }
-
-  /**
-   * Logical face rect (0..420, 0..588) shielded by Page 03's opaque 35mm film strip.
-   * Coffee poured onto p3 lands on the plastic film (winding with it in contact-sheet.ts)
-   * rather than soaking into the cotton paper beneath the strip or behind passing sprocket holes.
-   */
-  let cachedFilmShield: { x: number; y: number; w: number; h: number } | null = null;
-  function filmShieldRect(): { x: number; y: number; w: number; h: number } | null {
-    const face = root.querySelector<HTMLElement>('[data-face="p3"]');
-    const viz = face?.querySelector<HTMLCanvasElement>("canvas.viz[data-film-band]");
-    if (!face || !viz) return cachedFilmShield;
-    const parts = (viz.dataset.filmBand ?? "").split(",").map(Number);
-    if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return cachedFilmShield;
-    const fb = face.getBoundingClientRect();
-    const vb = viz.getBoundingClientRect();
-    if (fb.width < 1 || fb.height < 1 || vb.width < 1 || vb.height < 1) return cachedFilmShield;
-    const x = ((vb.left - fb.left) / fb.width) * FACE_W;
-    const w = (vb.width / fb.width) * FACE_W;
-    const y = ((vb.top + parts[0] * vb.height - fb.top) / fb.height) * FACE_H;
-    const h = (((parts[1] - parts[0]) * vb.height) / fb.height) * FACE_H;
-    cachedFilmShield = { x, y, w, h };
-    return cachedFilmShield;
   }
 
   function renderLayer(layer: FaceLayer, now: number): boolean {
@@ -642,7 +673,6 @@ export function createSpill(
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(STAIN_SCALE, 0, 0, STAIN_SCALE, 0, 0);
 
-    const shield = layer.id === "p3" || layer.id === "p4" ? filmShieldRect() : null;
     let stillBlooming = false;
     let newlySettled = false;
     const total = marks.length;
@@ -660,14 +690,30 @@ export function createSpill(
       const ageFromTop = total - 1 - i;
       const fade = total > 14 ? clamp(1 - Math.max(0, ageFromTop - 10) * 0.035, 0.58, 1) : 1;
 
-      const clipShield = !!shield && ((layer.id === "p3" && !m.ghost) || (layer.id === "p4" && m.ghost));
-      if (clipShield && shield) {
+      const st = m.stencil;
+      const clipShield = !!st && ((layer.id === "p3" && !m.ghost) || (layer.id === "p4" && m.ghost));
+      if (clipShield && st) {
+        const mirror = layer.id === "p4";
         ctx.save();
         ctx.beginPath();
+        // 1. Full cotton sheet (winding 1 = odd -> paint)
         ctx.rect(0, 0, FACE_W, FACE_H);
-        // On p4, the bleed-through ghost is horizontally mirrored from p3's cotton paper.
-        const sx = layer.id === "p4" ? FACE_W - shield.x - shield.w : shield.x;
-        ctx.rect(sx, shield.y, shield.w, shield.h);
+        // 2. Subtract solid 35mm film strip (winding 2 = even -> shielded by plastic film)
+        const sx = mirror ? FACE_W - st.x - st.w : st.x;
+        ctx.rect(sx, st.y, st.w, st.h);
+        // 3. Re-open ONLY the exact sprocket holes open at landing (winding 3 = odd -> true stencil drop-through!)
+        if (st.holePitch > 0.5 && st.holeW > 0.2 && st.holeH > 0.2) {
+          for (let hx = st.holeX0; hx < st.x + st.w; hx += st.holePitch) {
+            const c0 = Math.max(st.x, hx);
+            const c1 = Math.min(st.x + st.w, hx + st.holeW);
+            const cw = c1 - c0;
+            if (cw < 0.2) continue;
+            const rx = mirror ? FACE_W - c1 : c0;
+            const r = Math.min(st.holeR, cw * 0.45, st.holeH * 0.45);
+            ctx.roundRect(rx, st.topHoleY, cw, st.holeH, r);
+            ctx.roundRect(rx, st.botHoleY, cw, st.holeH, r);
+          }
+        }
         ctx.clip("evenodd");
       }
 
@@ -775,7 +821,6 @@ export function createSpill(
       vw = w;
       vh = h;
       unit = u;
-      cachedFilmShield = null;
       if (airVisible) fitAirCanvas();
     },
 

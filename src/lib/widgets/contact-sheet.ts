@@ -457,6 +457,7 @@ export const contactSheet: Maker = (host) => {
       const centre = ((Math.round(pos) % N) + N) % N;
       const stripW = width / k;
       const x0 = stripW / 2 - FRAME_W / 2 - pos * PITCH;
+      const p0 = x0 - Math.ceil(x0 / PERF_PITCH + 2) * PERF_PITCH + (PERF_PITCH - PERF_W) / 2;
 
       geom = {
         stripTop,
@@ -468,8 +469,24 @@ export const contactSheet: Maker = (host) => {
         vizW: width,
         vizH: h,
       };
-      if (h > 1) {
-        const band = `${(stripTop / h).toFixed(5)},${((stripTop + FILM * k) / h).toFixed(5)}`;
+      if (h > 1 && width > 1) {
+        // Expose live normalized film strip & sprocket-hole stencil geometry so coffee spilled
+        // onto p3 drops strictly through the open perforations onto the cotton paper beneath.
+        const sx = k / width;
+        const sy = k / h;
+        const band = [
+          stripTop / h,
+          (stripTop + FILM * k) / h,
+          p0 * sx,
+          PERF_PITCH * sx,
+          PERF_W * sx,
+          PERF_H * sy,
+          1.6 * sx,
+          (stripTop + 2.05 * MM * k) / h,
+          (stripTop + (FILM - 2.05 * MM - PERF_H) * k) / h,
+        ]
+          .map((v) => v.toFixed(5))
+          .join(",");
         if (band !== lastBandAttr) {
           lastBandAttr = band;
           host.canvas.dataset.filmBand = band;
@@ -570,7 +587,6 @@ export const contactSheet: Maker = (host) => {
       // Perforations: paper shows through before wax pencil marks sit on top.
       ctx.globalCompositeOperation = "destination-out";
       ctx.fillStyle = "#000";
-      const p0 = x0 - Math.ceil(x0 / PERF_PITCH + 2) * PERF_PITCH + (PERF_PITCH - PERF_W) / 2;
       ctx.beginPath();
       for (let x = p0; x < w + PERF_PITCH; x += PERF_PITCH) {
         ctx.roundRect(x, top + 2.05 * MM, PERF_W, PERF_H, 1.6);

@@ -4082,8 +4082,8 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       let touch = false;
       if (pad && rect && inBox(rect, p.x, p.y)) {
         if (pen.poised) {
-          // Picked up, it writes while the hand presses it to the paper.
-          touch = grab?.kind === "ink" && (pen.pad === pad || ready);
+          // Picked up, it writes immediately whenever the nib is pressed to the paper.
+          touch = grab?.kind === "ink";
         } else {
           // Carried in from the table it comes down by itself, but not in
           // passing: once it is well onto the page, and the hand has slowed
@@ -4095,27 +4095,23 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
         nib(pad, { kind: pen.pad === pad ? "move" : "down", x: p.x, y: p.y, t: now, soft: !pen.poised, coffee: pen.coffeeInk });
         if (pen.coffeeInk > 0) {
           const strokeStep = Math.hypot(handDx, handDy) / Math.max(0.5, L.u);
-          pen.coffeeInk = Math.max(0, pen.coffeeInk - strokeStep * 0.0024);
+          pen.coffeeInk = Math.max(0, pen.coffeeInk - strokeStep * 0.0011);
+          if (pen.coffeeInk < 0.01) pen.coffeeInk = 0;
         }
         pen.pad = pad;
       } else {
         penUp();
-        // A brisk flick right after dipping in coffee can drop one tiny espresso speck onto an open page.
+        // A brisk flick right after dipping in coffee can drop one tiny espresso speck onto an open page
+        // without draining the nib before the reader reaches Page 09.
         if (pen.coffeeInk > 0.55 && clock >= pen.dripCooldown && hand.v > 480 * L.u && spill.hitsLiveFace(p.x, p.y, 12 * L.u)) {
           if (spill.drip(p.x, p.y, handDx, handDy, calm)) {
-            pen.coffeeInk *= 0.48;
+            pen.coffeeInk = Math.max(0.72, pen.coffeeInk - 0.14);
             pen.dripCooldown = clock + 1.8;
           }
         }
       }
       // Touching paper drops the steel nib cleanly to z = 0; poised hovers slightly above.
       liftTo = pen.pad ? 0 : 1;
-    }
-
-    // Coffee coating on the nib gradually dries out over ~18 seconds when not stirring.
-    if (!pen.stirring && pen.coffeeInk > 0) {
-      pen.coffeeInk = Math.max(0, pen.coffeeInk - dt * 0.055);
-      if (pen.coffeeInk < 0.01) pen.coffeeInk = 0;
     }
 
     // Damped 2D liquid slosh & crema vortex update for the coffee cup.
@@ -4336,7 +4332,6 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       pen.lift !== liftTo ||
       pen.pitch !== pitchTo ||
       pen.dip !== dipTo ||
-      pen.coffeeInk > 0 ||
       !settled ||
       grab?.kind === "ink";
     if (penMoving) {
