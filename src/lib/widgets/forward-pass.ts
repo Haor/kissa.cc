@@ -358,7 +358,11 @@ export const forwardPass: Maker = (host) => {
   let runs = 0;
   let lastUserAt = -100;
   let statusNote = "";
+  let statusAt = -100;
   let statusUntil = -100;
+  let hoverAt = -100;
+  let lastLoss: number | null = null;
+  const lossHistory: number[] = [];
 
   // Hover and cached layout geometry.
   let hover: Hit | null = null;
@@ -543,10 +547,15 @@ export const forwardPass: Maker = (host) => {
     const after = forward(inputs, true);
     const lossAfter = -Math.log(Math.max(1e-4, after.allProbs[targetCls]));
     trainSteps++;
+    if (lossHistory.length === 0) lossHistory.push(lossBefore);
+    lossHistory.push(lossAfter);
+    if (lossHistory.length > 16) lossHistory.shift();
+    lastLoss = lossAfter;
 
     backAt = now;
     backTarget = targetSlot;
     statusNote = `backprop · ${candidateName(targetSlot)} · loss ${lossBefore.toFixed(2)} → ${lossAfter.toFixed(2)}`;
+    statusAt = now;
     statusUntil = now + 7.5;
     if (host.audible()) sound.play("mark");
 
@@ -599,7 +608,8 @@ export const forwardPass: Maker = (host) => {
   function hoverHint(): string {
     if (!hover) return "";
     if (hover.kind === "outbar") {
-      return `click "${candidateName(hover.i)}" to backprop + teach`;
+      const ce = -Math.log(Math.max(1e-4, probs[hover.i]));
+      return `out:${candidateName(hover.i)} · L=${ce.toFixed(2)} · click to teach`;
     }
     const { l, i } = hover;
     if (l === 0) {
@@ -607,7 +617,8 @@ export const forwardPass: Maker = (host) => {
       return `in:${label} ${inputs[i].toFixed(2)} · click to toggle`;
     }
     if (l === LAYERS - 1) {
-      return `out:${candidateName(i)} · click to backprop + teach`;
+      const ce = -Math.log(Math.max(1e-4, probs[i]));
+      return `out:${candidateName(i)} · L=${ce.toFixed(2)} · click to teach`;
     }
     if (muted[l][i]) return `${NAMES[l]}:${i + 1} dropped · click to restore`;
     const v = rawAct[l][i];
@@ -948,14 +959,16 @@ export const forwardPass: Maker = (host) => {
       ctx.fillStyle = ink(0.4);
       ctx.fillText(layout.compact ? "top-3" : "top-3 p(y|x)", w, layout.labelY);
 
-      // 10. Quiet contextual interaction / training note above the bottom hairline.
+      // 10. Quiet contextual interaction / training note + live loss sparkline above the bottom hairline.
       const hovText = hoverHint();
       const mutedN = countMuted();
+      const hasStatus = t < statusUntil && !!statusNote;
+      const showStatus = hasStatus && (!hovText || statusAt >= hoverAt);
       let quietLine = "";
-      if (hovText) {
-        quietLine = hovText;
-      } else if (t < statusUntil && statusNote) {
+      if (showStatus) {
         quietLine = statusNote;
+      } else if (hovText) {
+        quietLine = hovText;
       } else if (mutedN > 0) {
         quietLine = `${mutedN} hidden node${mutedN > 1 ? "s" : ""} dropped · inverted scale active`;
       } else {
@@ -965,8 +978,44 @@ export const forwardPass: Maker = (host) => {
       }
       ctx.font = typeFont(7.2);
       ctx.textAlign = "left";
-      ctx.fillStyle = ink(hovText || t < statusUntil ? 0.56 : 0.32);
+      ctx.fillStyle = ink(showStatus || hovText ? 0.58 : 0.32);
       ctx.fillText(quietLine, 0, layout.noteY);
+
+      if (lastLoss !== null) {
+        const leftW = ctx.measureText(quietLine).width;
+        const lossLabel = `L ${lastLoss.toFixed(2)}`;
+        const labelW = ctx.measureText(lossLabel).width;
+        const sparkW = lossHistory.length >= 2 && !layout.compact ? 26 : 0;
+        const sparkGap = sparkW > 0 ? 5 : 0;
+        if (leftW + sparkW + sparkGap + labelW + 10 < w) {
+          ctx.textAlign = "right";
+          ctx.fillStyle = ink(0.5);
+          ctx.fillText(lossLabel, w, layout.noteY);
+          if (sparkW > 0) {
+            const sx0 = w - labelW - sparkGap - sparkW;
+            const sy0 = layout.noteY - 6.8;
+            const sh = 7.2;
+            const maxL = Math.max(0.5, ...lossHistory);
+            const minL = Math.min(0, ...lossHistory);
+            const span = Math.max(0.25, maxL - minL);
+            ctx.beginPath();
+            for (let k = 0; k < lossHistory.length; k++) {
+              const px = sx0 + (k / (lossHistory.length - 1)) * sparkW;
+              const py = sy0 + (1 - (lossHistory[k] - minL) / span) * sh;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.lineWidth = 0.75;
+            ctx.strokeStyle = ink(0.42);
+            ctx.stroke();
+            const lastY = sy0 + (1 - (lossHistory[lossHistory.length - 1] - minL) / span) * sh;
+            ctx.beginPath();
+            ctx.arc(sx0 + sparkW, lastY, 1.25, 0, Math.PI * 2);
+            ctx.fillStyle = ink(0.65);
+            ctx.fill();
+          }
+        }
+      }
 
       // 11. Bottom hairline + typed verdict + pass / step counter.
       ctx.fillStyle = ink(0.16);
@@ -1032,6 +1081,7 @@ export const forwardPass: Maker = (host) => {
 
       if (changed) {
         hover = h;
+        if (h) hoverAt = host.now();
         host.canvas.style.cursor = h ? "pointer" : "default";
         host.wake();
       }
@@ -1058,6 +1108,7 @@ export const forwardPass: Maker = (host) => {
         pinnedHeads = false;
         inputs[h.i] = inputs[h.i] > 0.5 ? 0.1 : 0.9;
         statusNote = `in:${INPUT_TAGS[h.i]} → ${inputs[h.i] > 0.5 ? "high" : "low"}`;
+        statusAt = now;
         statusUntil = now + 4.5;
         if (host.audible()) sound.play("pop");
         startForward(true, now);
@@ -1070,6 +1121,7 @@ export const forwardPass: Maker = (host) => {
       statusNote = muted[h.l][h.i]
         ? `dropped ${NAMES[h.l]}:${h.i + 1} · inverted scale active`
         : `restored ${NAMES[h.l]}:${h.i + 1}`;
+      statusAt = now;
       statusUntil = now + 5;
       if (host.audible()) sound.play("pop");
       startForward(true, now, pinnedHeads);
