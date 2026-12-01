@@ -3043,6 +3043,9 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
   slip.tabIndex = -1;
   const paper = document.createElement("span");
   paper.className = "slip-paper";
+  let slipQuoteEl!: HTMLSpanElement;
+  let slipLineIdx = Math.floor(Math.random() * site.desk.slip.lines.length);
+  let slipOpened = false;
   {
     // Torn from the roll: a fine sawtooth along the head and the foot.
     const teeth = 26;
@@ -3066,7 +3069,7 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
     line("slip-rule", "");
     for (const item of d.items) line("slip-row", item);
     line("slip-rule", "");
-    line("slip-quote", d.lines[Math.floor(Math.random() * d.lines.length)]);
+    slipQuoteEl = line("slip-quote", d.lines[slipLineIdx]);
     line("slip-total", d.total);
     line("slip-tab", d.tab);
   }
@@ -3099,6 +3102,13 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
 
   function setSlip(out: boolean): void {
     if (slipState.out === out) return;
+    if (out) {
+      if (slipOpened && site.desk.slip.lines.length > 1) {
+        slipLineIdx = (slipLineIdx + 1) % site.desk.slip.lines.length;
+        slipQuoteEl.textContent = site.desk.slip.lines[slipLineIdx];
+      }
+      slipOpened = true;
+    }
     slipState.out = out;
     slip.dataset.out = out ? "1" : "0";
     sound.play("slip");
