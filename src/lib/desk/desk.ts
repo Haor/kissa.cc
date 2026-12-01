@@ -4642,10 +4642,12 @@ export function mountDesk(host: HTMLElement, api: DeskApi): Desk {
       if (slow && !raf) tick(now, true);
     },
     cup() {
-      cupLight.x = cup.x;
-      cupLight.y = cup.y;
-      cupLight.amount = L.show ? mix(1, 0.35, clamp(cup.lift, 0, 1)) : 0;
-      cupLight.radius = COASTER_R * cup.k;
+      const lift = clamp(cup.lift, 0, 1);
+      const scalePx = cup.k * L.u;
+      cupLight.x = cup.x - SX * 2.4 * lift * scalePx;
+      cupLight.y = cup.y - SY * 2.4 * lift * scalePx;
+      cupLight.amount = L.show ? mix(1, 0.35, lift) : 0;
+      cupLight.radius = COASTER_R * cup.k * (1 + 0.036 * lift);
       return cupLight;
     },
     dispose() {

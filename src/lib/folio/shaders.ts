@@ -999,6 +999,19 @@ void main() {
     }
     spared += share * covR;
   }
+  if (uCup.w > 0.5 && uCup.z > 0.0) {
+    // The stoneware mug & handle sit physically above the book: suppress white-paper
+    // shade sparing across the mug silhouette so the sharp page corner never reads
+    // as shining through the dark coffee mirror.
+    float cupScale = (uCup.w / 78.0) * uUnit;
+    vec2 dCup = css - uCup.xy;
+    float dBody = length(dCup) - 53.0 * cupScale;
+    vec2 hDir = vec2(0.52337, 0.85211);
+    float hProj = clamp(dot(dCup, hDir), 46.0 * cupScale, 72.8 * cupScale);
+    float dHandle = length(dCup - hDir * hProj) - 7.5 * cupScale;
+    float overMug = 1.0 - smoothstep(-0.75, 0.75, min(dBody, dHandle));
+    spared *= 1.0 - overMug;
+  }
   // Composite warm soft-focus bloom over the sepia-umber shade veil.
   // Strictly valid premultiplied RGBA (0 <= rgb <= a <= 1) so no browser clamps
   // highlights and flat DOM handoff matches LEAF_FS bit-for-bit.

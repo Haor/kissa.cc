@@ -613,12 +613,36 @@ export function createSpill(
     }
   }
 
+  /**
+   * Logical face rect (0..420, 0..588) shielded by Page 03's opaque 35mm film strip.
+   * Coffee poured onto p3 lands on the plastic film (winding with it in contact-sheet.ts)
+   * rather than soaking into the cotton paper beneath the strip or behind passing sprocket holes.
+   */
+  let cachedFilmShield: { x: number; y: number; w: number; h: number } | null = null;
+  function filmShieldRect(): { x: number; y: number; w: number; h: number } | null {
+    const face = root.querySelector<HTMLElement>('[data-face="p3"]');
+    const viz = face?.querySelector<HTMLCanvasElement>("canvas.viz[data-film-band]");
+    if (!face || !viz) return cachedFilmShield;
+    const parts = (viz.dataset.filmBand ?? "").split(",").map(Number);
+    if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return cachedFilmShield;
+    const fb = face.getBoundingClientRect();
+    const vb = viz.getBoundingClientRect();
+    if (fb.width < 1 || fb.height < 1 || vb.width < 1 || vb.height < 1) return cachedFilmShield;
+    const x = ((vb.left - fb.left) / fb.width) * FACE_W;
+    const w = (vb.width / fb.width) * FACE_W;
+    const y = ((vb.top + parts[0] * vb.height - fb.top) / fb.height) * FACE_H;
+    const h = (((parts[1] - parts[0]) * vb.height) / fb.height) * FACE_H;
+    cachedFilmShield = { x, y, w, h };
+    return cachedFilmShield;
+  }
+
   function renderLayer(layer: FaceLayer, now: number): boolean {
     const { ctx, canvas, marks } = layer;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(STAIN_SCALE, 0, 0, STAIN_SCALE, 0, 0);
 
+    const shield = layer.id === "p3" || layer.id === "p4" ? filmShieldRect() : null;
     let stillBlooming = false;
     let newlySettled = false;
     const total = marks.length;
@@ -636,6 +660,17 @@ export function createSpill(
       const ageFromTop = total - 1 - i;
       const fade = total > 14 ? clamp(1 - Math.max(0, ageFromTop - 10) * 0.035, 0.58, 1) : 1;
 
+      const clipShield = !!shield && ((layer.id === "p3" && !m.ghost) || (layer.id === "p4" && m.ghost));
+      if (clipShield && shield) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, FACE_W, FACE_H);
+        // On p4, the bleed-through ghost is horizontally mirrored from p3's cotton paper.
+        const sx = layer.id === "p4" ? FACE_W - shield.x - shield.w : shield.x;
+        ctx.rect(sx, shield.y, shield.w, shield.h);
+        ctx.clip("evenodd");
+      }
+
       if (m.ghost) {
         ctx.save();
         ctx.translate(FACE_W, 0);
@@ -648,6 +683,8 @@ export function createSpill(
       } else {
         paintDropMark(ctx, m, p, fade);
       }
+
+      if (clipShield) ctx.restore();
     }
 
     layer.dirty = stillBlooming;
@@ -738,6 +775,7 @@ export function createSpill(
       vw = w;
       vh = h;
       unit = u;
+      cachedFilmShield = null;
       if (airVisible) fitAirCanvas();
     },
 

@@ -336,6 +336,7 @@ export const contactSheet: Maker = (host) => {
   const filmStains: FilmStain[] = [];
   // Last rendered strip geometry (logical units) for accurate hit-testing and stain projection.
   let geom = { stripTop: 28, stripBottom: 178, centerLeft: 90, centerRight: 250, k: 1, x0: 0, vizW: 340, vizH: 260 };
+  let lastBandAttr = "";
   let downPt: Point | null = null;
 
   function onStain(e: Event): void {
@@ -467,6 +468,13 @@ export const contactSheet: Maker = (host) => {
         vizW: width,
         vizH: h,
       };
+      if (h > 1) {
+        const band = `${(stripTop / h).toFixed(5)},${((stripTop + FILM * k) / h).toFixed(5)}`;
+        if (band !== lastBandAttr) {
+          lastBandAttr = band;
+          host.canvas.dataset.filmBand = band;
+        }
+      }
 
       ctx.textBaseline = "alphabetic";
       ctx.font = typeFont(8.5);
@@ -718,6 +726,7 @@ export const contactSheet: Maker = (host) => {
     dispose() {
       disposed = true;
       host.canvas.removeEventListener("folio:stain", onStain);
+      delete host.canvas.dataset.filmBand;
       for (const id of deferTimers) clearTimeout(id);
       deferTimers.length = 0;
       host.canvas.style.cursor = "";
