@@ -199,6 +199,10 @@ html.js .stage {
 
 .folio[data-dragging] {
   cursor: grabbing;
+}
+
+.folio[data-dragging],
+.folio[data-dragging] * {
   user-select: none;
   -webkit-user-select: none;
 }
@@ -706,18 +710,63 @@ html.js .face[data-face="cover"] {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Keep running heads, pagination, and hold-to-play / draw faces immune to iOS long-press selection. */
-.pagehead,
-.foot,
-.act,
-[data-face="p6"],
-[data-face="p6"] *,
-[data-face="p9"],
-[data-face="p9"] * {
+/*
+ * Text selection policy (whitelist):
+ * The folio behaves as a physical booklet — cover, back, navigation, buttons,
+ * index, key labels, decorative marks, tabletop props, and canvases default to
+ * non-selectable so dragging corners or tapping chrome never flashes stray
+ * selection blocks. Only real copyable content opts into selection via :where()
+ * so drag / write overrides win cleanly without !important.
+ */
+.folio {
   user-select: none;
   -webkit-user-select: none;
+}
+
+:where(
+  .name,
+  .role,
+  .bio,
+  .place > span:first-child,
+  .place-mail,
+  .plat-title,
+  .plat-handle,
+  .plat-note,
+  .face:not([data-face="p9"]) > .intro,
+  .work-title,
+  .work-note,
+  .spec-row dd,
+  .crow .v,
+  .closing
+) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.place-mail .arrow {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Keep chrome, cover/back, desk props, and sketchpad page free of iOS long-press callouts. */
+.open,
+.restart,
+.pagehead,
+.folio-foot,
+.folio-foot *,
+.index,
+.act,
+.copy,
+.plat-link,
+.work-links,
+.mrow,
+.desk,
+.desk *,
+.face--cover,
+.face--back,
+[data-face="p9"],
+[data-face="p9"] * {
   -webkit-touch-callout: none;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .face--plat .viz {
@@ -1274,6 +1323,10 @@ html.js .face[data-face="cover"] {
 
 .folio[data-desk-cursor="grabbing"] {
   cursor: grabbing;
+}
+
+.folio[data-desk-cursor="grabbing"],
+.folio[data-desk-cursor="grabbing"] * {
   user-select: none;
   -webkit-user-select: none;
 }
@@ -1282,6 +1335,10 @@ html.js .face[data-face="cover"] {
 .folio[data-desk-cursor="write"],
 .folio[data-desk-cursor="write"] .viz--sketchpad {
   cursor: none;
+}
+
+.folio[data-desk-cursor="write"],
+.folio[data-desk-cursor="write"] * {
   user-select: none;
   -webkit-user-select: none;
 }
