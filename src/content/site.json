@@ -251,7 +251,7 @@
       {
         "label": "Virtual Reality",
         "rows": [
-          { "key": "HMD", "value": "Meta Quest Pro · Quest 3" },
+          { "key": "HMD", "value": "PICO Space Pro · Quest Pro · Quest 3" },
           { "key": "Input", "value": "Valve Index Knuckles" },
           { "key": "Tracking", "value": "HTC Vive Tracker 3.0 × 9" },
           { "key": "Face", "value": "Paper Tracker" }
